@@ -24,9 +24,32 @@ export const COLLAPSED_SIZE = { width: 228, height: 72 }
 export const EMPTY_CONTAINER_SIZE = { width: 220, height: 96 }
 export const CONTAINER_PADDING = { top: 48, left: 20, bottom: 20, right: 20 }
 
-// Long titles wrap onto a second line inside the header, so reserve room for it.
-export function containerTopPadding(label = ''): number {
-  return label.length > 20 ? CONTAINER_PADDING.top + 24 : CONTAINER_PADDING.top
+const TITLE_LINE_HEIGHT = 24
+const TITLE_FONT = '600 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
+const BADGE_FONT = '12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
+// Keeps a title that barely fits on one line from wrapping because of font rounding.
+const TITLE_FIT_SLACK = 8
+
+let measureCtx: CanvasRenderingContext2D | null | undefined
+
+/** Width of `text` in `font`. Without a canvas this is Infinity, so headers reserve room for a wrapped title. */
+function textWidth(text: string, font: string): number {
+  if (measureCtx === undefined) {
+    measureCtx = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+  }
+  if (!measureCtx) return Infinity
+  measureCtx.font = font
+  return measureCtx.measureText(text).width
+}
+
+/** Top padding that clears a container header: one title line, or two when the title wraps at this width. */
+export function containerTopPadding(label: string, width: number, memberCount: number): number {
+  const chevron = memberCount > 0 ? 32 : 0 // 24px button and 8px gap
+  const badge = textWidth(String(memberCount), BADGE_FONT) + 14 // 7px padding on each side
+  // Header is a flex row of [chevron] title [badge]: minus borders, header padding, and the gap before the badge.
+  const available = width - 3 - 24 - chevron - 8 - badge
+  const oneLine = textWidth(label, TITLE_FONT) <= available - TITLE_FIT_SLACK
+  return CONTAINER_PADDING.top + (oneLine ? 0 : TITLE_LINE_HEIGHT)
 }
 
 const elk = new ELK()
@@ -56,7 +79,7 @@ function optionsFor(kind: LayoutKind): Record<string, string> {
   }
 }
 
-function buildElkGraph(nodes: GNode[], edges: GEdge[], kind: LayoutKind): ElkNode {
+function buildElkGraph(nodes: GNode[], edges: GEdge[], kind: LayoutKind, tops: Map<string, number>): ElkNode {
   const byId = new Map(nodes.map((n) => [n.id, n]))
   const childrenOf = new Map<string | undefined, GNode[]>()
   for (const n of nodes) {
@@ -74,7 +97,7 @@ function buildElkGraph(nodes: GNode[], edges: GEdge[], kind: LayoutKind): ElkNod
         id: n.id,
         layoutOptions: {
           ...(layered ? opts : INNER_OPTIONS),
-          'elk.padding': `[top=${containerTopPadding(n.label)},left=${CONTAINER_PADDING.left},bottom=${CONTAINER_PADDING.bottom},right=${CONTAINER_PADDING.right}]`,
+          'elk.padding': `[top=${tops.get(n.id) ?? CONTAINER_PADDING.top},left=${CONTAINER_PADDING.left},bottom=${CONTAINER_PADDING.bottom},right=${CONTAINER_PADDING.right}]`,
         },
         children: kids?.map(build) ?? [],
         edges: [],
@@ -123,19 +146,42 @@ function buildElkGraph(nodes: GNode[], edges: GEdge[], kind: LayoutKind): ElkNod
   return root
 }
 
+/** Containers whose title wraps at their laid-out width, mapped to the taller top padding their header needs. */
+function wrappedHeaderTops(nodes: GNode[], root: ElkNode): Map<string, number> {
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const tops = new Map<string, number>()
+  const walk = (n: ElkNode) => {
+    for (const c of n.children ?? []) {
+      const g = byId.get(c.id)
+      if (g?.kind === 'container' && !g.collapsed && c.children?.length) {
+        const top = containerTopPadding(g.label ?? '', c.width ?? 0, g.memberCount ?? 0)
+        if (top !== CONTAINER_PADDING.top) tops.set(c.id, top)
+      }
+      walk(c)
+    }
+  }
+  walk(root)
+  return tops
+}
+
 export async function computeLayout(
   nodes: GNode[],
   edges: GEdge[],
   kind: LayoutKind,
 ): Promise<Map<string, Box>> {
+  let used = kind
   let result: ElkNode
   try {
-    result = await elk.layout(buildElkGraph(nodes, edges, kind))
+    result = await elk.layout(buildElkGraph(nodes, edges, kind, new Map()))
   } catch (err) {
     if (kind === 'layered-down') throw err
     console.warn(`Layout "${kind}" failed, falling back to layered.`, err)
-    result = await elk.layout(buildElkGraph(nodes, edges, 'layered-down'))
+    used = 'layered-down'
+    result = await elk.layout(buildElkGraph(nodes, edges, used, new Map()))
   }
+  // Header height depends on the container widths chosen above, so only wrapped titles need another pass.
+  const tops = wrappedHeaderTops(nodes, result)
+  if (tops.size) result = await elk.layout(buildElkGraph(nodes, edges, used, tops))
   if (kind !== 'layered-down' && kind !== 'layered-right') separateOverlaps(result.children ?? [])
   const boxes = new Map<string, Box>()
   const walk = (n: ElkNode) => {

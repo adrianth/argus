@@ -64,9 +64,14 @@ interface Props {
 const FIT_PADDING = '1%'
 
 const SELECTED_NODE_Z = 2500
-const SELECTED_CONTAINER_Z = 1
+const SELECTED_CONTAINER_Z = 1200
+const NESTED_CONTAINER_Z = SELECTED_CONTAINER_Z + 1
 const EDGE_Z = 20
-const LINKED_EDGE_Z = 21
+// Connections touching a selected component are drawn above it; an explicitly selected connection is above those.
+const LINKED_EDGE_Z = SELECTED_NODE_Z + 1
+const SELECTED_EDGE_Z = LINKED_EDGE_Z + 1
+// Connections touching a selected container or its descendants; drawn above the selected container.
+const OVER_CONTAINER_EDGE_Z = 1300
 const ARROW_SIZE = 18
 const SELECTED_ARROW_SIZE = 12
 
@@ -251,54 +256,73 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
   // Panel selection plus React Flow's own selection (set on drag start), so dragging behaves like selecting.
   const selectedNodeIds = useMemo(() => new Set([...selectedIds, ...nodes.filter((n) => n.selected).map((n) => n.id)]), [nodes, selectedIds])
 
+  // A container is "active" when it is selected or contains a selected node (at any depth).
+  // React Flow owns multi-selection (n.selected); the panel selection is merged in on top.
+  const activeContainers = useMemo(() => {
+    const parents = new Map(nodes.map((n) => [n.id, n.parentId]))
+    const containers = new Set(nodes.filter((n) => n.type === 'container').map((n) => n.id))
+    const active = new Set<string>()
+    for (const n of nodes) {
+      if (!(selectedIds.has(n.id) || n.selected)) continue
+      for (let p: string | undefined = n.id; p; p = parents.get(p)) if (containers.has(p)) active.add(p)
+    }
+    return active
+  }, [nodes, selectedIds])
+
   // Selected components, and components inside a selected container, are drawn above connection labels.
-  // A selected container itself stays behind edge lines and labels (but above other containers).
+  // An active container sits above connections that do not touch it or its descendants, and below those that do.
   const renderNodes = useMemo(() => {
     const parents = new Map(nodes.map((n) => [n.id, n.parentId]))
-    const inSelectedContainer = (id: string) => {
-      for (let p = parents.get(id); p; p = parents.get(p)) if (selectedNodeIds.has(p)) return true
+    const inActiveContainer = (id: string) => {
+      for (let p = parents.get(id); p; p = parents.get(p)) if (activeContainers.has(p)) return true
       return false
     }
     return nodes.map((n) => {
-      // React Flow owns multi-selection (n.selected); the panel selection is merged in on top.
       const selected = selectedIds.has(n.id) || !!n.selected
       const zIndex =
         n.type === 'container'
-          ? selected
-            ? SELECTED_CONTAINER_Z
+          ? activeContainers.has(n.id)
+            ? inActiveContainer(n.id)
+              ? NESTED_CONTAINER_Z
+              : SELECTED_CONTAINER_Z
             : n.zIndex
-          : selected || inSelectedContainer(n.id)
+          : selected || inActiveContainer(n.id)
             ? SELECTED_NODE_Z
             : n.zIndex
       return !!n.selected === selected && n.zIndex === zIndex ? n : { ...n, selected, zIndex }
     })
-  }, [nodes, selectedIds, selectedNodeIds])
-  const renderEdges = useMemo(
-    () =>
-      edges.map((e) => {
-        const selected =
-          selection?.type === 'bundle'
-            ? selection.edgeId === e.id
-            : selection?.type === 'entity' && !!e.data?.connectionIds.includes(selection.id)
-        const attached = selectedNodeIds.has(e.source) || selectedNodeIds.has(e.target)
-        // Connections of a selected component are red; an explicitly selected connection stays blue.
-        const linked = attached && !selected
-        // The arrow is a React Flow marker with its own color and size, so it must follow the selection alongside the line.
-        const size = selected ? SELECTED_ARROW_SIZE : ARROW_SIZE
-        const color = linked ? 'var(--highlight)' : selected ? 'var(--accent)' : 'var(--edge)'
-        const m = typeof e.markerEnd === 'object' ? e.markerEnd : undefined
-        const zIndex = selected ? LINKED_EDGE_Z + 1 : linked ? LINKED_EDGE_Z : EDGE_Z
-        if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.linked === linked && m?.color === color && m.width === size && m.height === size) return e
-        return {
-          ...e,
-          selected,
-          zIndex,
-          data: { ...e.data!, attached, linked },
-          markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
-        }
-      }),
-    [edges, selection, selectedNodeIds],
-  )
+  }, [nodes, selectedIds, activeContainers])
+  const renderEdges = useMemo(() => {
+    const parents = new Map(nodes.map((n) => [n.id, n.parentId]))
+    // True when the node is an active container, or sits inside one.
+    const inActiveContainer = (id: string) => {
+      for (let p: string | undefined = id; p; p = parents.get(p)) if (activeContainers.has(p)) return true
+      return false
+    }
+    return edges.map((e) => {
+      const selected =
+        selection?.type === 'bundle'
+          ? selection.edgeId === e.id
+          : selection?.type === 'entity' && !!e.data?.connectionIds.includes(selection.id)
+      const attached = selectedNodeIds.has(e.source) || selectedNodeIds.has(e.target)
+      // Connections of a selected component are red; an explicitly selected connection stays blue.
+      const linked = attached && !selected
+      const over = inActiveContainer(e.source) || inActiveContainer(e.target)
+      // The arrow is a React Flow marker with its own color and size, so it must follow the selection alongside the line.
+      const size = selected ? SELECTED_ARROW_SIZE : ARROW_SIZE
+      const color = linked ? 'var(--highlight)' : selected ? 'var(--accent)' : 'var(--edge)'
+      const m = typeof e.markerEnd === 'object' ? e.markerEnd : undefined
+      const zIndex = selected ? SELECTED_EDGE_Z : linked ? LINKED_EDGE_Z : over ? OVER_CONTAINER_EDGE_Z : EDGE_Z
+      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.linked === linked && !!e.data?.overContainer === over && m?.color === color && m.width === size && m.height === size) return e
+      return {
+        ...e,
+        selected,
+        zIndex,
+        data: { ...e.data!, attached, linked, overContainer: over },
+        markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
+      }
+    })
+  }, [edges, nodes, selection, selectedIds, selectedNodeIds, activeContainers])
 
   const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement)
   useEffect(() => {
@@ -327,14 +351,16 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
         const maxX = Math.max(...kids.map((k) => k.x + k.w))
         const maxY = Math.max(...kids.map((k) => k.y + k.h))
         const dx = CONTAINER_PADDING.left - minX
-        const top = containerTopPadding((all.find((n) => n.id === id)?.data as ContainerData).label)
+        const width = maxX - minX + CONTAINER_PADDING.left + CONTAINER_PADDING.right
+        const data = all.find((n) => n.id === id)?.data as ContainerData
+        const top = containerTopPadding(data.label, width, data.memberCount)
         const dy = top - minY
         return all.map((n) => {
           if (n.id === id) {
             return {
               ...n,
               position: { x: n.position.x - dx, y: n.position.y - dy },
-              width: maxX - minX + CONTAINER_PADDING.left + CONTAINER_PADDING.right,
+              width,
               height: maxY - minY + top + CONTAINER_PADDING.bottom,
               measured: undefined,
             }
@@ -384,6 +410,12 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
         proOptions={{ hideAttribution: true }}
       >
         {showGrid && <Background gap={15} />}
+        {showGrid && arch.document && (
+          <div className="diagram-doc-info">
+            <div className="diagram-doc-name">{arch.document.name}</div>
+            {arch.document.lastReviewed && <div>Last reviewed: {arch.document.lastReviewed}</div>}
+          </div>
+        )}
         <Controls showInteractive={false} showFitView={false} showZoom={false}>
           <ControlButton onClick={() => void fitView({ duration: 300, padding: FIT_PADDING })} title="Fit view" aria-label="Fit view">
             <UiIcon name="scan" size={23} />

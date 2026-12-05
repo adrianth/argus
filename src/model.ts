@@ -91,6 +91,7 @@ export interface DocumentMeta {
   name: string
   description?: string
   version?: string
+  lastReviewed?: string
 }
 
 export interface Architecture {

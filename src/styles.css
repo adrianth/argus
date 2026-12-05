@@ -118,10 +118,22 @@ button.primary {
 }
 .app-title {
   flex: 1 1 auto;
-  min-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.app-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-logo {
+  height: 30px;
+  width: auto;
+}
+.app-brand strong {
+  font-size: 20px;
+  line-height: 1;
 }
 .control {
   display: flex;
@@ -373,6 +385,31 @@ background-size: 14px 14px;
   --xy-controls-button-background-color-hover-default: var(--code-bg);
   --xy-controls-button-color-hover-default: var(--text);
 }
+/* Document details shown behind the diagram while the grid is visible. */
+.diagram-doc-info {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 0;
+  max-width: min(420px, 45%);
+  color: var(--muted);
+  opacity: 0.7;
+  font-size: 14px;
+  line-height: 1.4;
+  pointer-events: none;
+  user-select: none;
+}
+.diagram-doc-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+.diagram-doc-description {
+  margin-top: 4px;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .react-flow__controls {
   gap: 4px;
   box-shadow: none;
@@ -400,7 +437,7 @@ background-size: 14px 14px;
   max-height: none;
 }
 /* Edges */
-/* Selected components sit at 2500, above all labels. A selected container sits at 1, behind edge lines and labels (1100). */
+/* Selected components sit at 2500. Connections of a selected component are lifted above it (2501+), as are their labels (2600+). A selected container sits at 1200: above connection lines (20) and labels (1100) that do not touch it, below connections that do (1300+). */
 .react-flow__edge-path {
   stroke: var(--edge);
 }
@@ -421,11 +458,14 @@ background-size: 14px 14px;
   gap: 3px;
   pointer-events: none;
 }
+.edge-labels.over-container {
+  z-index: 1300;
+}
 .edge-labels.linked {
-  z-index: 1500;
+  z-index: 2600;
 }
 .edge-labels.selected {
-  z-index: 2000;
+  z-index: 2700;
 }
 .edge-label {
   pointer-events: all;

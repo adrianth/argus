@@ -88,6 +88,7 @@ const documentSchema = z.object({
   name: z.string().min(1),
   description: str,
   version: str,
+  lastReviewed: str,
 })
 
 const SECTIONS: { key: string; kind: Exclude<EntityKind, never> }[] = [

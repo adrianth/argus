@@ -14,6 +14,7 @@ import { ThemeContext, useThemeMode, type ThemeMode } from './theme'
 import { UiIcon } from './icons'
 import sampleYaml from './sample.yaml?raw'
 import promptTemplate from '../docs/prompts/argus-prompt-template.md?raw'
+import logoUrl from '../docs/images/logo-small.png'
 
 const THEME_ICON = { light: 'sun', dark: 'moon' } as const
 const NEXT_THEME: Record<ThemeMode, ThemeMode> = { light: 'dark', dark: 'light' }
@@ -313,9 +314,10 @@ export default function App() {
         }}
       >
         <header className="toolbar">
-          <strong className="app-title" title={arch?.document?.description ?? loaded?.fileName}>
-            {title}
-          </strong>
+          <div className="app-title app-brand">
+            <img src={logoUrl} alt="" className="app-logo" />
+            <strong>Argus</strong>
+          </div>
           {arch && (
             <>
               <Search arch={arch} onPick={navigate} onPickFlow={chooseFlow} />
@@ -367,14 +369,6 @@ export default function App() {
                 </button>
               </>
             )}
-            <button
-              className="toolbar-button"
-              title={`Theme: ${themeMode} (click to change)`}
-              aria-label="Toggle color theme"
-              onClick={() => setThemeMode(NEXT_THEME[themeMode])}
-            >
-              <UiIcon name={THEME_ICON[themeMode]} />
-            </button>
             {!embedded && (
               <>
                 <input
@@ -388,14 +382,21 @@ export default function App() {
                     e.target.value = ''
                   }}
                 />
-                <button title="Choose a YAML architecture file from your computer" onClick={() => fileInput.current?.click()}>Open YAML</button>
-                <button title="Load an architecture YAML from your clipboard" onClick={() => void loadFromClipboard()}>Paste YAML</button>
                 <button
-                  className="icon-btn"
-                  title="Copy the AI prompt template used to generate an architecture YAML file"
-                  onClick={() => void copyPromptTemplate()}
+                  className="toolbar-button"
+                  title="Open YAML: choose an architecture file from your computer"
+                  aria-label="Open YAML"
+                  onClick={() => fileInput.current?.click()}
                 >
-                  <UiIcon name={promptCopied ? 'check' : 'copy'} /> {promptCopied ? 'Copied!' : 'Copy AI prompt'}
+                  <UiIcon name="folder-open" />
+                </button>
+                <button
+                  className="toolbar-button"
+                  title="Paste YAML: load an architecture YAML from your clipboard"
+                  aria-label="Paste YAML"
+                  onClick={() => void loadFromClipboard()}
+                >
+                  <UiIcon name="clipboard-paste" />
                 </button>
                 {loaded && (
                   <button
@@ -408,6 +409,14 @@ export default function App() {
                 )}
               </>
             )}
+            <button
+              className="toolbar-button"
+              title={`Theme: ${themeMode} (click to change)`}
+              aria-label="Toggle color theme"
+              onClick={() => setThemeMode(NEXT_THEME[themeMode])}
+            >
+              <UiIcon name={THEME_ICON[themeMode]} />
+            </button>
         </header>
 
         <main className="main">

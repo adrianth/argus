@@ -24,6 +24,8 @@ export interface FloatingEdgeData extends Record<string, unknown> {
   attached?: boolean
   /** True when the edge is a connection of the selected component; drawn in the highlight colour. */
   linked?: boolean
+  /** True when the edge touches a selected container or one of its descendants; its label is drawn above that container. */
+  overContainer?: boolean
 }
 
 interface Rect {
@@ -145,7 +147,7 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
       {(data.label || data.step || items) && (
         <EdgeLabelRenderer>
           <div
-            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linked ? ' linked' : ''}`}
+            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linked ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}`}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
           >
             {(items ?? [{ n: data.step, name: data.label }]).map((i) => (
