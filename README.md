@@ -1,7 +1,15 @@
-# Argus
-**Architecture diagrams that stay true and tell the whole story**
+<p align="center">
+  <a href="https://adrianth.github.io/archx/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-small.png">
+      <img src="docs/images/logo-small.png" alt="Argus">
+    </picture>
+  </a>
+</p>
 
-Argus enables you to:
+
+## Argus enables architecture diagrams that stay true and tell the whole story
+
 *  Describe your complete architecture in a plain text file.
 *  Explore complex architectures visually as an interactive map.
 *  Select components and connections to dive into the details.
@@ -9,7 +17,7 @@ Argus enables you to:
 *  Share a diagram with your team easily.
 *  Keep diagrams up to date effortlessly (have an LLM help you).
   
-## Installation
+## Getting started
 
 The fastest way to get started is to use the hosted [Argus viewer](https://adrianth.github.io/archx/).
 
