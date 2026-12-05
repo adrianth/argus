@@ -2,10 +2,11 @@ import ELK from 'elkjs/lib/elk.bundled.js'
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api'
 import type { GEdge, GNode } from './graph'
 
-export type LayoutKind = 'layered-down' | 'layered-right' | 'force' | 'stress' | 'radial'
+export type LayoutKind = 'layered-down' | 'layered-right' | 'force' | 'stress' | 'radial' | 'mrtree'
 
 export const LAYOUTS: { id: LayoutKind; label: string }[] = [
   { id: 'stress', label: 'Stress' },
+  { id: 'mrtree', label: 'Mr. Tree' },
   { id: 'layered-down', label: 'Layered ↓' },
   { id: 'layered-right', label: 'Layered →' },
   { id: 'force', label: 'Force' },
@@ -76,6 +77,8 @@ function optionsFor(kind: LayoutKind): Record<string, string> {
       return { 'elk.algorithm': 'stress', 'elk.stress.desiredEdgeLength': '300', 'elk.spacing.nodeNode': '80' }
     case 'radial':
       return { 'elk.algorithm': 'radial', 'elk.spacing.nodeNode': '60', 'elk.radial.radius': '240' }
+    case 'mrtree':
+      return { 'elk.algorithm': 'mrtree', 'elk.spacing.nodeNode': '60' }
   }
 }
 
