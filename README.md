@@ -1,11 +1,25 @@
-# Argus! Architecture diagrams that stay true AND tell the whole story
+# Argus
+**Architecture diagrams that stay true and tell the whole story**
 
+Argus enables you to:
 *  Describe your complete architecture in a plain text file.
-*  Explore it visually as an interactive map.
-*  Select a component to see its details.
-*  Share with your team easily.
-*  Keep it up to date effortlessly (just have an LLM do it).
+*  Explore complex architectures visually as an interactive map.
+*  Select components and connections to dive into the details.
+*  Focus on a single flow at a time and get supporting information at each step along the way.
+*  Share a diagram with your team easily.
+*  Keep diagrams up to date effortlessly (have an LLM help you).
   
+## Installation
+
+The fastest way to get started is to use the hosted [Argus viewer](https://adrianth.github.io/archx/).
+
+To run the tool locally, clone the repository and run the build script.
+
+```bash
+npm run build
+```
+
+Then load `dist/index.html` in your browser.
 
 ![All components view](docs/images/all-components.png)
 
@@ -72,6 +86,7 @@ components:
     description: System of record for orders.
     technology: [PostgreSQL]
     confidence: documented # stated in a doc, not checked in code
+    lifecycle: deprecated
 
   - id: order-events
     name: Order Events
@@ -87,6 +102,7 @@ components:
     description: Emails customers when their order is confirmed.
     technology: [AWS Lambda]
     confidence: documented
+    lifecycle: proposed
 
 # directed arrows (from -> to) between components or containers
 connections:

@@ -24,6 +24,7 @@ components:
     owner: <owner team> # optional; who owns this component
     repoUrl: [https://github.com/org/repo] # optional; repository URL (or a list of URLs) holding the component code; never invent
     confidence: verified | documented | inferred | unknown # optional; how well the sources support this component
+    lifecycle: proposed | current | deprecated | historical # optional; omit if unclear (treated as current)
     sources: [<source id>]
     artifacts: [<artifact id>]
 connections: # directed; from/to may be components OR containers
@@ -35,6 +36,7 @@ connections: # directed; from/to may be components OR containers
     style: request-response | event | command | batch | stream
     protocol: REST | gRPC | Kafka | SQL ...
     confidence: verified | documented | inferred | unknown # optional; how well the sources support this connection
+    lifecycle: proposed | current | deprecated | historical # optional; omit if unclear (treated as current)
     description: 1-4 sentences; what flows and why; important context; error handling, retries, etc.
     sources: [...]
     artifacts: [...]
@@ -45,6 +47,7 @@ flows:
     sources: [...] # optional
     artifacts: [...] # optional
     confidence: verified | documented | inferred | unknown # optional; how well the sources support this flow
+    lifecycle: proposed | current | deprecated | historical # optional; omit if unclear (treated as current)
     steps:
       - connection: api-gw-to-search
         name: Request is sent to search service

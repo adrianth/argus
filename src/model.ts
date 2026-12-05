@@ -19,6 +19,7 @@ export interface Component extends Described {
   repoUrl: string[]
   aliases: string[]
   confidence?: Confidence
+  lifecycle?: Lifecycle
 }
 
 /** Whether the caller waits for a response (`sync`) or not (`async`). */
@@ -30,6 +31,10 @@ export type Style = 'request-response' | 'event' | 'command' | 'batch' | 'stream
 /** How well the entity is supported by the sources: checked, written down, deduced, or not known. */
 export type Confidence = 'verified' | 'documented' | 'inferred' | 'unknown'
 
+/** Where the entity is in its life: planned, in service, being phased out, or gone. */
+export type Lifecycle = 'proposed' | 'current' | 'deprecated' | 'historical'
+
+export const LIFECYCLES: readonly Lifecycle[] = ['proposed', 'current', 'deprecated', 'historical']
 export const INTERACTIONS: readonly Interaction[] = ['sync', 'async']
 export const STYLES: readonly Style[] = ['request-response', 'event', 'command', 'batch', 'stream']
 export const CONFIDENCES: readonly Confidence[] = ['verified', 'documented', 'inferred', 'unknown']
@@ -41,6 +46,7 @@ export interface Connection extends Described {
   style?: Style
   protocol?: string
   confidence?: Confidence
+  lifecycle?: Lifecycle
 }
 
 export interface FlowStep {
@@ -54,6 +60,7 @@ export interface Flow {
   name?: string
   description?: string
   confidence?: Confidence
+  lifecycle?: Lifecycle
   sources: string[]
   artifacts: string[]
   steps: FlowStep[]

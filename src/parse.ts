@@ -5,6 +5,7 @@ import type {
   Artifact,
   Component,
   Confidence,
+  Lifecycle,
   Connection,
   Container,
   Diagnostic,
@@ -15,7 +16,7 @@ import type {
   Source,
   Style,
 } from './model'
-import { CONFIDENCES, INTERACTIONS, STYLES, kindOf } from './model'
+import { CONFIDENCES, INTERACTIONS, LIFECYCLES, STYLES, kindOf } from './model'
 
 const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
@@ -49,8 +50,8 @@ const described = {
 
 const schemas = {
   container: z.object(described),
-  component: z.object({ ...described, type: str, container: str, technology: strArr, owner: str, repoUrl: z.union([z.string(), strArr]), aliases: strArr, confidence: str }),
-  connection: z.object({ ...described, from: str, to: str, interaction: str, style: str, type: str, protocol: str, confidence: str }),
+  component: z.object({ ...described, type: str, container: str, technology: strArr, owner: str, repoUrl: z.union([z.string(), strArr]), aliases: strArr, confidence: str, lifecycle: str }),
+  connection: z.object({ ...described, from: str, to: str, interaction: str, style: str, type: str, protocol: str, confidence: str, lifecycle: str }),
   source: z.object({
     id: z.string().min(1),
     type: str,
@@ -76,6 +77,7 @@ const flowSchema = z.object({
   name: str,
   description: str,
   confidence: str,
+  lifecycle: str,
   sources: strArr,
   artifacts: strArr,
   steps: z.array(z.object({ connection: z.string().min(1), name: str, description: str })).nullish(),
@@ -282,8 +284,19 @@ function parseFlows(section: unknown, arch: Architecture, add: Add) {
       steps,
     }) as Flow
     flow.confidence = checkConfidence(flow, add)
+    flow.lifecycle = checkLifecycle(flow, add)
     arch.flows[f.id] = flow
   })
+}
+
+// Drops an unknown lifecycle value with a warning, so the entity still loads.
+function checkLifecycle(e: { id: string; lifecycle?: string }, add: Add): Lifecycle | undefined {
+  if (e.lifecycle === undefined) return undefined
+  if (LIFECYCLES.includes(e.lifecycle as Lifecycle)) return e.lifecycle as Lifecycle
+  add('warning', `"${e.id}" has unknown lifecycle "${e.lifecycle}" (expected one of: ${LIFECYCLES.join(', ')}).`, {
+    entityId: e.id,
+  })
+  return undefined
 }
 
 // Drops an unknown confidence value with a warning, so the entity still loads.
@@ -331,12 +344,14 @@ function resolveReferences(arch: Architecture, add: Add) {
     c.artifacts = resolveList(c.id, 'artifact', c.artifacts, 'artifact')
     c.container = resolve(c.id, 'container', c.container, ['container'])
     c.confidence = checkConfidence(c, add)
+    c.lifecycle = checkLifecycle(c, add)
     if (!c.name) add('info', `Component "${c.id}" has no name.`, { entityId: c.id })
   }
   for (const c of Object.values(arch.connections)) {
     c.sources = resolveList(c.id, 'source', c.sources, 'source')
     c.artifacts = resolveList(c.id, 'artifact', c.artifacts, 'artifact')
     c.confidence = checkConfidence(c, add)
+    c.lifecycle = checkLifecycle(c, add)
     const hadFrom = c.from
     const hadTo = c.to
     c.from = resolve(c.id, 'from', c.from, ['component', 'container'])

@@ -124,6 +124,21 @@ describe('parseArchitecture', () => {
     expect(diagnostics.filter((d) => d.severity === 'warning')).toHaveLength(1)
   })
 
+  it('keeps valid lifecycle on components, connections and flows and drops unknown values with a warning', () => {
+    const { architecture, diagnostics } = parseArchitecture(
+      doc(
+        'components:\n  - id: a\n    lifecycle: proposed\n  - id: b\n    lifecycle: dead\n' +
+          'connections:\n  - id: c0\n    from: a\n    to: b\n    lifecycle: deprecated\n' +
+          'flows:\n  - id: f1\n    lifecycle: historical\n',
+      ),
+    )
+    expect(architecture!.components.a.lifecycle).toBe('proposed')
+    expect(architecture!.components.b.lifecycle).toBeUndefined()
+    expect(architecture!.connections.c0.lifecycle).toBe('deprecated')
+    expect(architecture!.flows.f1.lifecycle).toBe('historical')
+    expect(diagnostics.some((d) => d.severity === 'warning' && d.message.includes('lifecycle "dead"'))).toBe(true)
+  })
+
   it('keeps valid confidence on components and connections and drops unknown values with a warning', () => {
     const { architecture, diagnostics } = parseArchitecture(
       doc(

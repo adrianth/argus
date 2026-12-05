@@ -281,6 +281,7 @@ export function Sidebar({ arch, selection, onNavigate, canBack, canForward, onBa
           </Field>
         )}
         {flow.confidence && <Field label="Confidence">{flow.confidence}</Field>}
+        {flow.lifecycle && <Field label="Lifecycle">{flow.lifecycle}</Field>}
         {references(flow)}
       </div>
     </div>
@@ -324,6 +325,7 @@ export function Sidebar({ arch, selection, onNavigate, canBack, canForward, onBa
           </Field>
         )}
         {c.confidence && <Field label="Confidence">{c.confidence}</Field>}
+        {c.lifecycle && <Field label="Lifecycle">{c.lifecycle}</Field>}
         {c.owner && <Field label="Owner">{c.owner}</Field>}
         {c.repoUrl.length > 0 && (
           <Field label={c.repoUrl.length > 1 ? 'Repositories' : 'Repository'}>
@@ -383,6 +385,7 @@ export function Sidebar({ arch, selection, onNavigate, canBack, canForward, onBa
         {c.style && <Field label="Style">{c.style}</Field>}
         {c.protocol && <Field label="Protocol">{c.protocol}</Field>}
         {c.confidence && <Field label="Confidence">{c.confidence}</Field>}
+        {c.lifecycle && <Field label="Lifecycle">{c.lifecycle}</Field>}
         {references(c)}
         {metadata(c)}
         <MoreDetails id={c.id}>{flowSection(flowsOfConnection(c.id))}</MoreDetails>

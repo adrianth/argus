@@ -34,6 +34,9 @@ How the connection is carried: `request-response`, `event` (broker-mediated publ
 **Confidence**:
 How well the sources support a component, connection or flow: `verified` (seen in code or config), `documented` (stated in a document only), `inferred` (deduced from indirect evidence) or `unknown`. Optional; unknown values are flagged with a warning and dropped.
 
+**Lifecycle**:
+Where a component, connection or flow is in its life: `proposed` (planned), `current` (in service), `deprecated` (being phased out) or `historical` (no longer in service). Optional; when omitted it is treated as `current` but not set. Unknown values are flagged with a warning and dropped.
+
 **Source**:
 A reference to information that describes an entity, such as a Confluence page or repository.
 _Avoid_: Doc link, reference
