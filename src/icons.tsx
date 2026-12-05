@@ -155,6 +155,18 @@ export function TypeIcon({ type, size = 20 }: { type?: string; size?: number }) 
 const UI_ICON_PATHS = {
   'chevron-down': <path d="m6 9 6 6 6-6" />,
   'chevron-right': <path d="m9 18 6-6-6-6" />,
+  'corner-down-right': (
+    <>
+      <path d="m15 10 5 5-5 5" />
+      <path d="M4 4v7a4 4 0 0 0 4 4h12" />
+    </>
+  ),
+  'corner-left-up': (
+    <>
+      <path d="M14 9 9 4 4 9" />
+      <path d="M20 20h-7a4 4 0 0 1-4-4V4" />
+    </>
+  ),
   scan: (
     <>
       <path d="M3 7V5a2 2 0 0 1 2-2h2" />
@@ -225,9 +237,18 @@ const UI_ICON_PATHS = {
   ),
 }
 
-export function UiIcon({ name, size = 16 }: { name: keyof typeof UI_ICON_PATHS; size?: number }) {
+export function UiIcon({
+  name,
+  size = 16,
+  className,
+}: {
+  name: keyof typeof UI_ICON_PATHS
+  size?: number
+  className?: string
+}) {
   return (
     <svg
+      className={className}
       width={size}
       height={size}
       viewBox="0 0 24 24"

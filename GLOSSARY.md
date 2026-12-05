@@ -1,4 +1,4 @@
-# Architecture Explorer
+# Argus
 
 A web viewer that turns an architecture described in a YAML file into an interactive diagram, and exports it as a self-contained HTML page.
 

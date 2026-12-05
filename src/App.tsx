@@ -13,12 +13,34 @@ import { Search } from './components/Search'
 import { ThemeContext, useThemeMode, type ThemeMode } from './theme'
 import { UiIcon } from './icons'
 import sampleYaml from './sample.yaml?raw'
-import promptTemplate from '../docs/prompts/archx-prompt-template.md?raw'
+import promptTemplate from '../docs/prompts/argus-prompt-template.md?raw'
 
 const THEME_ICON = { light: 'sun', dark: 'moon' } as const
 const NEXT_THEME: Record<ThemeMode, ThemeMode> = { light: 'dark', dark: 'light' }
 
 const embedded: ExportPayload | null = readEmbeddedPayload()
+
+// Flow view and regular view remember their layouts separately.
+const REGULAR_LAYOUT_KEY = 'argus.layout.regular'
+const FLOW_LAYOUT_KEY = 'argus.layout.flow'
+
+function loadLayout(key: string, fallback: LayoutKind): LayoutKind {
+  try {
+    const stored = localStorage.getItem(key)
+    if (LAYOUTS.some((l) => l.id === stored)) return stored as LayoutKind
+  } catch {
+    // Storage may be unavailable; fall back to the default layout.
+  }
+  return fallback
+}
+
+function saveLayout(key: string, kind: LayoutKind) {
+  try {
+    localStorage.setItem(key, kind)
+  } catch {
+    // Storage may be unavailable; the choice just won't persist.
+  }
+}
 
 interface Loaded {
   fileName: string
@@ -27,7 +49,10 @@ interface Loaded {
 
 export default function App() {
   const [loaded, setLoaded] = useState<Loaded | null>(embedded ? { fileName: embedded.fileName, yaml: embedded.yaml } : null)
-  const [layout, setLayout] = useState<LayoutKind>(embedded?.view.layout ?? 'stress')
+  const [regularLayout, setRegularLayout] = useState<LayoutKind>(
+    () => embedded?.view.layout ?? loadLayout(REGULAR_LAYOUT_KEY, 'stress'),
+  )
+  const [flowLayout, setFlowLayout] = useState<LayoutKind>(() => loadLayout(FLOW_LAYOUT_KEY, 'layered-down'))
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set(embedded?.view.collapsed ?? []))
   const [selection, setSelection] = useState<Selection | null>(null)
   const [history, setHistory] = useState<{ items: Selection[]; index: number }>({ items: [], index: -1 })
@@ -46,6 +71,17 @@ export default function App() {
   const flows = useMemo(() => Object.values(arch?.flows ?? {}), [arch])
   const activeFlow = arch && flowId ? arch.flows[flowId] : undefined
   const viewArch = useMemo(() => (arch && activeFlow ? filterByFlow(arch, activeFlow) : arch), [arch, activeFlow])
+  const layout = activeFlow ? flowLayout : regularLayout
+
+  const changeLayout = (kind: LayoutKind) => {
+    if (activeFlow) {
+      setFlowLayout(kind)
+      saveLayout(FLOW_LAYOUT_KEY, kind)
+    } else {
+      setRegularLayout(kind)
+      saveLayout(REGULAR_LAYOUT_KEY, kind)
+    }
+  }
 
   const loadText = useCallback((fileName: string, yaml: string) => {
     setLoaded({ fileName, yaml })
@@ -177,6 +213,33 @@ export default function App() {
     if (i >= 0) setStepIndex(i)
   }, [activeFlow, selection, stepIndex])
 
+  // Escape leaves flow view; inside text fields it keeps its own meaning (e.g. closing search).
+  useEffect(() => {
+    if (!activeFlow) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      const el = e.target as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      setFlowId('')
+      setStepIndex(0)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeFlow])
+
+  // In the regular view, Escape closes the sidebar by clearing the selection.
+  useEffect(() => {
+    if (activeFlow || !selection) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      const el = e.target as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      setSelection(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeFlow, selection])
+
   const canBack = history.index > 0
   const canForward = history.index < history.items.length - 1
 
@@ -220,13 +283,13 @@ export default function App() {
     }
   }, [embedded, loadText])
 
-  const title = arch?.document?.name ?? loaded?.fileName ?? 'Architecture Explorer'
+  const title = arch?.document?.name ?? loaded?.fileName ?? 'Argus'
 
   const exportHtml = () => {
     if (!loaded) return
     const base = (arch?.document?.id ?? loaded.fileName.replace(/\.[^.]+$/, '')) || 'architecture'
     downloadExport(
-      { fileName: loaded.fileName, yaml: loaded.yaml, view: { layout, collapsed: [...collapsed] } },
+      { fileName: loaded.fileName, yaml: loaded.yaml, view: { layout: regularLayout, collapsed: [...collapsed] } },
       title,
       base,
     )
@@ -255,10 +318,10 @@ export default function App() {
           </strong>
           {arch && (
             <>
-              <Search arch={arch} onPick={navigate} />
+              <Search arch={arch} onPick={navigate} onPickFlow={chooseFlow} />
               <label className="control">
                 Layout
-                <select value={layout} onChange={(e) => setLayout(e.target.value as LayoutKind)}>
+                <select value={layout} onChange={(e) => changeLayout(e.target.value as LayoutKind)}>
                   {LAYOUTS.map((l) => (
                     <option key={l.id} value={l.id}>
                       {l.label}
@@ -373,12 +436,13 @@ export default function App() {
                   flow={activeFlow}
                   stepIndex={stepIndex}
                   onStep={goToStep}
+                  onPickFlow={chooseFlow}
                 />
               )}
             </>
           ) : (
             <div className="empty">
-              <h1>Architecture Explorer</h1>
+              <h1>Argus</h1>
               <p>Drop a YAML architecture file here, open one, or paste it from your clipboard.</p>
               <p>Don't have one yet? Copy the AI prompt template below and use it with your favorite AI assistant.</p>
               <div className="empty-actions">

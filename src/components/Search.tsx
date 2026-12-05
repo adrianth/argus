@@ -4,12 +4,20 @@ import { displayName } from '../model'
 
 interface Hit {
   id: string
-  kind: 'container' | 'component' | 'connection'
+  kind: 'container' | 'component' | 'connection' | 'flow'
   label: string
   aliases: string[]
 }
 
-export function Search({ arch, onPick }: { arch: Architecture; onPick: (id: string) => void }) {
+export function Search({
+  arch,
+  onPick,
+  onPickFlow,
+}: {
+  arch: Architecture
+  onPick: (id: string) => void
+  onPickFlow: (id: string) => void
+}) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
 
@@ -20,6 +28,7 @@ export function Search({ arch, onPick }: { arch: Architecture; onPick: (id: stri
       ...Object.values(arch.containers).map((e) => ({ id: e.id, kind: 'container' as const, label: displayName(e), aliases: [] })),
       ...Object.values(arch.components).map((e) => ({ id: e.id, kind: 'component' as const, label: displayName(e), aliases: e.aliases })),
       ...Object.values(arch.connections).map((e) => ({ id: e.id, kind: 'connection' as const, label: displayName(e), aliases: [] })),
+      ...Object.values(arch.flows).map((f) => ({ id: f.id, kind: 'flow' as const, label: f.name || f.id, aliases: [] })),
     ]
     return all
       .filter(
@@ -30,8 +39,9 @@ export function Search({ arch, onPick }: { arch: Architecture; onPick: (id: stri
       )
   }, [arch, query])
 
-  const pick = (id: string) => {
-    onPick(id)
+  const pick = (h: Hit) => {
+    if (h.kind === 'flow') onPickFlow(h.id)
+    else onPick(h.id)
     setQuery('')
     setOpen(false)
   }
@@ -49,7 +59,7 @@ export function Search({ arch, onPick }: { arch: Architecture; onPick: (id: stri
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 120)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && hits[0]) pick(hits[0].id)
+          if (e.key === 'Enter' && hits[0]) pick(hits[0])
           if (e.key === 'Escape') setOpen(false)
         }}
       />
@@ -57,8 +67,8 @@ export function Search({ arch, onPick }: { arch: Architecture; onPick: (id: stri
         <ul className="search-results">
           {hits.length === 0 && <li className="muted">No matches</li>}
           {hits.map((h) => (
-            <li key={h.id}>
-              <button onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h.id)}>
+            <li key={`${h.kind}:${h.id}`}>
+              <button onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h)}>
                 <span className={`kind kind-${h.kind}`}>{h.kind === 'connection' ? 'conn' : h.kind}</span>
                 <span>{h.label}</span>
                 <span className="search-sep" aria-hidden="true">·</span>

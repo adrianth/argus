@@ -20,8 +20,10 @@ export interface FloatingEdgeData extends Record<string, unknown> {
   connectionIds: string[]
   hasReverse?: boolean
   bundled?: boolean
-  /** True when an endpoint is the selected node, so the label must stay above it. */
+  /** True when an endpoint is selected. */
   attached?: boolean
+  /** True when the edge is a connection of the selected component; drawn in the highlight colour. */
+  linked?: boolean
 }
 
 interface Rect {
@@ -134,7 +136,7 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
         path={path}
         markerEnd={markerEnd}
         interactionWidth={data.hasReverse ? 12 : 16}
-        className={selected ? 'edge-selected' : undefined}
+        className={[selected && 'edge-selected', data.linked && 'edge-linked'].filter(Boolean).join(' ') || undefined}
         style={{
           strokeDasharray: edgeDash(data.interaction),
           strokeWidth: data.bundled ? 2.5 : 1.6,
@@ -143,13 +145,13 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
       {(data.label || data.step || items) && (
         <EdgeLabelRenderer>
           <div
-            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.attached ? ' attached' : ''}`}
+            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linked ? ' linked' : ''}`}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
           >
             {(items ?? [{ n: data.step, name: data.label }]).map((i) => (
               <div
                 key={i.n ?? 'label'}
-                className={`edge-label${selected ? ' selected' : ''}`}
+                className={`edge-label${selected ? ' selected' : ''}${data.linked ? ' edge-linked' : ''}`}
                 onClick={() => selectEdge(id, data.connectionIds, source, target)}
               >
                 {i.n && <span className="edge-step">{i.n}</span>}

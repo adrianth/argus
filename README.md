@@ -1,6 +1,11 @@
-# ArchX: architecture diagrams that stay true and tell the whole story
+# Argus! Architecture diagrams that stay true AND tell the whole story
 
-**Describe your architecture once, in a plain text file. Explore it as a living, clickable map.**
+*  Describe your complete architecture in a plain text file.
+*  Explore it visually as an interactive map.
+*  Select a component to see its details.
+*  Share with your team easily.
+*  Keep it up to date effortlessly (just have an LLM do it).
+  
 
 ![All components view](docs/images/all-components.png)
 
@@ -9,21 +14,17 @@
 - **They're laborious.** Dragging boxes and arrows around a canvas takes hours, and nobody wants to do it twice.
 - **They go stale fast.** The moment the system changes, the picture is wrong, and nobody remembers to fix it.
 - **They can't hold the detail.** A box labelled "Order Service" doesn't tell you who owns it, all the things it talks to, how, why, what happens when it fails, or where the code lives. That knowledge ends up scattered across wikis, tickets and people's heads.
-- **They show everything or nothing.** One giant diagram is unreadable; ten small ones drift apart.
+- **They show everything or nothing.** One giant diagram is unreadable; ten small ones drift apart. Also, there's just no way to capture all important information in a single view.
 
 ## The idea
 
-ArchX flips the model: the architecture is data, and the diagram is just a view of it.
+Argus flips the model: the architecture is captured as structured data, and there's no limit to the amount of detail you can include. The interactive viewer can then slice the data into whatever view of it you need.
 
-You describe your system in a simple YAML file: components, how they're grouped, and how they connect. ArchX turns it into an interactive diagram you can explore, search and share.
-
-- **Text, not pixels.** Lives in your repo, gets reviewed in pull requests, and diffs like code. Updating the architecture is a one-line change, not a redraw.
-- **Detail lives behind every box and arrow.** Click any component, container or connection to see its description, technology, owner, repository, protocol, sync or async behavior, error handling and sources. Attach OpenAPI specs, AsyncAPI, Mermaid diagrams and other documents right to the thing they describe.
-- **Trustworthy by design.** Mark each element as `verified` (seen in code), `documented`, `inferred` or `unknown`, so readers know what's solid and what's a best guess. Every element can point to the sources it came from.
+You describe your system in a simple YAML file: components, how they're grouped, and how they connect. Argus turns it into an interactive diagram you can explore, search and share.
 
 ## What it looks like
 
-A tiny but complete example. Copy it and paste it into the [ArchX viewer](https://adrianth.github.io/archx/) to see it in action.
+A tiny but complete example. Copy it and paste it into the [Argus viewer](https://adrianth.github.io/archx/) to see it in action.
 
 ```yaml
 schemaVersion: "1.0"
@@ -170,13 +171,13 @@ artifacts:
 
 ## Flows help visualize a request traveling through the system
 
-Define a **flow** as an ordered walk through your connections, and ArchX lights up the path step by step, with a plain-language explanation of what happens at each hop.
+Define a **flow** as an ordered walk through your connections, and Argus lights up the path step by step, with a plain-language explanation of what happens at each hop.
 
 ![Flow view](docs/images/flow-view.png)
 
 ## Let an LLM do the heavy lifting
 
-The format is simple and explicit, so AI is great at it. Give an LLM your code, docs and design notes along with the prompt in [docs/prompts/archx-prompt-template.md](docs/prompts/archx-prompt-template.md), and it drafts the YAML for you. Review, tweak, load, done. Re-run it when things change and the diagram catches up. Have an AI agent merge multiple YAML files generated from different sources to produce a complete architecture description.
+The format is simple and explicit, so AI is great at it. Give an LLM your code, docs and design notes along with the prompt in [docs/prompts/argus-prompt-template.md](docs/prompts/argus-prompt-template.md), and it drafts the YAML for you. Review, tweak, load, done. Re-run it when things change and the diagram catches up. You can also have the LLM merge multiple YAML files generated from different sources to produce a complete architecture description.
 
 ## Share it anywhere, easily
 

@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Architecture Explorer</title>
+    <title>Argus</title>
     <script>
       // Applied before paint so the page never flashes the wrong theme; src/theme.ts keeps it in sync afterwards.
       (function () {
         try {
-          var stored = localStorage.getItem('archx.theme')
+          var stored = localStorage.getItem('argus.theme')
           var theme = stored === 'light' || stored === 'dark' ? stored : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
           document.documentElement.dataset.theme = theme
         } catch (e) {}

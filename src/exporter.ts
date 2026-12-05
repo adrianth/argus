@@ -6,7 +6,7 @@ export interface ExportPayload {
   view: { layout: LayoutKind; collapsed: string[] }
 }
 
-export const DATA_ELEMENT_ID = 'archx-data'
+export const DATA_ELEMENT_ID = 'argus-data'
 
 // Captured before React mounts, so it is the pristine single-file page.
 const TEMPLATE_HTML: string =

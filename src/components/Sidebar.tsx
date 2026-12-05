@@ -16,10 +16,10 @@ interface Props {
   flow?: Flow
   stepIndex?: number
   onStep?: (index: number) => void
+  onPickFlow?: (id: string) => void
 }
 
-const SIDEBAR_WIDTH_KEY = 'archx.sidebarWidth'
-const DETAILS_OPEN_KEY = 'archx.detailsOpen'
+const SIDEBAR_WIDTH_KEY = 'argus.sidebarWidth'
 const DEFAULT_SIDEBAR_WIDTH = 380
 
 function clampSidebarWidth(width: number) {
@@ -80,12 +80,12 @@ function Disclosure({
 
 function MoreDetails({ id, children }: { id: string; children?: ReactNode }) {
   return (
-    <Disclosure className="more-details" summary="Details" storageKey={DETAILS_OPEN_KEY}>
+    <section className="more-details">
       {children}
       <Field label="Entity ID">
         <code className="id">{id}</code>
       </Field>
-    </Disclosure>
+    </section>
   )
 }
 
@@ -110,7 +110,7 @@ function Chips({ items }: { items: string[] }) {
   )
 }
 
-export function Sidebar({ arch, selection, onNavigate, canBack, canForward, onBack, onForward, flow, stepIndex = 0, onStep }: Props) {
+export function Sidebar({ arch, selection, onNavigate, canBack, canForward, onBack, onForward, flow, stepIndex = 0, onStep, onPickFlow }: Props) {
   const nameOf = (id: string) =>
     displayName(arch.components[id] ?? arch.containers[id] ?? arch.connections[id] ?? { id })
 
@@ -121,14 +121,26 @@ export function Sidebar({ arch, selection, onNavigate, canBack, canForward, onBa
     </button>
   )
 
-  const connectionRow = (id: string) => {
+  const connectionRow = (id: string, peerId?: string, incoming = false) => {
     const c = arch.connections[id]
     return (
-      <button key={id} className="entity-link" onClick={() => onNavigate(id)}>
-        <span className="kind kind-connection">conn</span>
-        {c.name || `${nameOf(c.from!)} → ${nameOf(c.to!)}`}
-        {c.protocol && <span className="muted"> · {c.protocol}</span>}
-      </button>
+      <div key={id} className="connection-row">
+        <button className="entity-link" onClick={() => onNavigate(id)}>
+          <span className="kind kind-connection">conn</span>
+          {c.name || `${nameOf(c.from!)} → ${nameOf(c.to!)}`}
+          {c.protocol && <span className="muted"> · {c.protocol}</span>}
+        </button>
+        {peerId && (
+          <div className="connection-peer">
+            <UiIcon
+              name={incoming ? 'corner-left-up' : 'corner-down-right'}
+              size={14}
+              className="connection-peer-icon"
+            />
+            {link(peerId)}
+          </div>
+        )}
+      </div>
     )
   }
 
@@ -183,22 +195,51 @@ export function Sidebar({ arch, selection, onNavigate, canBack, canForward, onBa
       </section>
     ) : null
 
-  const connectionLists = (outgoing: { id: string }[], incoming: { id: string }[]) => (
+  const connectionLists = (
+    outgoing: { id: string; to?: string }[],
+    incoming: { id: string; from?: string }[],
+  ) => (
     <>
       {outgoing.length > 0 && (
         <section>
           <h3>Outgoing connections</h3>
-          {outgoing.map((x) => connectionRow(x.id))}
+          {outgoing.map((x) => connectionRow(x.id, x.to))}
         </section>
       )}
       {incoming.length > 0 && (
         <section>
           <h3>Incoming connections</h3>
-          {incoming.map((x) => connectionRow(x.id))}
+          {incoming.map((x) => connectionRow(x.id, x.from, true))}
         </section>
       )}
     </>
   )
+
+  const flowsOfComponent = (componentId: string) =>
+    Object.values(arch.flows).filter((f) =>
+      f.steps.some((st) => {
+        const c = arch.connections[st.connection]
+        return c?.from === componentId || c?.to === componentId
+      }),
+    )
+
+  const flowsOfConnection = (connectionId: string) =>
+    Object.values(arch.flows).filter((f) => f.steps.some((st) => st.connection === connectionId))
+
+  const flowSection = (flows: Flow[]) =>
+    flows.length > 0 && (
+      <section>
+        <h3>Flows</h3>
+        {flows.map((f) => (
+          <div key={f.id}>
+            <button className="entity-link" onClick={() => onPickFlow?.(f.id)}>
+              <span className="kind kind-flow">flow</span>
+              {f.name || f.id}
+            </button>
+          </div>
+        ))}
+      </section>
+    )
 
   const common = (e: Described) => (
     <>{e.description && <p className="description">{e.description}</p>}</>
@@ -252,7 +293,11 @@ export function Sidebar({ arch, selection, onNavigate, canBack, canForward, onBa
   if (selection.type === 'bundle') {
     title = `${selection.connectionIds.length} connections`
     subtitle = `${nameOf(selection.source)} → ${nameOf(selection.target)}`
-    body = <section>{selection.connectionIds.map(connectionRow)}</section>
+    body = (
+      <section>
+        {selection.connectionIds.map((id) => connectionRow(id, arch.connections[id].to))}
+      </section>
+    )
   } else if (arch.components[selection.id]) {
     const c = arch.components[selection.id]
     title = displayName(c)
@@ -298,8 +343,8 @@ export function Sidebar({ arch, selection, onNavigate, canBack, canForward, onBa
         {references(c)}
         {metadata(c)}
         <MoreDetails id={c.id}>
-          {c.container && <Field label="Container">{link(c.container)}</Field>}
           {connectionLists(outgoing, incoming)}
+          {flowSection(flowsOfComponent(c.id))}
         </MoreDetails>
       </>
     )
@@ -340,7 +385,7 @@ export function Sidebar({ arch, selection, onNavigate, canBack, canForward, onBa
         {c.confidence && <Field label="Confidence">{c.confidence}</Field>}
         {references(c)}
         {metadata(c)}
-        <MoreDetails id={c.id} />
+        <MoreDetails id={c.id}>{flowSection(flowsOfConnection(c.id))}</MoreDetails>
       </>
     )
   } else {

@@ -21,7 +21,7 @@ import { ComponentNode, ContainerNode, type ComponentData, type ContainerData } 
 import { FloatingEdge, type FloatingEdgeData } from './FloatingEdge'
 import { UiIcon } from '../icons'
 
-const SHOW_GRID_KEY = 'archx.showGrid'
+const SHOW_GRID_KEY = 'argus.showGrid'
 
 function loadShowGrid() {
   try {
@@ -64,6 +64,9 @@ interface Props {
 const FIT_PADDING = '1%'
 
 const SELECTED_NODE_Z = 2500
+const SELECTED_CONTAINER_Z = 1
+const EDGE_Z = 20
+const LINKED_EDGE_Z = 21
 const ARROW_SIZE = 18
 const SELECTED_ARROW_SIZE = 12
 
@@ -194,7 +197,7 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
           source: e.source,
           target: e.target,
           type: 'floating',
-          zIndex: 5,
+          zIndex: EDGE_Z,
           markerEnd: { type: MarkerType.ArrowClosed, width: ARROW_SIZE, height: ARROW_SIZE, color: 'var(--edge)' },
           data: {
             label: flow ? flowLabel : e.label,
@@ -231,12 +234,14 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
 
   useEffect(() => {
     if (!focus) return
+    // Navigating selects a single entity, so drop React Flow's own selection of other nodes.
+    setNodes((all) => (all.some((n) => n.selected) ? all.map((n) => (n.selected ? { ...n, selected: false } : n)) : all))
     focusRef.current = focus
     if (!layoutPending.current) {
       applyFocus(focus)
       focusRef.current = null
     }
-  }, [focus, applyFocus])
+  }, [focus, applyFocus, setNodes])
 
   const selectedIds = useMemo(() => {
     if (!selection) return new Set<string>()
@@ -246,16 +251,28 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
   // Panel selection plus React Flow's own selection (set on drag start), so dragging behaves like selecting.
   const selectedNodeIds = useMemo(() => new Set([...selectedIds, ...nodes.filter((n) => n.selected).map((n) => n.id)]), [nodes, selectedIds])
 
-  const renderNodes = useMemo(
-    () =>
-      nodes.map((n) => {
-        // React Flow owns multi-selection (n.selected); the panel selection is merged in on top.
-        const selected = selectedIds.has(n.id) || !!n.selected
-        const zIndex = selected ? SELECTED_NODE_Z : n.zIndex
-        return !!n.selected === selected && n.zIndex === zIndex ? n : { ...n, selected, zIndex }
-      }),
-    [nodes, selectedIds],
-  )
+  // Selected components, and components inside a selected container, are drawn above connection labels.
+  // A selected container itself stays behind edge lines and labels (but above other containers).
+  const renderNodes = useMemo(() => {
+    const parents = new Map(nodes.map((n) => [n.id, n.parentId]))
+    const inSelectedContainer = (id: string) => {
+      for (let p = parents.get(id); p; p = parents.get(p)) if (selectedNodeIds.has(p)) return true
+      return false
+    }
+    return nodes.map((n) => {
+      // React Flow owns multi-selection (n.selected); the panel selection is merged in on top.
+      const selected = selectedIds.has(n.id) || !!n.selected
+      const zIndex =
+        n.type === 'container'
+          ? selected
+            ? SELECTED_CONTAINER_Z
+            : n.zIndex
+          : selected || inSelectedContainer(n.id)
+            ? SELECTED_NODE_Z
+            : n.zIndex
+      return !!n.selected === selected && n.zIndex === zIndex ? n : { ...n, selected, zIndex }
+    })
+  }, [nodes, selectedIds, selectedNodeIds])
   const renderEdges = useMemo(
     () =>
       edges.map((e) => {
@@ -263,16 +280,20 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
           selection?.type === 'bundle'
             ? selection.edgeId === e.id
             : selection?.type === 'entity' && !!e.data?.connectionIds.includes(selection.id)
+        const attached = selectedNodeIds.has(e.source) || selectedNodeIds.has(e.target)
+        // Connections of a selected component are red; an explicitly selected connection stays blue.
+        const linked = attached && !selected
         // The arrow is a React Flow marker with its own color and size, so it must follow the selection alongside the line.
         const size = selected ? SELECTED_ARROW_SIZE : ARROW_SIZE
-        const color = selected ? 'var(--accent)' : 'var(--edge)'
+        const color = linked ? 'var(--highlight)' : selected ? 'var(--accent)' : 'var(--edge)'
         const m = typeof e.markerEnd === 'object' ? e.markerEnd : undefined
-        const attached = selectedNodeIds.has(e.source) || selectedNodeIds.has(e.target)
-        if (!!e.selected === selected && !!e.data?.attached === attached && m?.color === color && m.width === size && m.height === size) return e
+        const zIndex = selected ? LINKED_EDGE_Z + 1 : linked ? LINKED_EDGE_Z : EDGE_Z
+        if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.linked === linked && m?.color === color && m.width === size && m.height === size) return e
         return {
           ...e,
           selected,
-          data: { ...e.data!, attached },
+          zIndex,
+          data: { ...e.data!, attached, linked },
           markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
         }
       }),
@@ -334,16 +355,27 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeDoubleClick={(_, n) => n.type === 'container' && fitContainer(n.id)}
-        onNodeClick={(_, n) => onSelect({ type: 'entity', id: n.id })}
+        onNodeClick={(ev, n) => {
+          // The second click of a double-click must not toggle again, or it would undo the first and interfere with the double-click action.
+          if (ev.detail > 1) return
+          // Clicking the already-selected entity clears the selection.
+          const isSelected = selection?.type === 'entity' && selection.id === n.id
+          onSelect(isSelected ? null : { type: 'entity', id: n.id })
+          if (isSelected) setNodes((all) => all.map((x) => (x.selected ? { ...x, selected: false } : x)))
+        }}
         onEdgeClick={(_, e) => {
           const ids = (e.data as FloatingEdgeData).connectionIds
-          onSelect(ids.length === 1 ? { type: 'entity', id: ids[0] } : { type: 'bundle', edgeId: e.id, connectionIds: ids, source: e.source, target: e.target })
-          applyFocus({ ids: [e.source, e.target], nonce: 0, onlyIfHidden: true })
+          const next: Selection = ids.length === 1 ? { type: 'entity', id: ids[0] } : { type: 'bundle', edgeId: e.id, connectionIds: ids, source: e.source, target: e.target }
+          const isSelected = selection?.type === 'bundle' ? selection.edgeId === e.id && next.type === 'bundle' : selection?.type === 'entity' && next.type === 'entity' && selection.id === next.id
+          onSelect(isSelected ? null : next)
+          if (!isSelected) applyFocus({ ids: [e.source, e.target], nonce: 0, onlyIfHidden: true })
         }}
         onPaneClick={() => onSelect(null)}
         nodesConnectable={false}
         // Selected nodes already get SELECTED_NODE_Z; React Flow's extra +1000 would lift unrelated edges' stacking relative to it.
         elevateNodesOnSelect={false}
+        // Auto mode derives an edge's z from its endpoint nodes, which would lift lines above their labels.
+        zIndexMode="manual"
         multiSelectionKeyCode={['Meta', 'Control', 'Shift']}
         selectionKeyCode="Shift"
         snapToGrid={showGrid}        snapGrid={[15, 15]}

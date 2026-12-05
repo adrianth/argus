@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useState } from 'react'
 export type ThemeMode = 'light' | 'dark'
 export type ResolvedTheme = ThemeMode
 
-const STORAGE_KEY = 'archx.theme'
+const STORAGE_KEY = 'argus.theme'
 
 function loadThemeMode(): ThemeMode {
   try {

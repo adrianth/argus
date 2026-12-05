@@ -6,7 +6,8 @@
   --border: #d9dee7;
   --accent: #3b6cf6;
   --edge: #7b8494;
-  --container-bg: rgba(59, 108, 246, 0.06);
+  --highlight: #c0392b;
+  --container-bg: color-mix(in srgb, var(--bg) 94%, var(--accent));
   --container-border: rgba(59, 108, 246, 0.45);
   --code-bg: #f0f2f6;
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23667085' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
@@ -21,7 +22,8 @@
   --border: #2f3744;
   --accent: #7ea1ff;
   --edge: #8a94a6;
-  --container-bg: rgba(126, 161, 255, 0.07);
+  --highlight: #e0656b;
+  --container-bg: color-mix(in srgb, var(--bg) 93%, var(--accent));
   --container-border: rgba(126, 161, 255, 0.45);
   --code-bg: #232a35;
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2398a2b3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
@@ -38,7 +40,8 @@
     --border: #2f3744;
     --accent: #7ea1ff;
     --edge: #8a94a6;
-    --container-bg: rgba(126, 161, 255, 0.07);
+    --highlight: #e0656b;
+    --container-bg: color-mix(in srgb, var(--bg) 93%, var(--accent));
     --container-border: rgba(126, 161, 255, 0.45);
     --code-bg: #232a35;
     --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2398a2b3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
@@ -225,8 +228,8 @@ background-size: 14px 14px;
   background: var(--panel);
 }
 .node.selected {
-  outline: 2.5px solid var(--accent);
-  outline-offset: 1px;
+  outline: 3.5px solid var(--accent);
+  outline-offset: 0;
 }
 .node.component {
   display: flex;
@@ -397,13 +400,17 @@ background-size: 14px 14px;
   max-height: none;
 }
 /* Edges */
-/* The selected node sits at 2500, above every other edge and label. Only edges attached to it (lifted to ~2505 by React Flow) get labels above it. */
+/* Selected components sit at 2500, above all labels. A selected container sits at 1, behind edge lines and labels (1100). */
 .react-flow__edge-path {
   stroke: var(--edge);
 }
 .react-flow__edge-path.edge-selected {
   stroke: var(--accent);
   stroke-width: 3px !important;
+}
+/* Connections of the selected component. Declared after edge-selected so it takes precedence. */
+.react-flow__edge-path.edge-linked {
+  stroke: var(--highlight);
 }
 .edge-labels {
   position: absolute;
@@ -414,11 +421,11 @@ background-size: 14px 14px;
   gap: 3px;
   pointer-events: none;
 }
+.edge-labels.linked {
+  z-index: 1500;
+}
 .edge-labels.selected {
   z-index: 2000;
-}
-.edge-labels.attached {
-  z-index: 3000;
 }
 .edge-label {
   pointer-events: all;
@@ -454,6 +461,10 @@ background-size: 14px 14px;
   border-color: var(--accent);
   color: var(--accent);
 }
+.edge-label.edge-linked {
+  border-color: var(--highlight);
+  color: var(--highlight);
+}
 .diagram.animate .react-flow__node {
   transition: transform 0.4s ease;
 }
@@ -469,6 +480,7 @@ background-size: 14px 14px;
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: clip;
 }
 .sidebar-resizer {
   position: absolute;
@@ -527,6 +539,7 @@ background-size: 14px 14px;
 }
 .sidebar-body {
   overflow: auto;
+  overflow-wrap: anywhere;
   padding: 0 16px 24px;
 }
 .description {
@@ -553,10 +566,13 @@ background-size: 14px 14px;
 }
 .entity-link {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   width: 100%;
+  min-width: 0;
   text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
   border: none;
   background: none;
   padding: 4px 4px;
@@ -564,6 +580,9 @@ background-size: 14px 14px;
 }
 .entity-link:hover {
   background: var(--code-bg);
+}
+.entity-link .kind {
+  margin-top: 2px;
 }
 .kind {
   flex: none;
@@ -582,6 +601,9 @@ background-size: 14px 14px;
 }
 .kind-connection {
   background: #10a37f;
+}
+.kind-flow {
+  background: #f59e0b;
 }
 .ref {
   margin-bottom: 10px;
@@ -760,8 +782,6 @@ li.sev-info .sev-dot {
 
 .sidebar .more-details {
   margin-top: 16px;
-  padding-top: 8px;
-  border-top: 1px solid #e5e7eb;
 }
 .disclosure-summary {
   cursor: pointer;
@@ -772,10 +792,6 @@ li.sev-info .sev-dot {
 }
 .disclosure-summary::-webkit-details-marker {
   display: none;
-}
-.sidebar .more-details > summary {
-  font-weight: 600;
-  margin-bottom: 8px;
 }
 
 .nav-buttons {
@@ -807,4 +823,20 @@ li.sev-info .sev-dot {
   border-radius: 10px;
   font-size: 11.5px;
   color: var(--muted, inherit);
+}
+
+.connection-row {
+  margin-bottom: 6px;
+}
+.connection-peer {
+  padding-left: 16px;
+}
+.connection-peer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.connection-peer-icon {
+  flex: none;
+  opacity: 0.6;
 }
