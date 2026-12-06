@@ -12,6 +12,7 @@ import {
   type Edge,
   type Node,
 } from '@xyflow/react'
+import { toPng } from 'html-to-image'
 import type { Architecture } from '../model'
 import { displayName, type Flow } from '../model'
 import { projectGraph } from '../graph'
@@ -79,7 +80,7 @@ type FlowNode = Node<ComponentData | ContainerData>
 type FlowEdge = Edge<FloatingEdgeData>
 
 export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSelect }: Props) {
-  const { fitView, getViewport, getInternalNode } = useReactFlow()
+  const { fitView, getViewport, getInternalNode, getNodes, getNodesBounds } = useReactFlow()
   const store = useReactFlowStoreApi()
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>([])
@@ -336,6 +337,37 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
     else void document.documentElement.requestFullscreen()
   }
 
+  const diagramRef = useRef<HTMLDivElement>(null)
+  const savePng = async () => {
+    const el = diagramRef.current?.querySelector<HTMLElement>('.react-flow__viewport')
+    const all = getNodes().filter((n) => !n.hidden)
+    if (!el || !all.length) return
+    const bounds = getNodesBounds(all)
+    const pad = 20
+    const width = Math.ceil(bounds.width + pad * 2)
+    const height = Math.ceil(bounds.height + pad * 2)
+    // html-to-image does not inline stylesheet-driven strokes on SVG paths, so pin them for the capture.
+    const paths = [...el.querySelectorAll<SVGPathElement>('.react-flow__edge-path')]
+    const saved = paths.map((p) => p.style.stroke)
+    paths.forEach((p) => (p.style.stroke = getComputedStyle(p).stroke))
+    // Render only the viewport layer (no background or controls), re-positioned so the entities' bounds fill the image.
+    const dataUrl = await toPng(el, {
+      pixelRatio: 2,
+      backgroundColor: '#ffffff',
+      width,
+      height,
+      style: {
+        width: `${width}px`,
+        height: `${height}px`,
+        transform: `translate(${pad - bounds.x}px, ${pad - bounds.y}px) scale(1)`,
+      },
+    }).finally(() => paths.forEach((p, i) => (p.style.stroke = saved[i])))
+    const a = document.createElement('a')
+    a.href = dataUrl
+    a.download = `${arch.document?.name ?? 'diagram'}.png`.replace(/[\\/:*?"<>|]+/g, '-')
+    a.click()
+  }
+
   const fitContainer = useCallback(
     (id: string) =>
       setNodes((all) => {
@@ -373,7 +405,7 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
   )
 
   return (
-    <div className={`diagram${animate ? ' animate' : ''}`}>
+    <div ref={diagramRef} className={`diagram${animate ? ' animate' : ''}`}>
       <ReactFlow
         nodes={renderNodes}
         edges={renderEdges}
@@ -433,6 +465,9 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
             aria-pressed={showGrid}
           >
             <UiIcon name="grid" size={23} />
+          </ControlButton>
+          <ControlButton onClick={() => void savePng()} title="Save view as PNG" aria-label="Save view as PNG">
+            <UiIcon name="camera" size={23} />
           </ControlButton>
           <ControlButton
             onClick={toggleFullscreen}
