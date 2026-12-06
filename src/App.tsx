@@ -454,7 +454,7 @@ export default function App() {
           ) : (
             <div className="empty">
               <h1>Argus</h1>
-              <p>Drop a YAML architecture file here, open one, or paste it from your clipboard.</p>
+              <p>Drop an Argus YAML file here, or paste it from your clipboard.</p>
               <p>Don't have one yet? Copy the AI prompt template below and use it with your favorite AI assistant.</p>
               <div className="empty-actions">
                 <button className="primary" title="Choose a YAML architecture file from your computer" onClick={() => fileInput.current?.click()}>
