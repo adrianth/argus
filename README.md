@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://adrianth.github.io/archx/">
+  <a href="https://adrianth.github.io/argus/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-small.png">
       <img src="docs/images/logo-small.png" alt="Argus">
@@ -19,7 +19,7 @@
   
 ## Getting started
 
-The fastest way to get started is to use the hosted [Argus viewer](https://adrianth.github.io/archx/).
+The fastest way to get started is to use the hosted [Argus viewer](https://adrianth.github.io/argus/).
 
 To run the tool locally, clone the repository and run the build script.
 
@@ -46,7 +46,7 @@ You describe your system in a simple YAML file: components, how they're grouped,
 
 ## What it looks like
 
-A tiny but complete example. Copy it and paste it into the [Argus viewer](https://adrianth.github.io/archx/) to see it in action.
+A tiny but complete example. Copy it and paste it into the [Argus viewer](https://adrianth.github.io/argus/) to see it in action.
 
 ```yaml
 schemaVersion: "1.0"

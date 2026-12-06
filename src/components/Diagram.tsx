@@ -91,6 +91,7 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
     setShowGrid(next)
   }
   const graph = useMemo(() => projectGraph(arch, collapsed), [arch, collapsed])
+  const [rerunKey, setRerunKey] = useState(0)
 
   const fitAllNext = useRef(true)
   const layoutPending = useRef(false)
@@ -235,7 +236,7 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
         console.error('Layout failed', err)
         layoutPending.current = false
       })
-  }, [graph, layout, arch, collapsed, flow, fitView, applyFocus, setNodes, setEdges])
+  }, [graph, layout, arch, collapsed, flow, rerunKey, fitView, applyFocus, setNodes, setEdges])
 
   useEffect(() => {
     if (!focus) return
@@ -396,7 +397,12 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
           onSelect(isSelected ? null : next)
           if (!isSelected) applyFocus({ ids: [e.source, e.target], nonce: 0, onlyIfHidden: true })
         }}
-        onPaneClick={() => onSelect(null)}
+        zoomOnDoubleClick={false}
+        onPaneClick={(ev) => {
+          onSelect(null)
+          // A double-click on the background re-runs the current layout to rearrange entities.
+          if (ev.detail > 1) setRerunKey((k) => k + 1)
+        }}
         nodesConnectable={false}
         // Selected nodes already get SELECTED_NODE_Z; React Flow's extra +1000 would lift unrelated edges' stacking relative to it.
         elevateNodesOnSelect={false}

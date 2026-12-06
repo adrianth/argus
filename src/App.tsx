@@ -315,8 +315,10 @@ export default function App() {
       >
         <header className="toolbar">
           <div className="app-title app-brand">
-            <img src={logoUrl} alt="" className="app-logo" />
-            <strong>Argus</strong>
+            <a href="https://adrianth.github.io/argus/" rel="noopener noreferrer" className="app-brand-link">
+              <img src={logoUrl} alt="" className="app-logo" />
+              <strong>Argus</strong>
+            </a>
           </div>
           {arch && (
             <>
