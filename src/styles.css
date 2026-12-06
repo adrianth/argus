@@ -435,6 +435,12 @@ background-size: 14px 14px;
 .react-flow__controls-button:hover {
   border-color: var(--accent);
 }
+.react-flow__controls-button.is-copied {
+  width: auto;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
 .react-flow__controls-button:last-child {
   border-bottom: 1px solid var(--border);
 }

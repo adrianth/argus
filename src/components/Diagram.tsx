@@ -86,6 +86,7 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>([])
   const [animate, setAnimate] = useState(false)
   const [showGrid, setShowGrid] = useState(loadShowGrid)
+  const [pngCopied, setPngCopied] = useState(false)
   const toggleGrid = () => {
     const next = !showGrid
     saveShowGrid(next)
@@ -351,7 +352,8 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
     const saved = paths.map((p) => p.style.stroke)
     paths.forEach((p) => (p.style.stroke = getComputedStyle(p).stroke))
     // Render only the viewport layer (no background or controls), re-positioned so the entities' bounds fill the image.
-    const dataUrl = await toPng(el, {
+    // The blob is passed to ClipboardItem as a promise so the write stays within the click's user gesture (required by Safari).
+    const blob = toPng(el, {
       pixelRatio: 2,
       backgroundColor: '#ffffff',
       width,
@@ -361,11 +363,16 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
         height: `${height}px`,
         transform: `translate(${pad - bounds.x}px, ${pad - bounds.y}px) scale(1)`,
       },
-    }).finally(() => paths.forEach((p, i) => (p.style.stroke = saved[i])))
-    const a = document.createElement('a')
-    a.href = dataUrl
-    a.download = `${arch.document?.name ?? 'diagram'}.png`.replace(/[\\/:*?"<>|]+/g, '-')
-    a.click()
+    })
+      .finally(() => paths.forEach((p, i) => (p.style.stroke = saved[i])))
+      .then((dataUrl) => fetch(dataUrl).then((r) => r.blob()))
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      setPngCopied(true)
+      setTimeout(() => setPngCopied(false), 2000)
+    } catch {
+      window.alert('Could not copy the PNG to the clipboard. Your browser may require permission.')
+    }
   }
 
   const fitContainer = useCallback(
@@ -466,8 +473,14 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
           >
             <UiIcon name="grid" size={23} />
           </ControlButton>
-          <ControlButton onClick={() => void savePng()} title="Save view as PNG" aria-label="Save view as PNG">
-            <UiIcon name="camera" size={23} />
+          <ControlButton
+            onClick={() => void savePng()}
+            title="Copy view as PNG"
+            aria-label="Copy view as PNG"
+            className={pngCopied ? 'is-copied' : undefined}
+          >
+            <UiIcon name={pngCopied ? 'check' : 'camera'} size={23} />
+            {pngCopied && <span>Copied</span>}
           </ControlButton>
           <ControlButton
             onClick={toggleFullscreen}
