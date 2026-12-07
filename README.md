@@ -33,10 +33,11 @@ Then load `dist/index.html` in your browser.
 
 ## The problem with architecture diagrams (you might relate)
 
-- **They're laborious.** Dragging boxes and arrows around a canvas takes hours, and nobody wants to do it twice.
+- **They're laborious.** Arranging boxes and arrows around a canvas takes a lot of effort, and nobody wants to do it twice.
 - **They go stale fast.** The moment the system changes, the picture is wrong, and nobody remembers to fix it.
-- **They can't hold the detail.** A box labelled "Order Service" doesn't tell you who owns it, all the things it talks to, how, why, what happens when it fails, or where the code lives. That knowledge ends up scattered across wikis, tickets and people's heads.
-- **They show everything or nothing.** One giant diagram is unreadable; ten small ones drift apart. Also, there's just no way to capture all important information in a single view.
+- **They leave out details that matter.** A box labelled "Order Service" doesn't show what it talks to, how it fails, what payloads look like, who owns it, etc.,so that knowledge ends up scattered across wikis, tickets, and people's heads.
+- **They break at scale.** One giant diagram is unreadable; ten small ones drift apart.
+- **They are static.** Traditional diagrams are fixed images that don't allow interactive exploration and are frozen in one perspective.
 
 ## The idea
 

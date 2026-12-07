@@ -353,6 +353,14 @@ export default function App() {
               <>
                 <button
                   className="toolbar-button"
+                  title="Open YAML: choose an architecture file from your computer"
+                  aria-label="Open YAML"
+                  onClick={() => fileInput.current?.click()}
+                >
+                  <UiIcon name="folder-open" />
+                </button>
+                <button
+                  className="toolbar-button"
                   title="Expand all"
                   aria-label="Expand all"
                   disabled={containers.length === 0}
@@ -384,14 +392,6 @@ export default function App() {
                     e.target.value = ''
                   }}
                 />
-                <button
-                  className="toolbar-button"
-                  title="Open YAML: choose an architecture file from your computer"
-                  aria-label="Open YAML"
-                  onClick={() => fileInput.current?.click()}
-                >
-                  <UiIcon name="folder-open" />
-                </button>
                 <button
                   className="toolbar-button"
                   title="Paste YAML: load an architecture YAML from your clipboard"
