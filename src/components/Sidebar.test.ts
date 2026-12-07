@@ -1,0 +1,150 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import type { Architecture } from '../model'
+import { Sidebar } from './Sidebar'
+
+function makeArch(): Architecture {
+  return {
+    version: '1',
+    name: 'Test',
+    sources: {},
+    artifacts: {},
+    flows: {},
+    containers: {
+      core: { id: 'core', name: 'Core', aliases: [], sources: [], artifacts: [] },
+    },
+    components: {
+      api: { id: 'api', name: 'API Service', type: 'service', container: 'core', technology: [], aliases: [], sources: [], artifacts: [], repoUrl: [] },
+      db: { id: 'db', name: 'Orders DB', type: 'database', container: 'core', technology: [], aliases: [], sources: [], artifacts: [], repoUrl: [] },
+      mystery: { id: 'mystery', name: 'Mystery', aliases: [], technology: [], sources: [], artifacts: [], repoUrl: [] },
+    },
+    connections: {
+      'api-db': { id: 'api-db', from: 'api', to: 'db', aliases: [], sources: [], artifacts: [] },
+      'core-mystery': { id: 'core-mystery', from: 'core', to: 'mystery', aliases: [], sources: [], artifacts: [] },
+    },
+  }
+}
+
+describe('Sidebar component links', () => {
+  it('renders the colored type icon between COMP and the component name in container members and connection links', () => {
+    const arch = makeArch()
+    const html = renderToStaticMarkup(
+      createElement(Sidebar, {
+        arch,
+        selection: { type: 'entity', id: 'core' },
+        onNavigate: () => {},
+        canBack: false,
+        canForward: false,
+        onBack: () => {},
+        onForward: () => {},
+      }),
+    )
+
+    expect(html).toMatch(
+      /<span class="kind kind-component">comp<\/span><span class="entity-type-icon t-service"><svg class="type-icon"[^>]*>.*?<\/svg><\/span>API Service/,
+    )
+    expect(html).toMatch(
+      /<span class="kind kind-component">comp<\/span><span class="entity-type-icon t-database"><svg class="type-icon"[^>]*>.*?<\/svg><\/span>Orders DB/,
+    )
+    expect(html).toMatch(
+      /<span class="kind kind-component">comp<\/span><span class="entity-type-icon t-other"><svg class="type-icon"[^>]*>.*?<\/svg><\/span>Mystery/,
+    )
+  })
+
+  it('does not render a type icon for container links', () => {
+    const arch = makeArch()
+    const html = renderToStaticMarkup(
+      createElement(Sidebar, {
+        arch,
+        selection: { type: 'entity', id: 'core-mystery' },
+        onNavigate: () => {},
+        canBack: false,
+        canForward: false,
+        onBack: () => {},
+        onForward: () => {},
+      }),
+    )
+
+    expect(html).toContain('<span class="kind kind-container">cont</span>Core</button>')
+    expect(html).toMatch(
+      /<span class="kind kind-component">comp<\/span><span class="entity-type-icon t-other"><svg class="type-icon"[^>]*>.*?<\/svg><\/span>Mystery/,
+    )
+  })
+})
+
+describe('Sidebar category counts', () => {
+  it('displays entity counts in parentheses for sources, artifacts, connections, flows, and components', () => {
+    const arch: Architecture = {
+      version: '1',
+      name: 'Test',
+      sources: {
+        s1: { id: 's1', title: 'Repo', type: 'git', uri: 'https://example.com' },
+        s2: { id: 's2', title: 'Doc', type: 'doc', uri: 'https://example.com/doc' },
+      },
+      artifacts: {
+        a1: { id: 'a1', title: 'Spec', type: 'markdown', content: '# Spec' },
+      },
+      flows: {
+        f1: { id: 'f1', name: 'Checkout', steps: [{ connection: 'api-db' }], sources: [], artifacts: [] },
+        f2: { id: 'f2', name: 'Refund', steps: [{ connection: 'api-db' }], sources: [], artifacts: [] },
+        f3: { id: 'f3', name: 'Sync', steps: [{ connection: 'ext-api' }], sources: [], artifacts: [] },
+      },
+      containers: {
+        core: { id: 'core', name: 'Core', sources: [], artifacts: [] },
+      },
+      components: {
+        api: {
+          id: 'api',
+          name: 'API Service',
+          type: 'service',
+          container: 'core',
+          technology: [],
+          aliases: [],
+          sources: ['s1', 's2'],
+          artifacts: ['a1'],
+          repoUrl: [],
+        },
+        db: { id: 'db', name: 'Orders DB', type: 'database', container: 'core', technology: [], aliases: [], sources: [], artifacts: [], repoUrl: [] },
+        ext: { id: 'ext', name: 'Gateway', type: 'service', technology: [], aliases: [], sources: [], artifacts: [], repoUrl: [] },
+      },
+      connections: {
+        'api-db': { id: 'api-db', from: 'api', to: 'db', sources: [], artifacts: [] },
+        'api-ext': { id: 'api-ext', from: 'api', to: 'ext', sources: [], artifacts: [] },
+        'ext-api': { id: 'ext-api', from: 'ext', to: 'api', sources: [], artifacts: [] },
+      },
+    }
+
+    const compHtml = renderToStaticMarkup(
+      createElement(Sidebar, {
+        arch,
+        selection: { type: 'entity', id: 'api' },
+        onNavigate: () => {},
+        canBack: false,
+        canForward: false,
+        onBack: () => {},
+        onForward: () => {},
+      }),
+    )
+
+    expect(compHtml).toContain('<h3>Sources (2)</h3>')
+    expect(compHtml).toContain('<h3>Artifacts (1)</h3>')
+    expect(compHtml).toContain('<h3>Outgoing connections (2)</h3>')
+    expect(compHtml).toContain('<h3>Incoming connections (1)</h3>')
+    expect(compHtml).toContain('<h3>Flows (3)</h3>')
+
+    const contHtml = renderToStaticMarkup(
+      createElement(Sidebar, {
+        arch,
+        selection: { type: 'entity', id: 'core' },
+        onNavigate: () => {},
+        canBack: false,
+        canForward: false,
+        onBack: () => {},
+        onForward: () => {},
+      }),
+    )
+
+    expect(contHtml).toContain('<h3>Components (2)</h3>')
+  })
+})

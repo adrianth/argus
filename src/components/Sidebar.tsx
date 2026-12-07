@@ -3,7 +3,7 @@ import type { Architecture, Described, Flow } from '../model'
 import { displayName, kindOf } from '../model'
 import type { Selection } from '../context'
 import { ArtifactViewer, UriLine } from './ArtifactViewer'
-import { TypeIcon, UiIcon } from '../icons'
+import { TypeIcon, UiIcon, typeClass } from '../icons'
 
 interface Props {
   arch: Architecture
@@ -122,9 +122,15 @@ const KIND_LABEL: Record<string, string> = {
 
   const link = (id: string) => {
     const kind = kindOf(arch, id)
+    const comp = kind === 'component' ? arch.components[id] : undefined
     return (
       <button key={id} className="entity-link" onClick={() => onNavigate(id)}>
         <span className={`kind kind-${kind ?? 'unknown'}`}>{kind ? (KIND_LABEL[kind] ?? kind) : '?'}</span>
+        {comp && (
+          <span className={`entity-type-icon ${typeClass(comp.type)}`}>
+            <TypeIcon type={comp.type} size={14} />
+          </span>
+        )}
         {nameOf(id)}
       </button>
     )
@@ -156,7 +162,7 @@ const KIND_LABEL: Record<string, string> = {
     <>
       {e.sources.length > 0 && (
         <section>
-          <h3>Sources</h3>
+          <h3>Sources ({e.sources.length})</h3>
           {e.sources.map((id) => {
             const s = arch.sources[id]
             return (
@@ -173,7 +179,7 @@ const KIND_LABEL: Record<string, string> = {
       )}
       {e.artifacts.length > 0 && (
         <section>
-          <h3>Artifacts</h3>
+          <h3>Artifacts ({e.artifacts.length})</h3>
           {e.artifacts.map((id) => {
             const a = arch.artifacts[id]
             return (
@@ -210,13 +216,13 @@ const KIND_LABEL: Record<string, string> = {
     <>
       {outgoing.length > 0 && (
         <section>
-          <h3>Outgoing connections</h3>
+          <h3>Outgoing connections ({outgoing.length})</h3>
           {outgoing.map((x) => connectionRow(x.id, x.to))}
         </section>
       )}
       {incoming.length > 0 && (
         <section>
-          <h3>Incoming connections</h3>
+          <h3>Incoming connections ({incoming.length})</h3>
           {incoming.map((x) => connectionRow(x.id, x.from, true))}
         </section>
       )}
@@ -237,7 +243,7 @@ const KIND_LABEL: Record<string, string> = {
   const flowSection = (flows: Flow[]) =>
     flows.length > 0 && (
       <section>
-        <h3>Flows</h3>
+        <h3>Flows ({flows.length})</h3>
         {flows.map((f) => (
           <div key={f.id}>
             <button className="entity-link" onClick={() => onPickFlow?.(f.id)}>

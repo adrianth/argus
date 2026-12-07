@@ -23,19 +23,21 @@ import { FloatingEdge, type FloatingEdgeData } from './FloatingEdge'
 import { UiIcon } from '../icons'
 
 const SHOW_GRID_KEY = 'argus.showGrid'
+const SHOW_BADGES_KEY = 'argus.showBadges'
 
-function loadShowGrid() {
+function loadFlag(key: string, defaultOn: boolean) {
   try {
-    return localStorage.getItem(SHOW_GRID_KEY) !== '0'
+    const stored = localStorage.getItem(key)
+    return stored === null ? defaultOn : stored === '1'
   } catch {
     // Storage may be unavailable; fall back to the default.
-    return true
+    return defaultOn
   }
 }
 
-function saveShowGrid(show: boolean) {
+function saveFlag(key: string, on: boolean) {
   try {
-    localStorage.setItem(SHOW_GRID_KEY, show ? '1' : '0')
+    localStorage.setItem(key, on ? '1' : '0')
   } catch {
     // Storage may be unavailable; the choice just won't persist.
   }
@@ -85,12 +87,18 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>([])
   const [animate, setAnimate] = useState(false)
-  const [showGrid, setShowGrid] = useState(loadShowGrid)
+  const [showGrid, setShowGrid] = useState(() => loadFlag(SHOW_GRID_KEY, true))
+  const [showBadges, setShowBadges] = useState(() => loadFlag(SHOW_BADGES_KEY, false))
   const [pngCopied, setPngCopied] = useState(false)
   const toggleGrid = () => {
     const next = !showGrid
-    saveShowGrid(next)
+    saveFlag(SHOW_GRID_KEY, next)
     setShowGrid(next)
+  }
+  const toggleBadges = () => {
+    const next = !showBadges
+    saveFlag(SHOW_BADGES_KEY, next)
+    setShowBadges(next)
   }
   const graph = useMemo(() => projectGraph(arch, collapsed), [arch, collapsed])
   const [rerunKey, setRerunKey] = useState(0)
@@ -190,7 +198,13 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
               ...base,
               type: 'component',
               zIndex: 10,
-              data: { label: displayName(c), type: c.type, technology: c.technology.join(', ') },
+              data: {
+                label: displayName(c),
+                type: c.type,
+                technology: c.technology.join(', '),
+                lifecycle: c.lifecycle,
+                confidence: c.confidence,
+              },
             },
           ]
         })
@@ -292,9 +306,10 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
           : selected || inActiveContainer(n.id)
             ? SELECTED_NODE_Z
             : n.zIndex
-      return !!n.selected === selected && n.zIndex === zIndex ? n : { ...n, selected, zIndex }
+      const data = n.type === 'component' && (n.data as ComponentData).showBadges !== showBadges ? { ...n.data, showBadges } : n.data
+      return !!n.selected === selected && n.zIndex === zIndex && data === n.data ? n : { ...n, selected, zIndex, data }
     })
-  }, [nodes, selectedIds, activeContainers])
+  }, [nodes, selectedIds, activeContainers, showBadges])
   const renderEdges = useMemo(() => {
     const parents = new Map(nodes.map((n) => [n.id, n.parentId]))
     // True when the node is an active container, or sits inside one.
@@ -472,6 +487,14 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
             aria-pressed={showGrid}
           >
             <UiIcon name="grid" size={23} />
+          </ControlButton>
+          <ControlButton
+            onClick={toggleBadges}
+            title={showBadges ? 'Hide lifecycle and confidence badges' : 'Show lifecycle and confidence badges'}
+            aria-label={showBadges ? 'Hide lifecycle and confidence badges' : 'Show lifecycle and confidence badges'}
+            aria-pressed={showBadges}
+          >
+            <UiIcon name="info" size={23} />
           </ControlButton>
           <ControlButton
             onClick={() => void savePng()}
