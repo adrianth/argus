@@ -109,15 +109,15 @@ button.primary {
 }
 .toolbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  overflow-x: clip;
   gap: 10px;
   padding: 8px 14px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
 .app-title {
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

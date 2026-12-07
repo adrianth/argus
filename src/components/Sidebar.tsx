@@ -114,12 +114,21 @@ export function Sidebar({ arch, selection, onNavigate, canBack, canForward, onBa
   const nameOf = (id: string) =>
     displayName(arch.components[id] ?? arch.containers[id] ?? arch.connections[id] ?? { id })
 
-  const link = (id: string) => (
-    <button key={id} className="entity-link" onClick={() => onNavigate(id)}>
-      <span className={`kind kind-${kindOf(arch, id) ?? 'unknown'}`}>{kindOf(arch, id) ?? '?'}</span>
-      {nameOf(id)}
-    </button>
-  )
+const KIND_LABEL: Record<string, string> = {
+  component: 'comp',
+  container: 'cont',
+  connection: 'conn',
+}
+
+  const link = (id: string) => {
+    const kind = kindOf(arch, id)
+    return (
+      <button key={id} className="entity-link" onClick={() => onNavigate(id)}>
+        <span className={`kind kind-${kind ?? 'unknown'}`}>{kind ? (KIND_LABEL[kind] ?? kind) : '?'}</span>
+        {nameOf(id)}
+      </button>
+    )
+  }
 
   const connectionRow = (id: string, peerId?: string, incoming = false) => {
     const c = arch.connections[id]
@@ -128,7 +137,6 @@ export function Sidebar({ arch, selection, onNavigate, canBack, canForward, onBa
         <button className="entity-link" onClick={() => onNavigate(id)}>
           <span className="kind kind-connection">conn</span>
           {c.name || `${nameOf(c.from!)} → ${nameOf(c.to!)}`}
-          {c.protocol && <span className="muted"> · {c.protocol}</span>}
         </button>
         {peerId && (
           <div className="connection-peer">

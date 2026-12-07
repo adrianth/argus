@@ -9,6 +9,12 @@ interface Hit {
   aliases: string[]
 }
 
+const KIND_LABEL: Record<string, string> = {
+  component: 'comp',
+  container: 'cont',
+  connection: 'conn',
+}
+
 export function Search({
   arch,
   onPick,
@@ -69,7 +75,7 @@ export function Search({
           {hits.map((h) => (
             <li key={`${h.kind}:${h.id}`}>
               <button onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h)}>
-                <span className={`kind kind-${h.kind}`}>{h.kind === 'connection' ? 'conn' : h.kind}</span>
+                <span className={`kind kind-${h.kind}`}>{KIND_LABEL[h.kind] ?? h.kind}</span>
                 <span>{h.label}</span>
                 <span className="search-sep" aria-hidden="true">·</span>
                 <code>{h.id}</code>
