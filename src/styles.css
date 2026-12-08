@@ -6,7 +6,8 @@
   --border: #d9dee7;
   --accent: #3b6cf6;
   --edge: #7b8494;
-  --highlight: #c0392b;
+  --edge-outgoing: var(--accent);
+  --edge-incoming: #0d9488;
   --container-bg: color-mix(in srgb, var(--bg) 94%, var(--accent));
   --container-border: rgba(59, 108, 246, 0.45);
   --code-bg: #f0f2f6;
@@ -22,7 +23,8 @@
   --border: #2f3744;
   --accent: #7ea1ff;
   --edge: #8a94a6;
-  --highlight: #e0656b;
+  --edge-outgoing: var(--accent);
+  --edge-incoming: #2dd4bf;
   --container-bg: color-mix(in srgb, var(--bg) 93%, var(--accent));
   --container-border: rgba(126, 161, 255, 0.45);
   --code-bg: #232a35;
@@ -40,7 +42,8 @@
     --border: #2f3744;
     --accent: #7ea1ff;
     --edge: #8a94a6;
-    --highlight: #e0656b;
+    --edge-outgoing: var(--accent);
+    --edge-incoming: #2dd4bf;
     --container-bg: color-mix(in srgb, var(--bg) 93%, var(--accent));
     --container-border: rgba(126, 161, 255, 0.45);
     --code-bg: #232a35;
@@ -565,9 +568,29 @@ background-size: 14px 14px;
   stroke: var(--accent);
   stroke-width: 3px !important;
 }
-/* Connections of the selected component. Declared after edge-selected so it takes precedence. */
-.react-flow__edge-path.edge-linked {
-  stroke: var(--highlight);
+/* Connections of the selected component. Declared after edge-selected so they take precedence. */
+.react-flow__edge-path.edge-outgoing {
+  stroke: var(--edge-outgoing);
+}
+.react-flow__edge-path.edge-incoming {
+  stroke: var(--edge-incoming);
+}
+.edge-flow-dot {
+  pointer-events: none;
+}
+.edge-flow-dot.edge-selected {
+  fill: var(--accent);
+}
+.edge-flow-dot.edge-outgoing {
+  fill: var(--edge-outgoing);
+}
+.edge-flow-dot.edge-incoming {
+  fill: var(--edge-incoming);
+}
+@media (prefers-reduced-motion: reduce) {
+  .edge-flow-dot {
+    display: none;
+  }
 }
 .edge-labels {
   position: absolute;
@@ -621,9 +644,13 @@ background-size: 14px 14px;
   border-color: var(--accent);
   color: var(--accent);
 }
-.edge-label.edge-linked {
-  border-color: var(--highlight);
-  color: var(--highlight);
+.edge-label.edge-outgoing {
+  border-color: var(--edge-outgoing);
+  color: var(--edge-outgoing);
+}
+.edge-label.edge-incoming {
+  border-color: var(--edge-incoming);
+  color: var(--edge-incoming);
 }
 .diagram.animate .react-flow__node {
   transition: transform 0.4s ease;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nodesAfterNodeClick, selectionAfterNodeClick } from './Diagram'
+import { edgeLinkDirection, nodesAfterNodeClick, selectionAfterNodeClick } from './Diagram'
 
 describe('Diagram node click selection', () => {
   it('unselects only the last clicked entity when multiple entities or containers are selected', () => {
@@ -86,5 +86,20 @@ describe('Diagram node click selection', () => {
       id: 'comp-b',
     })
     expect(nodesAfterNodeClick(nodes, { id: 'comp-b', selected: false }, selection, false)).toBe(nodes)
+  })
+})
+
+describe('edgeLinkDirection', () => {
+  it('marks edges leaving a selected component as outgoing and arriving edges as incoming', () => {
+    const selected = new Set(['api'])
+    expect(edgeLinkDirection({ source: 'api', target: 'db' }, selected, false)).toBe('outgoing')
+    expect(edgeLinkDirection({ source: 'web', target: 'api' }, selected, false)).toBe('incoming')
+    expect(edgeLinkDirection({ source: 'web', target: 'db' }, selected, false)).toBeUndefined()
+  })
+
+  it('gives outgoing precedence when both endpoints are selected and omits direction when the edge itself is selected', () => {
+    const selected = new Set(['api', 'db'])
+    expect(edgeLinkDirection({ source: 'api', target: 'db' }, selected, false)).toBe('outgoing')
+    expect(edgeLinkDirection({ source: 'api', target: 'db' }, selected, true)).toBeUndefined()
   })
 })

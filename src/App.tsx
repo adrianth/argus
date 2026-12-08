@@ -170,7 +170,7 @@ export default function App() {
 
   // Selects an entity from anywhere in the UI, revealing it if it is hidden in a collapsed container.
   const navigate = useCallback(
-    (id: string, record = true) => {
+    (id: string, { record = true, onlyIfHidden = false }: { record?: boolean; onlyIfHidden?: boolean } = {}) => {
       if (!arch) return
       let ids = [id]
       const conn = arch.connections[id]
@@ -193,7 +193,7 @@ export default function App() {
       }
       if (record) select({ type: 'entity', id })
       else setSelection({ type: 'entity', id })
-      setFocus((f) => ({ ids, nonce: (f?.nonce ?? 0) + 1 }))
+      setFocus((f) => ({ ids, nonce: (f?.nonce ?? 0) + 1, onlyIfHidden }))
     },
     [arch, collapsed, select],
   )
@@ -203,7 +203,7 @@ export default function App() {
     const sel = history.items[index]
     if (!sel) return
     setHistory({ ...history, index })
-    if (sel.type === 'entity') navigate(sel.id, false)
+    if (sel.type === 'entity') navigate(sel.id, { record: false })
     else setSelection(sel)
   }
   const goToStep = useCallback(
@@ -211,7 +211,7 @@ export default function App() {
       const st = f?.steps[index]
       if (!st) return
       setStepIndex(index)
-      navigate(st.connection)
+      navigate(st.connection, { onlyIfHidden: true })
     },
     [activeFlow, navigate],
   )
@@ -539,6 +539,14 @@ export default function App() {
                 )}
               </div>
             )}
+            <button
+              className="toolbar-button"
+              title={`Theme: ${themeMode} (click to change)`}
+              aria-label="Toggle color theme"
+              onClick={() => setThemeMode(NEXT_THEME[themeMode])}
+            >
+              <UiIcon name={THEME_ICON[themeMode]} />
+            </button>
             <a
               className="toolbar-button"
               href="https://github.com/adrianth/argus"
@@ -549,14 +557,6 @@ export default function App() {
             >
               <UiIcon name="github" />
             </a>
-            <button
-              className="toolbar-button"
-              title={`Theme: ${themeMode} (click to change)`}
-              aria-label="Toggle color theme"
-              onClick={() => setThemeMode(NEXT_THEME[themeMode])}
-            >
-              <UiIcon name={THEME_ICON[themeMode]} />
-            </button>
         </header>
 
         <main className="main">

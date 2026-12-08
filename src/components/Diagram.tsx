@@ -19,7 +19,7 @@ import { projectGraph } from '../graph'
 import { COLLAPSED_SIZE, CONTAINER_PADDING, computeLayout, containerTopPadding, type LayoutKind } from '../layout'
 import type { Selection } from '../context'
 import { ComponentNode, ContainerNode, type ComponentData, type ContainerData } from './nodes'
-import { FloatingEdge, type FloatingEdgeData } from './FloatingEdge'
+import { FloatingEdge, type EdgeLinkDirection, type FloatingEdgeData } from './FloatingEdge'
 import { UiIcon } from '../icons'
 
 const SHOW_GRID_KEY = 'argus.showGrid'
@@ -109,6 +109,18 @@ export function nodesAfterNodeClick<T extends { id: string; selected?: boolean }
   return prevId && prevId !== clickedNode.id && nodes.some((x) => x.id === prevId && !x.selected)
     ? nodes.map((x) => (x.id === prevId && !x.selected ? { ...x, selected: true } : x))
     : nodes
+}
+
+/** Returns the highlight direction of an edge relative to selected nodes, or undefined when unrelated or itself selected. */
+export function edgeLinkDirection(
+  edge: { source: string; target: string },
+  selectedNodeIds: ReadonlySet<string>,
+  edgeSelected: boolean,
+): EdgeLinkDirection | undefined {
+  if (edgeSelected) return undefined
+  if (selectedNodeIds.has(edge.source)) return 'outgoing'
+  if (selectedNodeIds.has(edge.target)) return 'incoming'
+  return undefined
 }
 
 export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSelect }: Props) {
@@ -361,20 +373,20 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
           ? selection.edgeId === e.id
           : selection?.type === 'entity' && !!e.data?.connectionIds.includes(selection.id)
       const attached = selectedNodeIds.has(e.source) || selectedNodeIds.has(e.target)
-      // Connections of a selected component are red; an explicitly selected connection stays blue.
-      const linked = attached && !selected
+      // Outgoing connections use blue, incoming use teal; an explicitly selected connection uses --accent with a thicker stroke.
+      const linkDirection = edgeLinkDirection(e, selectedNodeIds, selected)
       const over = inActiveContainer(e.source) || inActiveContainer(e.target)
       // The arrow is a React Flow marker with its own color and size, so it must follow the selection alongside the line.
       const size = selected ? SELECTED_ARROW_SIZE : ARROW_SIZE
-      const color = linked ? 'var(--highlight)' : selected ? 'var(--accent)' : 'var(--edge)'
+      const color = linkDirection ? `var(--edge-${linkDirection})` : selected ? 'var(--accent)' : 'var(--edge)'
       const m = typeof e.markerEnd === 'object' ? e.markerEnd : undefined
-      const zIndex = selected ? SELECTED_EDGE_Z : linked ? LINKED_EDGE_Z : over ? OVER_CONTAINER_EDGE_Z : EDGE_Z
-      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.linked === linked && !!e.data?.overContainer === over && m?.color === color && m.width === size && m.height === size) return e
+      const zIndex = selected ? SELECTED_EDGE_Z : linkDirection ? LINKED_EDGE_Z : over ? OVER_CONTAINER_EDGE_Z : EDGE_Z
+      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && m?.color === color && m.width === size && m.height === size) return e
       return {
         ...e,
         selected,
         zIndex,
-        data: { ...e.data!, attached, linked, overContainer: over },
+        data: { ...e.data!, attached, linkDirection, overContainer: over },
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
@@ -411,6 +423,7 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
       backgroundColor: '#ffffff',
       width,
       height,
+      filter: (node) => !(node instanceof Element && node.classList.contains('edge-flow-dot')),
       style: {
         width: `${width}px`,
         height: `${height}px`,

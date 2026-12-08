@@ -11,6 +11,8 @@ import {
 import { useActions } from '../context'
 import type { Interaction } from '../model'
 
+export type EdgeLinkDirection = 'outgoing' | 'incoming'
+
 export interface FloatingEdgeData extends Record<string, unknown> {
   label?: string
   step?: string
@@ -22,8 +24,8 @@ export interface FloatingEdgeData extends Record<string, unknown> {
   bundled?: boolean
   /** True when an endpoint is selected. */
   attached?: boolean
-  /** True when the edge is a connection of the selected component; drawn in the highlight colour. */
-  linked?: boolean
+  /** Direction relative to the selected component; unset when unrelated or explicitly selected. */
+  linkDirection?: EdgeLinkDirection
   /** True when the edge touches a selected container or one of its descendants; its label is drawn above that container. */
   overContainer?: boolean
 }
@@ -52,6 +54,33 @@ function borderPoint(r: Rect, tx: number, ty: number): [number, number] {
 
 export const edgeDash = (interaction?: Interaction): string | undefined =>
   interaction === 'async' ? '7 5' : undefined
+
+function hashUnit(key: string): number {
+  let h = 2166136261
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return (h >>> 0) / 0x100000000
+}
+
+/** Returns SMIL animation timing for an edge's flow dot; staggers edges deterministically and keeps bidirectional pairs half a cycle apart. */
+export function edgeMotionTiming(
+  length: number,
+  source: string,
+  target: string,
+  hasReverse?: boolean,
+): { dur: string; begin?: string } {
+  const durSeconds = Math.max(1.2, Math.min(2.8, length / 220))
+  const pairKey = source < target ? `${source}\0${target}` : `${target}\0${source}`
+  const base = hashUnit(pairKey)
+  const phase = hasReverse && source > target ? (base + 0.5) % 1 : base
+  const offset = +(phase * durSeconds).toFixed(2)
+  return {
+    dur: `${durSeconds.toFixed(2)}s`,
+    begin: offset > 0 ? `${(-offset).toFixed(2)}s` : undefined,
+  }
+}
 
 /** A wrapped label keeps the full available width; shrink the text to its widest line. */
 function FitText({ text }: { text?: string }) {
@@ -131,6 +160,9 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
     lx -= (dx * gap) / 2
     ly -= (dy * gap) / 2
   }
+  const linkClass = data.linkDirection ? `edge-${data.linkDirection}` : undefined
+  const dotClass = selected ? 'edge-selected' : linkClass
+  const motion = edgeMotionTiming(Math.hypot(tx - sx, ty - sy), source, target, data.hasReverse)
   return (
     <>
       <BaseEdge
@@ -138,22 +170,27 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
         path={path}
         markerEnd={markerEnd}
         interactionWidth={data.hasReverse ? 12 : 16}
-        className={[selected && 'edge-selected', data.linked && 'edge-linked'].filter(Boolean).join(' ') || undefined}
+        className={[selected && 'edge-selected', linkClass].filter(Boolean).join(' ') || undefined}
         style={{
           strokeDasharray: edgeDash(data.interaction),
           strokeWidth: data.bundled ? 2.5 : 1.6,
         }}
       />
+      {dotClass && (
+        <circle className={`edge-flow-dot ${dotClass}`} r={selected ? 4.5 : data.bundled ? 4 : 3.2}>
+          <animateMotion dur={motion.dur} begin={motion.begin} repeatCount="indefinite" path={path} />
+        </circle>
+      )}
       {(data.label || data.step || items) && (
         <EdgeLabelRenderer>
           <div
-            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linked ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}`}
+            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}`}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
           >
             {(items ?? [{ n: data.step, name: data.label }]).map((i) => (
               <div
                 key={i.n ?? 'label'}
-                className={`edge-label${selected ? ' selected' : ''}${data.linked ? ' edge-linked' : ''}`}
+                className={`edge-label${selected ? ' selected' : ''}${linkClass ? ` ${linkClass}` : ''}`}
                 onClick={() => selectEdge(id, data.connectionIds, source, target)}
               >
                 {i.n && <span className="edge-step">{i.n}</span>}
