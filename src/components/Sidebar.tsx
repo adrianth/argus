@@ -162,7 +162,7 @@ const KIND_LABEL: Record<string, string> = {
     <>
       {e.sources.length > 0 && (
         <section>
-          <h3>Sources ({e.sources.length})</h3>
+          <h3>Sources</h3>
           {e.sources.map((id) => {
             const s = arch.sources[id]
             return (
@@ -179,7 +179,7 @@ const KIND_LABEL: Record<string, string> = {
       )}
       {e.artifacts.length > 0 && (
         <section>
-          <h3>Artifacts ({e.artifacts.length})</h3>
+          <h3>Artifacts</h3>
           {e.artifacts.map((id) => {
             const a = arch.artifacts[id]
             return (
@@ -216,13 +216,13 @@ const KIND_LABEL: Record<string, string> = {
     <>
       {outgoing.length > 0 && (
         <section>
-          <h3>Outgoing connections ({outgoing.length})</h3>
+          <h3>Outgoing connections</h3>
           {outgoing.map((x) => connectionRow(x.id, x.to))}
         </section>
       )}
       {incoming.length > 0 && (
         <section>
-          <h3>Incoming connections ({incoming.length})</h3>
+          <h3>Incoming connections</h3>
           {incoming.map((x) => connectionRow(x.id, x.from, true))}
         </section>
       )}
@@ -243,7 +243,7 @@ const KIND_LABEL: Record<string, string> = {
   const flowSection = (flows: Flow[]) =>
     flows.length > 0 && (
       <section>
-        <h3>Flows ({flows.length})</h3>
+        <h3>Flows</h3>
         {flows.map((f) => (
           <div key={f.id}>
             <button className="entity-link" onClick={() => onPickFlow?.(f.id)}>

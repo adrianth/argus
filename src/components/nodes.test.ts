@@ -1,7 +1,8 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { ComponentBadges, ComponentNode } from './nodes'
+import { ReactFlowProvider, type Node, type NodeProps } from '@xyflow/react'
+import { ComponentBadges, ComponentNode, type ComponentData } from './nodes'
 
 describe('ComponentBadges', () => {
   it('renders P, D, and H lifecycle badges and omits current or unset lifecycle', () => {
@@ -41,9 +42,19 @@ describe('ComponentBadges', () => {
   })
 
   it('hides badges on a component node when showBadges is false', () => {
-    const props = { selected: false, id: 'a', type: 'component', zIndex: 10, dragging: false, isConnectable: false, positionAbsoluteX: 0, positionAbsoluteY: 0, draggable: true, selectable: true, deletable: true } as never
-    const data = { label: 'A', lifecycle: 'proposed', confidence: 'inferred' }
-    expect(renderToStaticMarkup(createElement(ComponentNode, { ...props, data }))).not.toContain('node-badge')
-    expect(renderToStaticMarkup(createElement(ComponentNode, { ...props, data: { ...data, showBadges: true } }))).toContain('node-badge-lifecycle')
+    const props = { selected: false, id: 'a', type: 'component', zIndex: 10, dragging: false, isConnectable: false, positionAbsoluteX: 0, positionAbsoluteY: 0, draggable: true, selectable: true, deletable: true } as unknown as Omit<NodeProps<Node<ComponentData>>, 'data'>
+    const data: ComponentData = { label: 'A', lifecycle: 'proposed', confidence: 'inferred' }
+    expect(
+      renderToStaticMarkup(createElement(ReactFlowProvider, null, createElement(ComponentNode, { ...props, data }))),
+    ).not.toContain('node-badge')
+    expect(
+      renderToStaticMarkup(
+        createElement(
+          ReactFlowProvider,
+          null,
+          createElement(ComponentNode, { ...props, data: { ...data, showBadges: true } }),
+        ),
+      ),
+    ).toContain('node-badge-lifecycle')
   })
 })

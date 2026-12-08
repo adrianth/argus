@@ -6,13 +6,11 @@ import { Sidebar } from './Sidebar'
 
 function makeArch(): Architecture {
   return {
-    version: '1',
-    name: 'Test',
     sources: {},
     artifacts: {},
     flows: {},
     containers: {
-      core: { id: 'core', name: 'Core', aliases: [], sources: [], artifacts: [] },
+      core: { id: 'core', name: 'Core', sources: [], artifacts: [] },
     },
     components: {
       api: { id: 'api', name: 'API Service', type: 'service', container: 'core', technology: [], aliases: [], sources: [], artifacts: [], repoUrl: [] },
@@ -20,8 +18,8 @@ function makeArch(): Architecture {
       mystery: { id: 'mystery', name: 'Mystery', aliases: [], technology: [], sources: [], artifacts: [], repoUrl: [] },
     },
     connections: {
-      'api-db': { id: 'api-db', from: 'api', to: 'db', aliases: [], sources: [], artifacts: [] },
-      'core-mystery': { id: 'core-mystery', from: 'core', to: 'mystery', aliases: [], sources: [], artifacts: [] },
+      'api-db': { id: 'api-db', from: 'api', to: 'db', sources: [], artifacts: [] },
+      'core-mystery': { id: 'core-mystery', from: 'core', to: 'mystery', sources: [], artifacts: [] },
     },
   }
 }
@@ -76,8 +74,6 @@ describe('Sidebar component links', () => {
 describe('Sidebar category counts', () => {
   it('displays entity counts in parentheses for sources, artifacts, connections, flows, and components', () => {
     const arch: Architecture = {
-      version: '1',
-      name: 'Test',
       sources: {
         s1: { id: 's1', title: 'Repo', type: 'git', uri: 'https://example.com' },
         s2: { id: 's2', title: 'Doc', type: 'doc', uri: 'https://example.com/doc' },
@@ -127,11 +123,11 @@ describe('Sidebar category counts', () => {
       }),
     )
 
-    expect(compHtml).toContain('<h3>Sources (2)</h3>')
-    expect(compHtml).toContain('<h3>Artifacts (1)</h3>')
-    expect(compHtml).toContain('<h3>Outgoing connections (2)</h3>')
-    expect(compHtml).toContain('<h3>Incoming connections (1)</h3>')
-    expect(compHtml).toContain('<h3>Flows (3)</h3>')
+    expect(compHtml).toContain('<h3>Sources</h3>')
+    expect(compHtml).toContain('<h3>Artifacts</h3>')
+    expect(compHtml).toContain('<h3>Outgoing connections</h3>')
+    expect(compHtml).toContain('<h3>Incoming connections</h3>')
+    expect(compHtml).toContain('<h3>Flows</h3>')
 
     const contHtml = renderToStaticMarkup(
       createElement(Sidebar, {

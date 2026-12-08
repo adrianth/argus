@@ -1,8 +1,8 @@
 <p align="center">
   <a href="https://adrianth.github.io/argus/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-small.png">
-      <img src="docs/images/logo-small.png" alt="Argus">
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo.svg">
+      <img src="docs/images/logo.svg" alt="Argus">
     </picture>
   </a>
 </p>

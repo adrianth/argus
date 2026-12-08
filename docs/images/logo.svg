@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="100mm" height="100mm" version="1.1" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+ <defs>
+  <radialGradient id="sphereBg" cx="39" cy="40" r="36" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#3730a3" offset="0"/>
+   <stop stop-color="#1e1b4b" offset=".55"/>
+   <stop stop-color="#070914" offset="1"/>
+  </radialGradient>
+  <radialGradient id="coreHalo" cx="50" cy="52" r="22" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#fbbf24" stop-opacity=".65" offset="0"/>
+   <stop stop-color="#f59e0b" stop-opacity=".22" offset=".5"/>
+   <stop stop-color="#fbbf24" stop-opacity="0" offset="1"/>
+  </radialGradient>
+  <linearGradient id="ringStroke" x1="19" x2="81" y1="21" y2="83" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#7dd3fc" offset="0"/>
+   <stop stop-color="#38bdf8" offset=".5"/>
+   <stop stop-color="#818cf8" offset="1"/>
+  </linearGradient>
+  <linearGradient id="spokeTop" x1="49.9" x2="50.1" y1="52" y2="21" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#fbbf24" offset="0"/>
+   <stop stop-color="#38bdf8" offset="1"/>
+  </linearGradient>
+  <linearGradient id="spokeLeft" x1="50" x2="23" y1="52" y2="68" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#fbbf24" offset="0"/>
+   <stop stop-color="#38bdf8" offset="1"/>
+  </linearGradient>
+  <linearGradient id="spokeRight" x1="50" x2="77" y1="52" y2="68" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#fbbf24" offset="0"/>
+   <stop stop-color="#38bdf8" offset="1"/>
+  </linearGradient>
+  <linearGradient id="tileTop" y2="100%">
+   <stop stop-color="#e0f2fe" offset="0"/>
+   <stop stop-color="#7dd3fc" offset="1"/>
+  </linearGradient>
+  <linearGradient id="tileSide">
+   <stop stop-color="#38bdf8" offset="0"/>
+   <stop stop-color="#0369a1" offset="1"/>
+  </linearGradient>
+  <linearGradient id="goldTop" x1="37" x2="63" y1="43" y2="58" gradientTransform="translate(0 -1.0583)" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#fef9c3" offset="0"/>
+   <stop stop-color="#fbbf24" offset="1"/>
+  </linearGradient>
+  <linearGradient id="goldSide" x1="37" x2="63" y1="52" y2="52" gradientTransform="translate(0 -1.0583)" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#f59e0b" offset="0"/>
+   <stop stop-color="#b45309" offset="1"/>
+  </linearGradient>
+  <filter id="shadow" x="-.24698" y="-.33342" width="1.494" height="1.8293" color-interpolation-filters="sRGB">
+   <feGaussianBlur in="SourceAlpha" result="blur" stdDeviation="2.4"/>
+   <feOffset dx="0" dy="3" in="blur" result="offsetBlur"/>
+   <feFlood flood-color="#020617" flood-opacity=".58" result="flood"/>
+   <feComposite in="flood" in2="offsetBlur" operator="in" result="coloredShadow"/>
+   <feMerge>
+    <feMergeNode in="coloredShadow"/>
+    <feMergeNode in="SourceGraphic"/>
+   </feMerge>
+  </filter>
+  <linearGradient id="linearGradient39" x1="48.917" x2="69.857" y1="76.401" y2="97.341" gradientTransform="scale(1.2966 .77126)" gradientUnits="userSpaceOnUse" xlink:href="#tileTop"/>
+  <linearGradient id="linearGradient49" x1="19" x2="81" y1="21" y2="83" gradientUnits="userSpaceOnUse" xlink:href="#ringStroke"/>
+  <linearGradient id="linearGradient54" x1="28.093" x2="49.033" y1="19.351" y2="19.351" gradientTransform="scale(1.2966 .77126)" gradientUnits="userSpaceOnUse" xlink:href="#tileSide"/>
+  <linearGradient id="linearGradient55" x1="28.093" x2="49.033" y1="14.165" y2="35.105" gradientTransform="scale(1.2966 .77126)" gradientUnits="userSpaceOnUse" xlink:href="#tileTop"/>
+  <linearGradient id="linearGradient56" x1="7.2691" x2="28.209" y1="81.587" y2="81.587" gradientTransform="scale(1.2966 .77126)" gradientUnits="userSpaceOnUse" xlink:href="#tileSide"/>
+  <linearGradient id="linearGradient57" x1="7.2691" x2="28.209" y1="76.401" y2="97.341" gradientTransform="scale(1.2966 .77126)" gradientUnits="userSpaceOnUse" xlink:href="#tileTop"/>
+  <linearGradient id="linearGradient58" x1="48.956" x2="70.074" y1="81.3" y2="81.3" gradientTransform="scale(1.2938 .77292)" gradientUnits="userSpaceOnUse" xlink:href="#tileSide"/>
+ </defs>
+ <g transform="matrix(1.0937 0 0 1.0937 -4.6867 -3.1501)">
+  <circle cx="50" cy="52" r="31" fill="url(#sphereBg)" filter="url(#shadow)" stroke="url(#linearGradient49)" stroke-width="2.8"/>
+  <g fill="none" filter="url(#shadow)" stroke="url(#linearGradient49)" stroke-opacity=".55" stroke-width="1.6">
+   <ellipse cx="50" cy="52" rx="31" ry="11"/>
+   <ellipse transform="rotate(-30,50,52)" cx="50" cy="52" rx="14" ry="31"/>
+   <ellipse transform="rotate(30,50,52)" cx="50" cy="52" rx="14" ry="31"/>
+  </g>
+  <g filter="url(#shadow)" stroke-linecap="round" stroke-width="2.8">
+   <line x1="50" x2="50" y1="52" y2="21" stroke="url(#spokeTop)"/>
+   <line x1="50" x2="23" y1="52" y2="68" stroke="url(#spokeLeft)"/>
+   <line x1="50" x2="77" y1="52" y2="68" stroke="url(#spokeRight)"/>
+  </g>
+  <circle cx="50" cy="52" r="22" fill="url(#coreHalo)" filter="url(#shadow)"/>
+  <g filter="url(#shadow)" stroke="#053752" stroke-width=".9">
+   <rect x="37" y="46.442" width="26" height="15" rx="5" fill="url(#goldSide)"/>
+   <rect x="37" y="42.442" width="26" height="15" rx="5" fill="url(#goldTop)"/>
+  </g>
+  <g filter="url(#shadow)" stroke="#053752" stroke-width="1.15">
+   <rect x="37" y="15.5" width="26" height="15" rx="5" fill="url(#linearGradient54)"/>
+   <rect x="37" y="11.5" width="26" height="15" rx="5" fill="url(#linearGradient55)"/>
+   <rect x="10" y="63.5" width="26" height="15" rx="5" fill="url(#linearGradient56)"/>
+   <rect x="10" y="59.5" width="26" height="15" rx="5" fill="url(#linearGradient57)"/>
+   <rect x="64" y="63.5" width="26" height="15" rx="5" fill="url(#linearGradient58)" stroke-width="1.3229"/>
+   <rect x="64" y="59.5" width="26" height="15" rx="5" fill="url(#linearGradient39)"/>
+  </g>
+ </g>
+</svg>

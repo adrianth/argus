@@ -14,7 +14,7 @@ import { ThemeContext, useThemeMode, type ThemeMode } from './theme'
 import { UiIcon } from './icons'
 import sampleYaml from './sample.yaml?raw'
 import promptTemplate from '../docs/prompts/argus-prompt-template.md?raw'
-import logoUrl from '../docs/images/logo-small.png'
+import logoUrl from '../docs/images/logo.svg'
 
 const THEME_ICON = { light: 'sun', dark: 'moon' } as const
 const NEXT_THEME: Record<ThemeMode, ThemeMode> = { light: 'dark', dark: 'light' }
