@@ -69,6 +69,25 @@ describe('Sidebar component links', () => {
       /<span class="kind kind-component">comp<\/span><span class="entity-type-icon t-other"><svg class="type-icon"[^>]*>.*?<\/svg><\/span>Mystery/,
     )
   })
+
+  it('prefixes the connection subtitle with the workflow icon', () => {
+    const arch = makeArch()
+    const html = renderToStaticMarkup(
+      createElement(Sidebar, {
+        arch,
+        selection: { type: 'entity', id: 'api-db' },
+        onNavigate: () => {},
+        canBack: false,
+        canForward: false,
+        onBack: () => {},
+        onForward: () => {},
+      }),
+    )
+
+    expect(html).toMatch(
+      /<div class="muted"><span class="subtitle-type"><svg[^>]*width="14" height="14"[^>]*><rect width="8" height="8" x="3" y="3" rx="2"><\/rect><path d="M7 11v4a2 2 0 0 0 2 2h4"><\/path><rect width="8" height="8" x="13" y="13" rx="2"><\/rect><\/svg> connection<\/span><\/div>/,
+    )
+  })
 })
 
 describe('Sidebar category counts', () => {

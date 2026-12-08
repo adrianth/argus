@@ -389,7 +389,11 @@ const KIND_LABEL: Record<string, string> = {
   } else if (arch.connections[selection.id]) {
     const c = arch.connections[selection.id]
     title = displayName(c)
-    subtitle = 'connection'
+    subtitle = (
+      <span className="subtitle-type">
+        <UiIcon name="workflow" size={14} /> connection
+      </span>
+    )
     body = (
       <>
         {common(c)}

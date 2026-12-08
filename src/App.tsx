@@ -62,8 +62,10 @@ export default function App() {
   const [focus, setFocus] = useState<FocusRequest | null>(null)
   const [dragging, setDragging] = useState(false)
   const [promptCopied, setPromptCopied] = useState(false)
+  const [downloadOpen, setDownloadOpen] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const pasteSink = useRef<HTMLDivElement>(null)
+  const downloadMenuRef = useRef<HTMLDivElement>(null)
   const [themeMode, setThemeMode] = useThemeMode()
 
   const result = useMemo(() => (loaded ? parseArchitecture(loaded.yaml) : null), [loaded])
@@ -284,7 +286,36 @@ export default function App() {
     }
   }, [embedded, loadText])
 
+  useEffect(() => {
+    if (!downloadOpen) return
+    const onPointerDown = (e: PointerEvent) => {
+      if (downloadMenuRef.current && !downloadMenuRef.current.contains(e.target as Node)) {
+        setDownloadOpen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDownloadOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [downloadOpen])
+
   const title = arch?.document?.name ?? loaded?.fileName ?? 'Argus'
+
+  const downloadYaml = () => {
+    if (!loaded) return
+    const fileName = /\.ya?ml$/i.test(loaded.fileName) ? loaded.fileName : `${loaded.fileName || 'architecture'}.yaml`
+    const url = URL.createObjectURL(new Blob([loaded.yaml], { type: 'text/yaml' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 
   const exportHtml = () => {
     if (!loaded) return
@@ -379,37 +410,74 @@ export default function App() {
                 </button>
               </>
             )}
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".yaml,.yml,text/yaml"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) void loadFile(f)
+                e.target.value = ''
+              }}
+            />
             {!embedded && (
-              <>
-                <input
-                  ref={fileInput}
-                  type="file"
-                  accept=".yaml,.yml,text/yaml"
-                  hidden
-                  onChange={(e) => {
-                    const f = e.target.files?.[0]
-                    if (f) void loadFile(f)
-                    e.target.value = ''
-                  }}
-                />
+              <button
+                className="toolbar-button"
+                title="Paste YAML: load an architecture YAML from your clipboard"
+                aria-label="Paste YAML"
+                onClick={() => void loadFromClipboard()}
+              >
+                <UiIcon name="clipboard-paste" />
+              </button>
+            )}
+            {loaded && (
+              <div className="toolbar-menu" ref={downloadMenuRef}>
                 <button
                   className="toolbar-button"
-                  title="Paste YAML: load an architecture YAML from your clipboard"
-                  aria-label="Paste YAML"
-                  onClick={() => void loadFromClipboard()}
+                  title="Download"
+                  aria-label="Download"
+                  aria-haspopup="menu"
+                  aria-expanded={downloadOpen}
+                  onClick={() => setDownloadOpen((open) => !open)}
                 >
-                  <UiIcon name="clipboard-paste" />
+                  <UiIcon name="download" />
                 </button>
-                {loaded && (
-                  <button
-                    disabled={!arch || !canExport}
-                    title={canExport ? 'Download a standalone HTML file' : 'Available in the production build (npm run build)'}
-                    onClick={exportHtml}
-                  >
-                    Export HTML
-                  </button>
+                {downloadOpen && (
+                  <div className="toolbar-menu-panel" role="menu" aria-label="Download options">
+                    <button
+                      className="toolbar-menu-item"
+                      role="menuitem"
+                      disabled={!arch || !canExport}
+                      title={
+                        canExport
+                          ? 'Download a standalone interactive HTML file'
+                          : 'Available in the production build (npm run build)'
+                      }
+                      onClick={() => {
+                        setDownloadOpen(false)
+                        exportHtml()
+                      }}
+                    >
+                      <span className="toolbar-menu-title">Standalone HTML</span>
+                      <span className="toolbar-menu-desc">
+                        {canExport ? 'Interactive single-file viewer' : 'Available in production build'}
+                      </span>
+                    </button>
+                    <button
+                      className="toolbar-menu-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setDownloadOpen(false)
+                        downloadYaml()
+                      }}
+                    >
+                      <span className="toolbar-menu-title">Argus YAML</span>
+                      <span className="toolbar-menu-desc">Source architecture definition</span>
+                    </button>
+                  </div>
                 )}
-              </>
+              </div>
             )}
             <button
               className="toolbar-button"
