@@ -571,6 +571,7 @@ export default function App() {
                   focus={focus}
                   flow={activeFlow}
                   onSelect={select}
+                  onCloseFlow={() => chooseFlow('')}
                 />
               </ReactFlowProvider>
               {selection && (

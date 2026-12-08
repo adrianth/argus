@@ -1,4 +1,4 @@
-import { useState, type PointerEvent, type ReactNode, type SyntheticEvent } from 'react'
+import { useRef, useState, type PointerEvent, type ReactNode, type SyntheticEvent } from 'react'
 import type { Architecture, Described, Flow } from '../model'
 import { displayName, kindOf } from '../model'
 import type { Selection } from '../context'
@@ -21,9 +21,27 @@ interface Props {
 
 const SIDEBAR_WIDTH_KEY = 'argus.sidebarWidth'
 const DEFAULT_SIDEBAR_WIDTH = 380
+const FLOW_HEIGHT_KEY = 'argus.flowPanelHeight'
+const MIN_FLOW_HEIGHT = 80
+const MIN_DETAILS_HEIGHT = 120
 
 function clampSidebarWidth(width: number) {
   return Math.min(Math.max(width, 260), window.innerWidth * 0.8)
+}
+
+export function clampFlowHeight(height: number, sidebarHeight: number) {
+  const max = Math.max(MIN_FLOW_HEIGHT, sidebarHeight - MIN_DETAILS_HEIGHT)
+  return Math.min(Math.max(Math.round(height), MIN_FLOW_HEIGHT), max)
+}
+
+function loadFlowHeight(): number | null {
+  try {
+    const stored = Number(localStorage.getItem(FLOW_HEIGHT_KEY))
+    if (stored > 0) return Math.max(Math.round(stored), MIN_FLOW_HEIGHT)
+  } catch {
+    // Storage may be unavailable; fall back to the default.
+  }
+  return null
 }
 
 function loadSidebarWidth() {
@@ -259,8 +277,13 @@ const KIND_LABEL: Record<string, string> = {
     <>{e.description && <p className="description">{e.description}</p>}</>
   )
 
+  const [flowHeight, setFlowHeight] = useState<number | null>(loadFlowHeight)
+  const sidebarRef = useRef<HTMLElement>(null)
+  const flowHeightRef = useRef(flowHeight)
+  flowHeightRef.current = flowHeight
+
   const flowPanel = flow && (
-    <div className="flow-panel">
+    <div className="flow-panel" style={flowHeight != null ? { height: flowHeight, maxHeight: 'calc(100% - 120px)' } : undefined}>
       <header>
         <div className="sidebar-heading">
           <h2>{flow.name || flow.id}</h2>
@@ -429,8 +452,26 @@ const KIND_LABEL: Record<string, string> = {
     }
   }
 
+  const startFlowResize = (e: PointerEvent<HTMLDivElement>) => e.currentTarget.setPointerCapture(e.pointerId)
+  const onFlowResize = (e: PointerEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.hasPointerCapture(e.pointerId) || !sidebarRef.current) return
+    const rect = sidebarRef.current.getBoundingClientRect()
+    const next = clampFlowHeight(e.clientY - rect.top, rect.height)
+    flowHeightRef.current = next
+    setFlowHeight(next)
+  }
+  const endFlowResize = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
+    if (flowHeightRef.current == null) return
+    try {
+      localStorage.setItem(FLOW_HEIGHT_KEY, String(flowHeightRef.current))
+    } catch {
+      // Storage may be unavailable (e.g. privacy mode); the height just won't persist.
+    }
+  }
+
   return (
-    <aside className="sidebar" style={{ width }}>
+    <aside ref={sidebarRef} className="sidebar" style={{ width }}>
       <div
         className="sidebar-resizer"
         role="separator"
@@ -441,6 +482,17 @@ const KIND_LABEL: Record<string, string> = {
         onPointerCancel={endResize}
       />
       {flowPanel}
+      {flow && (
+        <div
+          className="flow-resizer"
+          role="separator"
+          aria-orientation="horizontal"
+          onPointerDown={startFlowResize}
+          onPointerMove={onFlowResize}
+          onPointerUp={endFlowResize}
+          onPointerCancel={endFlowResize}
+        />
+      )}
       <header>
         <div className="sidebar-heading">
           <h2>{title}</h2>

@@ -156,6 +156,12 @@ export function TypeIcon({ type, size = 20 }: { type?: string; size?: number }) 
 }
 
 const UI_ICON_PATHS = {
+  x: (
+    <>
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </>
+  ),
   'chevron-down': <path d="m6 9 6 6 6-6" />,
   'chevron-right': <path d="m9 18 6-6-6-6" />,
   'corner-down-right': (

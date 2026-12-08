@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { Architecture } from '../model'
-import { Sidebar } from './Sidebar'
+import { clampFlowHeight, Sidebar } from './Sidebar'
 
 function makeArch(): Architecture {
   return {
@@ -204,5 +204,43 @@ describe('Sidebar category counts', () => {
     expect(html).toMatch(
       /<summary class="disclosure-summary"><svg[^>]*>.*?<\/svg><span>Spec <span class="chip">markdown<\/span><\/span><\/summary>/,
     )
+  })
+})
+
+describe('Sidebar flow resizer', () => {
+  it('renders a horizontal separator between the flow panel and details only when a flow is active', () => {
+    const arch = makeArch()
+    const baseProps = {
+      arch,
+      selection: { type: 'entity' as const, id: 'api' },
+      onNavigate: () => {},
+      canBack: false,
+      canForward: false,
+      onBack: () => {},
+      onForward: () => {},
+    }
+
+    const withoutFlow = renderToStaticMarkup(createElement(Sidebar, baseProps))
+    expect(withoutFlow).not.toContain('flow-resizer')
+
+    const withFlow = renderToStaticMarkup(
+      createElement(Sidebar, {
+        ...baseProps,
+        flow: {
+          id: 'checkout',
+          name: 'Checkout',
+          steps: [{ connection: 'api-db' }],
+          sources: [],
+          artifacts: [],
+        },
+      }),
+    )
+    expect(withFlow).toContain('class="flow-resizer" role="separator" aria-orientation="horizontal"')
+  })
+
+  it('clamps flow panel height within minimum and details-preserving bounds', () => {
+    expect(clampFlowHeight(20, 600)).toBe(80)
+    expect(clampFlowHeight(250, 600)).toBe(250)
+    expect(clampFlowHeight(550, 600)).toBe(480)
   })
 })

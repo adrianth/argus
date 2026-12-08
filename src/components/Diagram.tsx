@@ -61,6 +61,7 @@ interface Props {
   focus: FocusRequest | null
   flow?: Flow
   onSelect: (s: Selection | null) => void
+  onCloseFlow?: () => void
 }
 
 // React Flow 13 reads a numeric padding as pixels, so use a string for a screen-relative margin.
@@ -123,7 +124,7 @@ export function edgeLinkDirection(
   return undefined
 }
 
-export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSelect }: Props) {
+export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSelect, onCloseFlow }: Props) {
   const { fitView, getViewport, getInternalNode, getNodes, getNodesBounds } = useReactFlow()
   const store = useReactFlowStoreApi()
   // Dismiss React Flow's post-selection bounding box so it does not linger or block clicks on individual selected nodes.
@@ -527,6 +528,17 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
             <div className="diagram-doc-name">{arch.document.name}</div>
             {arch.document.lastReviewed && <div>Last reviewed: {arch.document.lastReviewed}</div>}
           </div>
+        )}
+        {flow && onCloseFlow && (
+          <button
+            type="button"
+            className="diagram-close-flow icon-btn"
+            onClick={onCloseFlow}
+            title="Close flow (Esc)"
+          >
+            <UiIcon name="x" size={14} />
+            Close flow
+          </button>
         )}
         <Controls showInteractive={false} showFitView={false} showZoom={false}>
           <ControlButton onClick={() => void fitView({ duration: 300, padding: FIT_PADDING })} title="Fit view" aria-label="Fit view">
