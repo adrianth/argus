@@ -6,6 +6,7 @@ import { collapsibleContainers, filterByFlow } from './graph'
 import { LAYOUTS, type LayoutKind } from './layout'
 import { ActionsContext, type Actions, type Selection } from './context'
 import { canExport, downloadExport, readEmbeddedPayload, type ExportPayload } from './exporter'
+import { fetchYamlFromUrl, getYamlUrlParam } from './urlLoader'
 import { Diagram, type FocusRequest } from './components/Diagram'
 import { Sidebar } from './components/Sidebar'
 import { DiagnosticsPanel } from './components/DiagnosticsPanel'
@@ -63,9 +64,12 @@ export default function App() {
   const [dragging, setDragging] = useState(false)
   const [promptCopied, setPromptCopied] = useState(false)
   const [downloadOpen, setDownloadOpen] = useState(false)
+  const [urlLoading, setUrlLoading] = useState(false)
+  const [urlError, setUrlError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const pasteSink = useRef<HTMLDivElement>(null)
   const downloadMenuRef = useRef<HTMLDivElement>(null)
+  const manualLoadRef = useRef(false)
   const [themeMode, setThemeMode] = useThemeMode()
 
   const result = useMemo(() => (loaded ? parseArchitecture(loaded.yaml) : null), [loaded])
@@ -86,14 +90,24 @@ export default function App() {
     }
   }
 
-  const loadText = useCallback((fileName: string, yaml: string) => {
+  const applyLoaded = useCallback((fileName: string, yaml: string) => {
     setLoaded({ fileName, yaml })
+    setUrlError(null)
+    setUrlLoading(false)
     setSelection(null)
     setHistory({ items: [], index: -1 })
     setCollapsed(new Set())
     setFlowId('')
     setFocus(null)
   }, [])
+
+  const loadText = useCallback(
+    (fileName: string, yaml: string) => {
+      manualLoadRef.current = true
+      applyLoaded(fileName, yaml)
+    },
+    [applyLoaded],
+  )
 
   const loadFile = useCallback(
     async (file: File) => loadText(file.name, await file.text()),
@@ -248,6 +262,29 @@ export default function App() {
 
   useEffect(() => {
     if (embedded) return
+    const rawUrl = getYamlUrlParam(window.location.search)
+    if (!rawUrl) return
+
+    const controller = new AbortController()
+    setUrlLoading(true)
+    setUrlError(null)
+
+    fetchYamlFromUrl(rawUrl, window.location.href, controller.signal)
+      .then(({ fileName, yaml }) => {
+        if (controller.signal.aborted || manualLoadRef.current) return
+        applyLoaded(fileName, yaml)
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted || manualLoadRef.current) return
+        setUrlError(err instanceof Error ? err.message : 'Failed to download YAML from URL.')
+        setUrlLoading(false)
+      })
+
+    return () => controller.abort()
+  }, [applyLoaded])
+
+  useEffect(() => {
+    if (embedded) return
     const prevent = (e: DragEvent) => e.preventDefault()
     window.addEventListener('dragover', prevent)
     window.addEventListener('drop', prevent)
@@ -260,6 +297,29 @@ export default function App() {
   // Lets the user paste YAML with Ctrl/Cmd+V as long as no form field is focused.
   // Browsers only dispatch `paste` to editable targets in some cases (e.g. Safari/Firefox on a plain page),
   // so Ctrl/Cmd+V moves focus to a hidden contenteditable sink that always receives the native paste event.
+  useEffect(() => {
+    if (embedded) return
+    const rawUrl = getYamlUrlParam(window.location.search)
+    if (!rawUrl) return
+
+    const controller = new AbortController()
+    setUrlLoading(true)
+    setUrlError(null)
+
+    fetchYamlFromUrl(rawUrl, window.location.href, controller.signal)
+      .then(({ fileName, yaml }) => {
+        if (controller.signal.aborted || manualLoadRef.current) return
+        applyLoaded(fileName, yaml)
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted || manualLoadRef.current) return
+        setUrlError(err instanceof Error ? err.message : 'Failed to download YAML from URL.')
+        setUrlLoading(false)
+      })
+
+    return () => controller.abort()
+  }, [applyLoaded])
+
   useEffect(() => {
     if (embedded) return
     const isEditable = (t: EventTarget | null) => {
@@ -380,16 +440,16 @@ export default function App() {
             </>
           )}
           <div className="spacer" />
+            <button
+              className="toolbar-button"
+              title="Open YAML: choose an architecture file from your computer"
+              aria-label="Open YAML"
+              onClick={() => fileInput.current?.click()}
+            >
+              <UiIcon name="folder-open" />
+            </button>
             {arch && (
               <>
-                <button
-                  className="toolbar-button"
-                  title="Open YAML: choose an architecture file from your computer"
-                  aria-label="Open YAML"
-                  onClick={() => fileInput.current?.click()}
-                >
-                  <UiIcon name="folder-open" />
-                </button>
                 <button
                   className="toolbar-button"
                   title="Expand all"
@@ -479,6 +539,16 @@ export default function App() {
                 )}
               </div>
             )}
+            <a
+              className="toolbar-button"
+              href="https://github.com/adrianth/argus"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="GitHub repository"
+              aria-label="GitHub repository"
+            >
+              <UiIcon name="github" />
+            </a>
             <button
               className="toolbar-button"
               title={`Theme: ${themeMode} (click to change)`}
@@ -538,6 +608,12 @@ export default function App() {
                 </button>
                 <button title="Load a built-in sample architecture to explore" onClick={() => loadText('sample.yaml', sampleYaml)}>Load sample YAML</button>
               </div>
+              {urlLoading && <p>Loading YAML from URL…</p>}
+              {urlError && (
+                <ul className="empty-errors">
+                  <li>{urlError}</li>
+                </ul>
+              )}
               {result && result.diagnostics.length > 0 && (
                 <ul className="empty-errors">
                   {result.diagnostics.map((d, i) => (
