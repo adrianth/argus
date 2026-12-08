@@ -71,7 +71,7 @@ function Disclosure({
     <details className={className} open={open} onToggle={handleToggle}>
       <summary className="disclosure-summary">
         <UiIcon name={open ? 'chevron-down' : 'chevron-right'} />
-        {summary}
+        <span>{summary}</span>
       </summary>
       {children}
     </details>

@@ -10,8 +10,6 @@
   --container-bg: color-mix(in srgb, var(--bg) 94%, var(--accent));
   --container-border: rgba(59, 108, 246, 0.45);
   --code-bg: #f0f2f6;
-  --badge-unknown-bg: #e2e8f0;
-  --badge-unknown-fg: #475569;
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23667085' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   color-scheme: light;
 }
@@ -28,8 +26,6 @@
   --container-bg: color-mix(in srgb, var(--bg) 93%, var(--accent));
   --container-border: rgba(126, 161, 255, 0.45);
   --code-bg: #232a35;
-  --badge-unknown-bg: #334155;
-  --badge-unknown-fg: #cbd5e1;
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2398a2b3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   color-scheme: dark;
 }
@@ -48,8 +44,6 @@
     --container-bg: color-mix(in srgb, var(--bg) 93%, var(--accent));
     --container-border: rgba(126, 161, 255, 0.45);
     --code-bg: #232a35;
-    --badge-unknown-bg: #334155;
-    --badge-unknown-fg: #cbd5e1;
     --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2398a2b3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     color-scheme: dark;
   }
@@ -291,6 +285,7 @@ background-size: 14px 14px;
   font-size: 11px;
   font-weight: 700;
   line-height: 1;
+  padding-bottom: 1px;
 }
 .node-badge-confidence {
   bottom: 5px;
@@ -304,18 +299,15 @@ background-size: 14px 14px;
 .lifecycle-historical {
   background: #64748b;
 }
-.confidence-verified {
-  background: #16a34a;
-}
+.confidence-verified,
 .confidence-documented {
-  background: #2563eb;
+  background: #16a34a;
 }
 .confidence-inferred {
   background: #d97706;
 }
 .confidence-unknown {
-  background: var(--badge-unknown-bg);
-  color: var(--badge-unknown-fg);
+  background: #dc2626;
 }
 .node-icon {
   display: flex;
@@ -916,22 +908,17 @@ li.sev-info .sev-dot {
 .disclosure-summary {
   cursor: pointer;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 2px;
   list-style: none;
-}
-.disclosure-summary {
-  align-items: flex-start;
 }
 .disclosure-summary > svg {
   display: block;
   flex: none;
   margin-top: calc((1lh - 16px) / 2);
 }
-.disclosure-summary .chip {
-  flex: none;
-  line-height: 16px;
-  margin-top: calc((1lh - 18px) / 2);
+.disclosure-summary > span {
+  min-width: 0;
 }
 .disclosure-summary::-webkit-details-marker {
   display: none;

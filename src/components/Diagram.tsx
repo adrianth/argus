@@ -81,9 +81,47 @@ const SELECTED_ARROW_SIZE = 12
 type FlowNode = Node<ComponentData | ContainerData>
 type FlowEdge = Edge<FloatingEdgeData>
 
+/** Computes the next panel selection after clicking a node, or undefined to leave it unchanged. */
+export function selectionAfterNodeClick(
+  clickedNode: { id: string; selected?: boolean },
+  selection: Selection | null,
+): Selection | null | undefined {
+  if (clickedNode.selected) {
+    return selection?.type === 'entity' && selection.id === clickedNode.id ? null : undefined
+  }
+  return { type: 'entity', id: clickedNode.id }
+}
+
+/** Updates node selection flags after clicking a node so only the clicked node is unselected. */
+export function nodesAfterNodeClick<T extends { id: string; selected?: boolean }>(
+  nodes: T[],
+  clickedNode: { id: string; selected?: boolean },
+  selection: Selection | null,
+  multiSelect: boolean,
+): T[] {
+  if (clickedNode.selected) {
+    return nodes.some((x) => x.id === clickedNode.id && x.selected)
+      ? nodes.map((x) => (x.id === clickedNode.id && x.selected ? { ...x, selected: false } : x))
+      : nodes
+  }
+  // Preserve a node previously selected only via the panel (e.g. navigation) when extending with a modifier click.
+  const prevId = multiSelect && selection?.type === 'entity' ? selection.id : null
+  return prevId && prevId !== clickedNode.id && nodes.some((x) => x.id === prevId && !x.selected)
+    ? nodes.map((x) => (x.id === prevId && !x.selected ? { ...x, selected: true } : x))
+    : nodes
+}
+
 export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSelect }: Props) {
   const { fitView, getViewport, getInternalNode, getNodes, getNodesBounds } = useReactFlow()
   const store = useReactFlowStoreApi()
+  // Dismiss React Flow's post-selection bounding box so it does not linger or block clicks on individual selected nodes.
+  useEffect(
+    () =>
+      store.optionsStore.subscribe((s) => {
+        if (s.nodesSelectionActive) store.optionsStore.setState({ nodesSelectionActive: false })
+      }),
+    [store],
+  )
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>([])
   const [animate, setAnimate] = useState(false)
@@ -439,10 +477,10 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
         onNodeClick={(ev, n) => {
           // The second click of a double-click must not toggle again, or it would undo the first and interfere with the double-click action.
           if (ev.detail > 1) return
-          // Clicking the already-selected entity clears the selection.
-          const isSelected = selection?.type === 'entity' && selection.id === n.id
-          onSelect(isSelected ? null : { type: 'entity', id: n.id })
-          if (isSelected) setNodes((all) => all.map((x) => (x.selected ? { ...x, selected: false } : x)))
+          const multiSelect = ev.metaKey || ev.ctrlKey || ev.shiftKey
+          const nextSelection = selectionAfterNodeClick(n, selection)
+          if (nextSelection !== undefined) onSelect(nextSelection)
+          setNodes((all) => nodesAfterNodeClick(all, n, selection, multiSelect))
         }}
         onEdgeClick={(_, e) => {
           const ids = (e.data as FloatingEdgeData).connectionIds
@@ -452,6 +490,7 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
           if (!isSelected) applyFocus({ ids: [e.source, e.target], nonce: 0, onlyIfHidden: true })
         }}
         zoomOnDoubleClick={false}
+        onSelectionStart={() => onSelect(null)}
         onPaneClick={(ev) => {
           onSelect(null)
           // A double-click on the background re-runs the current layout to rearrange entities.

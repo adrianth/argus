@@ -143,4 +143,47 @@ describe('Sidebar category counts', () => {
 
     expect(contHtml).toContain('<h3>Components (2)</h3>')
   })
+
+  it('renders artifact title and type chip inline inside a single summary span like sources', () => {
+    const arch: Architecture = {
+      sources: {
+        s1: { id: 's1', title: 'Repo', type: 'git', uri: 'https://example.com' },
+      },
+      artifacts: {
+        a1: { id: 'a1', title: 'Spec', type: 'markdown', content: '# Spec' },
+      },
+      flows: {},
+      containers: {},
+      components: {
+        api: {
+          id: 'api',
+          name: 'API Service',
+          type: 'service',
+          technology: [],
+          aliases: [],
+          sources: ['s1'],
+          artifacts: ['a1'],
+          repoUrl: [],
+        },
+      },
+      connections: {},
+    }
+
+    const html = renderToStaticMarkup(
+      createElement(Sidebar, {
+        arch,
+        selection: { type: 'entity', id: 'api' },
+        onNavigate: () => {},
+        canBack: false,
+        canForward: false,
+        onBack: () => {},
+        onForward: () => {},
+      }),
+    )
+
+    expect(html).toContain('<div class="ref-title">Repo <span class="chip">git</span></div>')
+    expect(html).toMatch(
+      /<summary class="disclosure-summary"><svg[^>]*>.*?<\/svg><span>Spec <span class="chip">markdown<\/span><\/span><\/summary>/,
+    )
+  })
 })
