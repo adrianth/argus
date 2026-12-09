@@ -156,7 +156,17 @@ export default function App() {
           if (!next.delete(id)) next.add(id)
           return next
         }),
-      selectEdge: (edgeId, connectionIds, source, target) => {
+      selectEdge: (edgeId, connectionIds, source, target, stepNumber) => {
+        if (stepNumber !== undefined && activeFlow) {
+          const index = stepNumber - 1
+          const st = activeFlow.steps[index]
+          if (st) {
+            setStepIndex(index)
+            select({ type: 'entity', id: st.connection })
+            setFocus((f) => ({ ids: [source, target], nonce: (f?.nonce ?? 0) + 1, onlyIfHidden: true }))
+            return
+          }
+        }
         select(
           connectionIds.length === 1
             ? { type: 'entity', id: connectionIds[0] }
@@ -165,7 +175,7 @@ export default function App() {
         setFocus((f) => ({ ids: [source, target], nonce: (f?.nonce ?? 0) + 1, onlyIfHidden: true }))
       },
     }),
-    [select],
+    [select, activeFlow],
   )
 
   // Selects an entity from anywhere in the UI, revealing it if it is hidden in a collapsed container.
@@ -570,6 +580,7 @@ export default function App() {
                   selection={selection}
                   focus={focus}
                   flow={activeFlow}
+                  stepIndex={stepIndex}
                   onSelect={select}
                   onCloseFlow={() => chooseFlow('')}
                 />

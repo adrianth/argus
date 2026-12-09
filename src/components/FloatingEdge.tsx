@@ -18,6 +18,8 @@ export interface FloatingEdgeData extends Record<string, unknown> {
   step?: string
   /** Set when several flow steps share this edge; each is shown on its own line. */
   stepItems?: { n: number; name: string }[]
+  /** 1-based step number currently selected in the active flow, when this edge holds multiple steps. */
+  activeStep?: number
   interaction?: Interaction
   connectionIds: string[]
   hasReverse?: boolean
@@ -54,6 +56,12 @@ function borderPoint(r: Rect, tx: number, ty: number): [number, number] {
 
 export const edgeDash = (interaction?: Interaction): string | undefined =>
   interaction === 'async' ? '7 5' : undefined
+
+export const isEdgeLabelSelected = (
+  selected: boolean | undefined,
+  activeStep: number | undefined,
+  stepNumber: string | number | undefined,
+): boolean => !!selected && (activeStep === undefined || stepNumber === activeStep)
 
 function hashUnit(key: string): number {
   let h = 2166136261
@@ -187,16 +195,22 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
             className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}`}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
           >
-            {(items ?? [{ n: data.step, name: data.label }]).map((i) => (
-              <div
-                key={i.n ?? 'label'}
-                className={`edge-label${selected ? ' selected' : ''}${linkClass ? ` ${linkClass}` : ''}`}
-                onClick={() => selectEdge(id, data.connectionIds, source, target)}
-              >
-                {i.n && <span className="edge-step">{i.n}</span>}
-                <FitText text={i.name} />
-              </div>
-            ))}
+            {(items ?? [{ n: data.step, name: data.label }]).map((i) => {
+              const labelSelected = isEdgeLabelSelected(selected, data.activeStep, i.n)
+              return (
+                <div
+                  key={i.n ?? 'label'}
+                  className={`edge-label${labelSelected ? ' selected' : ''}${linkClass ? ` ${linkClass}` : ''}`}
+                  onClick={(ev) => {
+                    if (i.n !== undefined) ev.stopPropagation()
+                    selectEdge(id, data.connectionIds, source, target, i.n !== undefined ? Number(i.n) : undefined)
+                  }}
+                >
+                  {i.n && <span className="edge-step">{i.n}</span>}
+                  <FitText text={i.name} />
+                </div>
+              )
+            })}
           </div>
         </EdgeLabelRenderer>
       )}

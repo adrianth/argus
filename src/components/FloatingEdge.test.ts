@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { edgeMotionTiming } from './FloatingEdge'
+import { edgeMotionTiming, isEdgeLabelSelected } from './FloatingEdge'
 
 const parseSeconds = (v?: string) => (v ? parseFloat(v) : 0)
 
@@ -29,5 +29,20 @@ describe('edgeMotionTiming', () => {
     const reverse = edgeMotionTiming(330, 'db', 'api', true)
     const diff = Math.abs(parseSeconds(forward.begin) - parseSeconds(reverse.begin))
     expect(diff).toBeCloseTo(0.75, 2)
+  })
+})
+
+describe('isEdgeLabelSelected', () => {
+  it('selects all labels on a selected edge when activeStep is unset', () => {
+    expect(isEdgeLabelSelected(true, undefined, undefined)).toBe(true)
+    expect(isEdgeLabelSelected(true, undefined, '1')).toBe(true)
+    expect(isEdgeLabelSelected(false, undefined, '1')).toBe(false)
+  })
+
+  it('selects only the matching step label when activeStep is set', () => {
+    expect(isEdgeLabelSelected(true, 2, 1)).toBe(false)
+    expect(isEdgeLabelSelected(true, 2, 2)).toBe(true)
+    expect(isEdgeLabelSelected(true, 2, 5)).toBe(false)
+    expect(isEdgeLabelSelected(false, 2, 2)).toBe(false)
   })
 })

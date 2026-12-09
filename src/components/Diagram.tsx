@@ -60,6 +60,7 @@ interface Props {
   selection: Selection | null
   focus: FocusRequest | null
   flow?: Flow
+  stepIndex?: number
   onSelect: (s: Selection | null) => void
   onCloseFlow?: () => void
 }
@@ -124,7 +125,7 @@ export function edgeLinkDirection(
   return undefined
 }
 
-export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSelect, onCloseFlow }: Props) {
+export function Diagram({ arch, collapsed, layout, selection, focus, flow, stepIndex, onSelect, onCloseFlow }: Props) {
   const { fitView, getViewport, getInternalNode, getNodes, getNodesBounds } = useReactFlow()
   const store = useReactFlowStoreApi()
   // Dismiss React Flow's post-selection bounding box so it does not linger or block clicks on individual selected nodes.
@@ -381,17 +382,21 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, onSel
       const size = selected ? SELECTED_ARROW_SIZE : ARROW_SIZE
       const color = linkDirection ? `var(--edge-${linkDirection})` : selected ? 'var(--accent)' : 'var(--edge)'
       const m = typeof e.markerEnd === 'object' ? e.markerEnd : undefined
+      const activeStep =
+        flow && selected && stepIndex !== undefined && e.data?.stepItems?.some((x) => x.n === stepIndex + 1)
+          ? stepIndex + 1
+          : undefined
       const zIndex = selected ? SELECTED_EDGE_Z : linkDirection ? LINKED_EDGE_Z : over ? OVER_CONTAINER_EDGE_Z : EDGE_Z
-      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && m?.color === color && m.width === size && m.height === size) return e
+      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && e.data?.activeStep === activeStep && m?.color === color && m.width === size && m.height === size) return e
       return {
         ...e,
         selected,
         zIndex,
-        data: { ...e.data!, attached, linkDirection, overContainer: over },
+        data: { ...e.data!, attached, linkDirection, overContainer: over, activeStep },
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
-  }, [edges, nodes, selection, selectedIds, selectedNodeIds, activeContainers])
+  }, [edges, nodes, selection, selectedIds, selectedNodeIds, activeContainers, flow, stepIndex])
 
   const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement)
   useEffect(() => {
