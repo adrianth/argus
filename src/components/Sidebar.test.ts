@@ -242,5 +242,7 @@ describe('Sidebar flow resizer', () => {
     expect(clampFlowHeight(20, 600)).toBe(80)
     expect(clampFlowHeight(250, 600)).toBe(250)
     expect(clampFlowHeight(550, 600)).toBe(480)
+    expect(clampFlowHeight(20, 600, 110)).toBe(110)
+    expect(clampFlowHeight(20, 180, 110)).toBe(110)
   })
 })

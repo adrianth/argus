@@ -29,9 +29,10 @@ function clampSidebarWidth(width: number) {
   return Math.min(Math.max(width, 260), window.innerWidth * 0.8)
 }
 
-export function clampFlowHeight(height: number, sidebarHeight: number) {
-  const max = Math.max(MIN_FLOW_HEIGHT, sidebarHeight - MIN_DETAILS_HEIGHT)
-  return Math.min(Math.max(Math.round(height), MIN_FLOW_HEIGHT), max)
+export function clampFlowHeight(height: number, sidebarHeight: number, minHeight = MIN_FLOW_HEIGHT) {
+  const floor = Math.max(MIN_FLOW_HEIGHT, Math.round(minHeight))
+  const max = Math.max(floor, sidebarHeight - MIN_DETAILS_HEIGHT)
+  return Math.min(Math.max(Math.round(height), floor), max)
 }
 
 function loadFlowHeight(): number | null {
@@ -279,12 +280,13 @@ const KIND_LABEL: Record<string, string> = {
 
   const [flowHeight, setFlowHeight] = useState<number | null>(loadFlowHeight)
   const sidebarRef = useRef<HTMLElement>(null)
+  const flowHeaderRef = useRef<HTMLElement>(null)
   const flowHeightRef = useRef(flowHeight)
   flowHeightRef.current = flowHeight
 
   const flowPanel = flow && (
     <div className="flow-panel" style={flowHeight != null ? { height: flowHeight, maxHeight: 'calc(100% - 120px)' } : undefined}>
-      <header>
+      <header ref={flowHeaderRef}>
         <div className="sidebar-heading">
           <h2>{flow.name || flow.id}</h2>
           <div className="muted">flow</div>
@@ -456,7 +458,8 @@ const KIND_LABEL: Record<string, string> = {
   const onFlowResize = (e: PointerEvent<HTMLDivElement>) => {
     if (!e.currentTarget.hasPointerCapture(e.pointerId) || !sidebarRef.current) return
     const rect = sidebarRef.current.getBoundingClientRect()
-    const next = clampFlowHeight(e.clientY - rect.top, rect.height)
+    const minHeight = flowHeaderRef.current?.offsetHeight ?? MIN_FLOW_HEIGHT
+    const next = clampFlowHeight(e.clientY - rect.top, rect.height, minHeight)
     flowHeightRef.current = next
     setFlowHeight(next)
   }
