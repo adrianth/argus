@@ -13,16 +13,19 @@ A deployed function-as-a-service unit such as AWS Lambda. Use the runtime or pro
 **Code types**:
 Component types for software structure rather than deployed systems: `class`, `interface`, `function`, `module` and `file`. Use them to document code-level architecture.
 
-**Container**:
-A logical or visual grouping of components. Not a runtime, deployment or C4 container.
-_Avoid_: Group, boundary, subsystem
+**Perspective**:
+A named viewpoint (such as `logical`, `deployment`, or `trust-zones`) that organizes components into a hierarchy of **groups**. One perspective can be marked `default: true`; by default a perspective enforces a strict partition (`allowMultiple: false`) and shows ungrouped components (`includeUngrouped: true`).
+
+**Group**:
+A visual grouping box within a **perspective** (such as a business domain, cloud region, Kubernetes cluster, security zone, or team). Groups can nest via child `groups` and list member component IDs in `members`. Replaces the `1.0` `container` section (still accepted as a legacy shorthand mapped into the `logical` perspective).
+_Avoid_: Boundary, subsystem
 
 **Component**:
-An architectural building block such as a service, API, database, storage (e.g. object/file store), queue, topic, stream, serverless function or code type (class, function, etc.). Belongs to at most one container.
+An architectural building block such as a service, API, database, storage (e.g. object/file store), queue, topic, stream, serverless function or code type (class, function, etc.). May belong to groups across one or more perspectives.
 _Avoid_: Node, service, module
 
 **Connection**:
-A directed relationship from one component or container to another.
+A directed relationship from one component or group to another. May optionally scope multi-instance endpoints with `fromGroup`/`toGroup`.
 _Avoid_: Edge, link, dependency
 
 **Connection interaction**:
@@ -46,13 +49,13 @@ A technical document attached to an entity that the app may display, such as an 
 _Avoid_: Attachment, file
 
 **Entity**:
-Any container, component, connection, source or artifact, identified by a globally unique ID.
+Any group, component, connection, source or artifact, identified by a globally unique ID.
 
 **Entity ID**:
 A stable, human-friendly identifier used to reference an entity.
 
-**Collapsed container**:
-A container shown as a single node that hides its members. Connections to its members are shown on the container instead.
+**Collapsed group**:
+A group shown as a single node that hides its nested groups and members. Connections to its descendants are shown on the group instead.
 
 **Bundled connection**:
 A single drawn line standing in for several connections that join the same pair of visible nodes after collapsing.

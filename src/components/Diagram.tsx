@@ -55,6 +55,7 @@ export interface FocusRequest {
 
 interface Props {
   arch: Architecture
+  perspectiveId?: string
   collapsed: ReadonlySet<string>
   layout: LayoutKind
   selection: Selection | null
@@ -125,8 +126,8 @@ export function edgeLinkDirection(
   return undefined
 }
 
-export function Diagram({ arch, collapsed, layout, selection, focus, flow, stepIndex, onSelect, onCloseFlow }: Props) {
-  const { fitView, getViewport, getInternalNode, getNodes, getNodesBounds } = useReactFlow()
+export function Diagram({ arch, perspectiveId, collapsed, layout, selection, focus, flow, stepIndex, onSelect, onCloseFlow }: Props) {
+  const { fitView, setViewport, getViewport, getInternalNode, getNodes, getNodesBounds } = useReactFlow()
   const store = useReactFlowStoreApi()
   // Dismiss React Flow's post-selection bounding box so it does not linger or block clicks on individual selected nodes.
   useEffect(
@@ -152,7 +153,7 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, stepI
     saveFlag(SHOW_BADGES_KEY, next)
     setShowBadges(next)
   }
-  const graph = useMemo(() => projectGraph(arch, collapsed), [arch, collapsed])
+  const graph = useMemo(() => projectGraph(arch, collapsed, perspectiveId), [arch, collapsed, perspectiveId])
   const [rerunKey, setRerunKey] = useState(0)
 
   const fitAllNext = useRef(true)
@@ -161,11 +162,11 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, stepI
   const runId = useRef(0)
   const nodesRef = useRef<FlowNode[]>([])
   nodesRef.current = nodes
-  const prevRun = useRef<{ arch: unknown; layout: LayoutKind; collapsed: ReadonlySet<string> } | null>(null)
+  const prevRun = useRef<{ arch: unknown; perspectiveId?: string; layout: LayoutKind; collapsed: ReadonlySet<string> } | null>(null)
 
   useEffect(() => {
     fitAllNext.current = true
-  }, [arch, layout])
+  }, [arch, layout, perspectiveId])
 
   const isFullyVisible = useCallback(
     (id: string) => {
@@ -186,19 +187,49 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, stepI
   const applyFocus = useCallback(
     (req: FocusRequest) => {
       if (req.onlyIfHidden && req.ids.every(isFullyVisible)) return
-      void fitView({ nodes: req.ids.map((id) => ({ id })), duration: 500, maxZoom: 1.1, padding: 0.8 })
+      const targetNodes = req.ids.map((id) => getInternalNode(id)).filter((n): n is NonNullable<typeof n> => n != null)
+      if (targetNodes.length > 0) {
+        const { x, y, zoom } = getViewport()
+        const { width, height } = store.viewportStore.getState()
+        const bounds = getNodesBounds(targetNodes)
+        const pad = 40
+        const bw = bounds.width * zoom
+        const bh = bounds.height * zoom
+        if (bw + pad * 2 <= width && bh + pad * 2 <= height) {
+          const left = bounds.x * zoom + x
+          const top = bounds.y * zoom + y
+          const right = left + bw
+          const bottom = top + bh
+          const dx = left < pad ? pad - left : right > width - pad ? width - pad - right : 0
+          const dy = top < pad ? pad - top : bottom > height - pad ? height - pad - bottom : 0
+          if (dx !== 0 || dy !== 0) {
+            void setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 500 })
+          }
+          return
+        }
+      }
+      void fitView({ nodes: req.ids.map((id) => ({ id })), duration: 500, maxZoom: 1.1, padding: '40px' })
     },
-    [fitView, isFullyVisible],
+    [fitView, setViewport, getViewport, getInternalNode, getNodesBounds, store, isFullyVisible],
+  )
+
+  // Wait two frames so layout and React Flow's ResizeObserver reflect the newly opened sidebar width.
+  const focusAfterResize = useCallback(
+    (req: FocusRequest) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => applyFocus(req)))
+    },
+    [applyFocus],
   )
 
   useEffect(() => {
     const id = ++runId.current
     const prev = prevRun.current
-    prevRun.current = { arch, layout, collapsed }
+    prevRun.current = { arch, perspectiveId, layout, collapsed }
     // Collapsing only: keep existing positions instead of re-running the layout.
     const onlyCollapsed =
       prev &&
       prev.arch === arch &&
+      prev.perspectiveId === perspectiveId &&
       prev.layout === layout &&
       collapsed.size > prev.collapsed.size &&
       [...prev.collapsed].every((c) => collapsed.has(c))
@@ -211,7 +242,7 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, stepI
             graph.nodes.map((n) => {
               const p = prevBoxes.get(n.id)!
               const size =
-                n.kind === 'container' && n.collapsed
+                n.kind === 'group' && n.collapsed
                   ? COLLAPSED_SIZE
                   : { width: p.width ?? 0, height: p.height ?? 0 }
               return [n.id, { x: p.position.x, y: p.position.y, ...size }] as const
@@ -233,24 +264,25 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, stepI
             parentId: n.parentId,
             expandParent: !!n.parentId,
           }
-          if (n.kind === 'container') {
-            const c = arch.containers[n.id]
+          if (n.kind === 'group') {
+            const c = arch.groups[n.id]
             return [
               {
                 ...base,
                 type: 'container',
                 zIndex: 0,
-                data: { label: displayName(c), collapsed: !!n.collapsed, memberCount: n.memberCount ?? 0 },
+                data: { label: displayName(c), collapsed: !!n.collapsed, memberCount: n.memberCount ?? 0, depth: n.depth },
               },
             ]
           }
-          const c = arch.components[n.id]
+          const c = arch.components[n.componentId ?? n.id]
           return [
             {
               ...base,
               type: 'component',
               zIndex: 10,
               data: {
+                componentId: n.componentId,
                 label: displayName(c),
                 type: c.type,
                 technology: c.technology.join(', '),
@@ -304,7 +336,7 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, stepI
         console.error('Layout failed', err)
         layoutPending.current = false
       })
-  }, [graph, layout, arch, collapsed, flow, rerunKey, fitView, applyFocus, setNodes, setEdges])
+  }, [graph, layout, arch, perspectiveId, collapsed, flow, rerunKey, fitView, applyFocus, setNodes, setEdges])
 
   useEffect(() => {
     if (!focus) return
@@ -338,6 +370,8 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, stepI
     return active
   }, [nodes, selectedIds])
 
+  const entityIdOf = (n: FlowNode) => (n.type === 'component' ? ((n.data as ComponentData).componentId ?? n.id) : n.id)
+
   // Selected components, and components inside a selected container, are drawn above connection labels.
   // An active container sits above connections that do not touch it or its descendants, and below those that do.
   const renderNodes = useMemo(() => {
@@ -347,7 +381,7 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, stepI
       return false
     }
     return nodes.map((n) => {
-      const selected = selectedIds.has(n.id) || !!n.selected
+      const selected = selectedIds.has(entityIdOf(n)) || !!n.selected
       const zIndex =
         n.type === 'container'
           ? activeContainers.has(n.id)
@@ -497,8 +531,13 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, stepI
           // The second click of a double-click must not toggle again, or it would undo the first and interfere with the double-click action.
           if (ev.detail > 1) return
           const multiSelect = ev.metaKey || ev.ctrlKey || ev.shiftKey
-          const nextSelection = selectionAfterNodeClick(n, selection)
+          const nextSelection = selectionAfterNodeClick({ id: entityIdOf(n), selected: n.selected }, selection)
           if (nextSelection !== undefined) onSelect(nextSelection)
+          if (nextSelection) {
+            const req: FocusRequest = { ids: [n.id], nonce: 0, onlyIfHidden: true }
+            if (selection === null) focusAfterResize(req)
+            else applyFocus(req)
+          }
           setNodes((all) => nodesAfterNodeClick(all, n, selection, multiSelect))
         }}
         onEdgeClick={(_, e) => {
@@ -506,7 +545,11 @@ export function Diagram({ arch, collapsed, layout, selection, focus, flow, stepI
           const next: Selection = ids.length === 1 ? { type: 'entity', id: ids[0] } : { type: 'bundle', edgeId: e.id, connectionIds: ids, source: e.source, target: e.target }
           const isSelected = selection?.type === 'bundle' ? selection.edgeId === e.id && next.type === 'bundle' : selection?.type === 'entity' && next.type === 'entity' && selection.id === next.id
           onSelect(isSelected ? null : next)
-          if (!isSelected) applyFocus({ ids: [e.source, e.target], nonce: 0, onlyIfHidden: true })
+          if (!isSelected) {
+            const req: FocusRequest = { ids: [e.source, e.target], nonce: 0, onlyIfHidden: true }
+            if (selection === null) focusAfterResize(req)
+            else applyFocus(req)
+          }
         }}
         zoomOnDoubleClick={false}
         onSelectionStart={() => onSelect(null)}

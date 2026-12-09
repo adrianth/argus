@@ -20,7 +20,7 @@ describe('parseArchitecture', () => {
 
   it('rejects an unsupported schema version but still loads entities', () => {
     const { architecture, diagnostics } = parseArchitecture(
-      'schemaVersion: "2.0"\ndocument: {id: d, name: D}\ncomponents:\n  - id: a\n',
+      'schemaVersion: "3.0"\ndocument: {id: d, name: D}\ncomponents:\n  - id: a\n',
     )
     expect(diagnostics.some((d) => d.severity === 'error' && /schemaVersion/.test(d.message))).toBe(true)
     expect(architecture!.components.a).toBeDefined()
@@ -31,7 +31,7 @@ describe('parseArchitecture', () => {
       doc('containers:\n  - id: x\ncomponents:\n  - id: x\n  - id: y\n  - id: y\n    name: Second\n'),
     )
     expect(diagnostics.filter((d) => d.severity === 'error')).toHaveLength(2)
-    expect(architecture!.containers.x).toBeDefined()
+    expect(architecture!.groups.x).toBeDefined()
     expect(architecture!.components.x).toBeUndefined()
     expect(architecture!.components.y.name).toBeUndefined()
   })
@@ -158,5 +158,61 @@ describe('parseArchitecture', () => {
     )
     expect(architecture!.components.a.type).toBe('hologram')
     expect(architecture!.components.a.metadata).toEqual({ x: { y: 1 } })
+  })
+
+  it('parses schemaVersion 2.0 perspectives, nested groups, and validates cardinality', () => {
+    const { architecture, diagnostics } = parseArchitecture(`schemaVersion: "2.0"
+document: {id: d, name: D}
+components:
+  - id: svc
+    name: Service
+  - id: db
+    name: DB
+  - id: nat
+    name: NAT
+    perspectives: [deployment]
+perspectives:
+  - id: logical
+    name: Logical
+    default: true
+    groups:
+      - id: core
+        name: Core
+        members: [svc, db]
+      - id: other
+        name: Other
+        members: [svc]
+  - id: deployment
+    name: Deployment
+    allowMultiple: true
+    includeUngrouped: false
+    groups:
+      - id: gcp
+        name: GCP
+        type: cloud
+        groups:
+          - id: us
+            name: US
+            type: region
+            members: [svc, db, nat]
+          - id: eu
+            name: EU
+            type: region
+            members: [svc, db]
+connections:
+  - id: failover
+    from: svc
+    fromGroup: us
+    to: db
+    toGroup: eu
+`)
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([])
+    expect(diagnostics.some((d) => d.severity === 'warning' && /allowMultiple/.test(d.message))).toBe(true)
+    expect(architecture!.groups.core.members).toEqual(['svc', 'db'])
+    expect(architecture!.groups.other.members).toEqual([])
+    expect(architecture!.groups.us.parentId).toBe('gcp')
+    expect(architecture!.groups.us.members).toEqual(['svc', 'db', 'nat'])
+    expect(architecture!.groups.eu.members).toEqual(['svc', 'db'])
+    expect(architecture!.connections.failover).toMatchObject({ fromGroup: 'us', toGroup: 'eu' })
   })
 })

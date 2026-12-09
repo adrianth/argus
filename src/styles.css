@@ -444,7 +444,7 @@ background-size: 14px 14px;
 }
 
 .node.container {
-  background: var(--container-bg);
+  background: color-mix(in srgb, var(--bg) calc(95% - min(var(--depth, 0), 4) * 4%), var(--accent));
   border: 1.5px dashed var(--container-border);
   border-radius: 12px;
 }
@@ -828,6 +828,7 @@ background-size: 14px 14px;
 .kind-component {
   background: #3b82f6;
 }
+.kind-group,
 .kind-container {
   background: #8b5cf6;
 }

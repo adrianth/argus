@@ -55,9 +55,10 @@ export function containerTopPadding(label: string, width: number, memberCount: n
 
 const elk = new ELK()
 
-// Containers are always arranged with the layered algorithm so their contents stay compact;
-// the selected algorithm only places the top-level nodes.
-const INNER_OPTIONS = optionsFor('layered-down')
+// Leaf containers are arranged top-down so their contents stay compact; parent containers that hold
+// child groups alternate direction by depth (RIGHT at even depths, DOWN at odd) to avoid tall 1-column towers.
+const INNER_DOWN = optionsFor('layered-down')
+const INNER_RIGHT = optionsFor('layered-right')
 
 function optionsFor(kind: LayoutKind): Record<string, string> {
   switch (kind) {
@@ -95,11 +96,13 @@ function buildElkGraph(nodes: GNode[], edges: GEdge[], kind: LayoutKind, tops: M
 
   const build = (n: GNode): ElkNode => {
     const kids = childrenOf.get(n.id)
-    if (n.kind === 'container' && !n.collapsed) {
+    if (n.kind === 'group' && !n.collapsed) {
+      const hasChildGroups = kids?.some((k) => k.kind === 'group') ?? false
+      const innerOpts = hasChildGroups && (n.depth ?? 0) % 2 === 0 ? INNER_RIGHT : INNER_DOWN
       return {
         id: n.id,
         layoutOptions: {
-          ...(layered ? opts : INNER_OPTIONS),
+          ...(layered ? opts : innerOpts),
           'elk.padding': `[top=${tops.get(n.id) ?? CONTAINER_PADDING.top},left=${CONTAINER_PADDING.left},bottom=${CONTAINER_PADDING.bottom},right=${CONTAINER_PADDING.right}]`,
         },
         children: kids?.map(build) ?? [],
@@ -107,7 +110,7 @@ function buildElkGraph(nodes: GNode[], edges: GEdge[], kind: LayoutKind, tops: M
         ...(kids?.length ? {} : EMPTY_CONTAINER_SIZE),
       }
     }
-    return { id: n.id, ...(n.kind === 'container' ? COLLAPSED_SIZE : COMPONENT_SIZE) }
+    return { id: n.id, ...(n.kind === 'group' ? COLLAPSED_SIZE : COMPONENT_SIZE) }
   }
 
   const root: ElkNode = {
@@ -156,7 +159,7 @@ function wrappedHeaderTops(nodes: GNode[], root: ElkNode): Map<string, number> {
   const walk = (n: ElkNode) => {
     for (const c of n.children ?? []) {
       const g = byId.get(c.id)
-      if (g?.kind === 'container' && !g.collapsed && c.children?.length) {
+      if (g?.kind === 'group' && !g.collapsed && c.children?.length) {
         const top = containerTopPadding(g.label ?? '', c.width ?? 0, g.memberCount ?? 0)
         if (top !== CONTAINER_PADDING.top) tops.set(c.id, top)
       }

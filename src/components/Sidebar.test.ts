@@ -9,8 +9,11 @@ function makeArch(): Architecture {
     sources: {},
     artifacts: {},
     flows: {},
-    containers: {
-      core: { id: 'core', name: 'Core', sources: [], artifacts: [] },
+    perspectives: {
+      logical: { id: 'logical', name: 'Logical', default: true, includeUngrouped: true, sources: [], artifacts: [], rootGroupIds: ['core'] },
+    },
+    groups: {
+      core: { id: 'core', name: 'Core', perspectiveId: 'logical', technology: [], members: ['api', 'db'], children: [], sources: [], artifacts: [] },
     },
     components: {
       api: { id: 'api', name: 'API Service', type: 'service', container: 'core', technology: [], aliases: [], sources: [], artifacts: [], repoUrl: [] },
@@ -64,7 +67,7 @@ describe('Sidebar component links', () => {
       }),
     )
 
-    expect(html).toContain('<span class="kind kind-container">cont</span>Core</button>')
+    expect(html).toContain('<span class="kind kind-group">grp</span>Core</button>')
     expect(html).toMatch(
       /<span class="kind kind-component">comp<\/span><span class="entity-type-icon t-other"><svg class="type-icon"[^>]*>.*?<\/svg><\/span>Mystery/,
     )
@@ -105,8 +108,11 @@ describe('Sidebar category counts', () => {
         f2: { id: 'f2', name: 'Refund', steps: [{ connection: 'api-db' }], sources: [], artifacts: [] },
         f3: { id: 'f3', name: 'Sync', steps: [{ connection: 'ext-api' }], sources: [], artifacts: [] },
       },
-      containers: {
-        core: { id: 'core', name: 'Core', sources: [], artifacts: [] },
+      perspectives: {
+        logical: { id: 'logical', name: 'Logical', default: true, includeUngrouped: true, sources: [], artifacts: [], rootGroupIds: ['core'] },
+      },
+      groups: {
+        core: { id: 'core', name: 'Core', perspectiveId: 'logical', technology: [], members: ['api', 'db'], children: [], sources: [], artifacts: [] },
       },
       components: {
         api: {
@@ -172,7 +178,8 @@ describe('Sidebar category counts', () => {
         a1: { id: 'a1', title: 'Spec', type: 'markdown', content: '# Spec' },
       },
       flows: {},
-      containers: {},
+      perspectives: {},
+      groups: {},
       components: {
         api: {
           id: 'api',

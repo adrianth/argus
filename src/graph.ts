@@ -1,10 +1,12 @@
-import { displayName, type Architecture, type Flow, type Interaction, type Style } from './model'
+import { defaultPerspectiveId, displayName, type Architecture, type Flow, type Interaction, type Style } from './model'
 import { hasEndpoints } from './parse'
 
 export interface GNode {
   id: string
-  kind: 'component' | 'container'
+  componentId?: string
+  kind: 'component' | 'group'
   parentId?: string
+  depth?: number
   collapsed?: boolean
   memberCount?: number
   label?: string
@@ -28,52 +30,208 @@ export interface Graph {
 
 export const bundleId = (source: string, target: string) => `bundle:${source}>${target}`
 
-/** Projects the architecture onto what is visible given the collapsed containers. */
-export function projectGraph(arch: Architecture, collapsed: ReadonlySet<string>): Graph {
-  const memberCounts = new Map<string, number>()
+/** Projects the architecture onto what is visible given the active perspective and collapsed groups. */
+export function projectGraph(
+  arch: Architecture,
+  collapsed: ReadonlySet<string>,
+  perspectiveId?: string,
+): Graph {
+  const activeId = perspectiveId === undefined ? defaultPerspectiveId(arch) : perspectiveId
+  const perspective = activeId ? arch.perspectives[activeId] : undefined
+
+  const visibleComponents = new Set<string>()
   for (const c of Object.values(arch.components)) {
-    if (c.container) memberCounts.set(c.container, (memberCounts.get(c.container) ?? 0) + 1)
+    if (c.perspectives && perspective && !c.perspectives.includes(perspective.id)) continue
+    visibleComponents.add(c.id)
   }
-  const isCollapsed = (id: string) => collapsed.has(id) && (memberCounts.get(id) ?? 0) > 0
+
+  const perspectiveGroups: Architecture['groups'][string][] = []
+  const groupDepth = new Map<string, number>()
+  if (perspective) {
+    const visitGroup = (groupId: string, depth: number) => {
+      const g = arch.groups[groupId]
+      if (!g) return
+      perspectiveGroups.push(g)
+      groupDepth.set(groupId, depth)
+      for (const childId of g.children) visitGroup(childId, depth + 1)
+    }
+    for (const rootId of perspective.rootGroupIds) visitGroup(rootId, 0)
+  }
+
+  // Compute total visible component placements inside each group's subtree.
+  const subtreeCounts = new Map<string, number>()
+  const countSubtree = (groupId: string): number => {
+    const cached = subtreeCounts.get(groupId)
+    if (cached !== undefined) return cached
+    const g = arch.groups[groupId]
+    if (!g) return 0
+    let total = g.members.filter((m) => visibleComponents.has(m)).length
+    for (const childId of g.children) total += countSubtree(childId)
+    subtreeCounts.set(groupId, total)
+    return total
+  }
+  for (const g of perspectiveGroups) countSubtree(g.id)
+
+  const hasContents = (groupId: string) =>
+    (subtreeCounts.get(groupId) ?? 0) > 0 || (arch.groups[groupId]?.children.length ?? 0) > 0
+  const isCollapsed = (groupId: string) => collapsed.has(groupId) && hasContents(groupId)
+
+  const highestCollapsedAncestor = (groupId: string): string | undefined => {
+    let highest: string | undefined
+    for (let cur: string | undefined = groupId; cur; cur = arch.groups[cur]?.parentId) {
+      if (isCollapsed(cur)) highest = cur
+    }
+    return highest
+  }
+
+  const hasCollapsedStrictAncestor = (groupId: string): boolean => {
+    for (let cur = arch.groups[groupId]?.parentId; cur; cur = arch.groups[cur]?.parentId) {
+      if (isCollapsed(cur)) return true
+    }
+    return false
+  }
 
   const nodes: GNode[] = []
-  for (const c of Object.values(arch.containers)) {
+  for (const g of perspectiveGroups) {
+    if (hasCollapsedStrictAncestor(g.id)) continue
     nodes.push({
-      id: c.id,
-      kind: 'container',
-      label: displayName(c),
-      collapsed: isCollapsed(c.id),
-      memberCount: memberCounts.get(c.id) ?? 0,
+      id: g.id,
+      kind: 'group',
+      parentId: g.parentId,
+      depth: groupDepth.get(g.id) ?? 0,
+      label: displayName(g),
+      collapsed: isCollapsed(g.id),
+      memberCount: subtreeCounts.get(g.id) ?? 0,
     })
   }
-  for (const c of Object.values(arch.components)) {
-    if (c.container && isCollapsed(c.container)) continue
-    nodes.push({ id: c.id, kind: 'component', parentId: c.container })
+
+  // Map each visible component to its placement group IDs in the active perspective.
+  const memberGroups = new Map<string, string[]>()
+  for (const g of perspectiveGroups) {
+    for (const m of g.members) {
+      if (!visibleComponents.has(m)) continue
+      const list = memberGroups.get(m) ?? []
+      list.push(g.id)
+      memberGroups.set(m, list)
+    }
   }
 
-  const visibleOf = (id: string): string => {
-    const comp = arch.components[id]
-    return comp?.container && isCollapsed(comp.container) ? comp.container : id
+  const placements = new Map<string, string[]>()
+  const placementParent = new Map<string, string>()
+
+  for (const cid of visibleComponents) {
+    const groupIds = memberGroups.get(cid) ?? []
+    if (groupIds.length === 0) {
+      if (perspective && perspective.includeUngrouped === false) continue
+      placements.set(cid, [cid])
+      nodes.push({ id: cid, kind: 'component' })
+      continue
+    }
+    const multi = groupIds.length > 1
+    const pIds: string[] = []
+    for (const gid of groupIds) {
+      const nodeId = multi ? `${cid}::${gid}` : cid
+      pIds.push(nodeId)
+      placementParent.set(nodeId, gid)
+      if (!highestCollapsedAncestor(gid)) {
+        nodes.push({
+          id: nodeId,
+          componentId: multi ? cid : undefined,
+          kind: 'component',
+          parentId: gid,
+        })
+      }
+    }
+    placements.set(cid, pIds)
+  }
+
+  const visibleOf = (nodeId: string): string => {
+    if (nodeId in arch.groups) return highestCollapsedAncestor(nodeId) ?? nodeId
+    const parent = placementParent.get(nodeId)
+    return parent ? (highestCollapsedAncestor(parent) ?? nodeId) : nodeId
+  }
+
+  const isDescendantOrSelf = (groupId: string, ancestorId: string): boolean => {
+    for (let cur: string | undefined = groupId; cur; cur = arch.groups[cur]?.parentId) {
+      if (cur === ancestorId) return true
+    }
+    return false
+  }
+
+  const groupChain = (nodeId: string): string[] => {
+    const start = nodeId in arch.groups ? nodeId : placementParent.get(nodeId)
+    const chain: string[] = []
+    for (let cur = start; cur; cur = arch.groups[cur]?.parentId) chain.push(cur)
+    return chain.reverse()
+  }
+
+  const lcaDepth = (a: string, b: string): number => {
+    const ca = groupChain(a)
+    const cb = groupChain(b)
+    let depth = 0
+    while (depth < ca.length && depth < cb.length && ca[depth] === cb[depth]) depth++
+    return depth
+  }
+
+  const resolveEndpoints = (entityId: string, scopeGroup?: string): string[] => {
+    if (entityId in arch.groups) {
+      return arch.groups[entityId].perspectiveId === perspective?.id ? [entityId] : []
+    }
+    const list = placements.get(entityId) ?? []
+    if (!scopeGroup) return list
+    return list.filter((pid) => {
+      const g = placementParent.get(pid)
+      return g ? isDescendantOrSelf(g, scopeGroup) : false
+    })
   }
 
   const groups = new Map<string, { source: string; target: string; ids: string[] }>()
   for (const conn of Object.values(arch.connections)) {
-    if (!hasEndpoints(conn) || conn.from === conn.to) continue
-    const source = visibleOf(conn.from)
-    const target = visibleOf(conn.to)
-    if (source === target) continue
-    const key = `${source}\u0000${target}`
-    const group = groups.get(key) ?? { source, target, ids: [] }
-    group.ids.push(conn.id)
-    groups.set(key, group)
+    if (!hasEndpoints(conn)) continue
+    if (conn.from === conn.to && (!conn.fromGroup || conn.fromGroup === conn.toGroup)) continue
+    if (conn.fromGroup && arch.groups[conn.fromGroup]?.perspectiveId !== perspective?.id) continue
+    if (conn.toGroup && arch.groups[conn.toGroup]?.perspectiveId !== perspective?.id) continue
+
+    const sources = resolveEndpoints(conn.from, conn.fromGroup)
+    const targets = resolveEndpoints(conn.to, conn.toGroup)
+    if (sources.length === 0 || targets.length === 0) continue
+
+    const useAffinity = !conn.fromGroup && !conn.toGroup && (sources.length > 1 || targets.length > 1)
+    for (const s of sources) {
+      let chosenTargets = targets
+      if (useAffinity && targets.length > 1) {
+        const depths = targets.map((t) => lcaDepth(s, t))
+        const maxD = Math.max(...depths)
+        chosenTargets = targets.filter((_, i) => depths[i] === maxD)
+      }
+      for (const t of chosenTargets) {
+        const vs = visibleOf(s)
+        const vt = visibleOf(t)
+        if (vs === vt) continue
+        const key = `${vs}\u0000${vt}`
+        const group = groups.get(key) ?? { source: vs, target: vt, ids: [] }
+        if (!group.ids.includes(conn.id)) group.ids.push(conn.id)
+        groups.set(key, group)
+      }
+    }
+  }
+
+  const singleConnCounts = new Map<string, number>()
+  for (const g of groups.values()) {
+    if (g.ids.length === 1) singleConnCounts.set(g.ids[0], (singleConnCounts.get(g.ids[0]) ?? 0) + 1)
   }
 
   const edges: GEdge[] = []
   for (const g of groups.values()) {
     const conns = g.ids.map((id) => arch.connections[id])
     const single = conns.length === 1
+    const edgeId = single
+      ? (singleConnCounts.get(conns[0].id) ?? 0) > 1
+        ? `${conns[0].id}::${g.source}>${g.target}`
+        : conns[0].id
+      : bundleId(g.source, g.target)
     edges.push({
-      id: single ? conns[0].id : bundleId(g.source, g.target),
+      id: edgeId,
       source: g.source,
       target: g.target,
       connectionIds: g.ids,
@@ -92,14 +250,18 @@ const sharedValue = <T>(values: (T | undefined)[]): T | undefined => {
   return distinct.size === 1 ? values[0] : undefined
 }
 
-/** Ids of containers that have at least one member. */
-export function collapsibleContainers(arch: Architecture): string[] {
-  const ids = new Set<string>()
-  for (const c of Object.values(arch.components)) if (c.container) ids.add(c.container)
-  return [...ids]
+/** Ids of groups in the active perspective that have at least one member or child group. */
+export function collapsibleGroups(arch: Architecture, perspectiveId?: string): string[] {
+  const activeId = perspectiveId === undefined ? defaultPerspectiveId(arch) : perspectiveId
+  if (!activeId) return []
+  const ids: string[] = []
+  for (const g of Object.values(arch.groups)) {
+    if (g.perspectiveId === activeId && (g.members.length > 0 || g.children.length > 0)) ids.push(g.id)
+  }
+  return ids
 }
 
-/** Keeps only the connections of the flow, the components or containers they touch, and the containers holding those components. */
+/** Keeps only the connections of the flow, the components or groups they touch, and ancestor groups holding them. */
 export function filterByFlow(arch: Architecture, flow: Flow): Architecture {
   const connections: Architecture['connections'] = Object.create(null)
   const used = new Set<string>()
@@ -109,14 +271,30 @@ export function filterByFlow(arch: Architecture, flow: Flow): Architecture {
     connections[conn.id] = conn
     used.add(conn.from)
     used.add(conn.to)
+    if (conn.fromGroup) used.add(conn.fromGroup)
+    if (conn.toGroup) used.add(conn.toGroup)
   }
   const components: Architecture['components'] = Object.create(null)
-  const containers: Architecture['containers'] = Object.create(null)
   for (const c of Object.values(arch.components)) {
     if (used.has(c.id)) components[c.id] = c
   }
-  for (const c of Object.values(arch.containers)) {
-    if (used.has(c.id) || Object.values(components).some((m) => m.container === c.id)) containers[c.id] = c
+  const keptGroups = new Set<string>()
+  const addAncestors = (groupId: string) => {
+    for (let cur: string | undefined = groupId; cur; cur = arch.groups[cur]?.parentId) keptGroups.add(cur)
   }
-  return { ...arch, connections, components, containers }
+  for (const g of Object.values(arch.groups)) {
+    if (used.has(g.id) || g.members.some((m) => m in components)) addAncestors(g.id)
+  }
+  const groups: Architecture['groups'] = Object.create(null)
+  for (const id of keptGroups) {
+    const g = arch.groups[id]
+    if (g) {
+      groups[id] = {
+        ...g,
+        members: g.members.filter((m) => m in components),
+        children: g.children.filter((cid) => keptGroups.has(cid)),
+      }
+    }
+  }
+  return { ...arch, connections, components, groups }
 }

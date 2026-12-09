@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
 import { parseArchitecture } from './parse'
-import type { Flow } from './model'
-import { collapsibleContainers, filterByFlow } from './graph'
+import { defaultPerspectiveId, displayName, type Flow } from './model'
+import { collapsibleGroups, filterByFlow } from './graph'
 import { LAYOUTS, type LayoutKind } from './layout'
 import { ActionsContext, type Actions, type Selection } from './context'
 import { canExport, downloadExport, readEmbeddedPayload, type ExportPayload } from './exporter'
@@ -55,6 +55,7 @@ export default function App() {
     () => embedded?.view.layout ?? loadLayout(REGULAR_LAYOUT_KEY, 'stress'),
   )
   const [flowLayout, setFlowLayout] = useState<LayoutKind>(() => loadLayout(FLOW_LAYOUT_KEY, 'layered-down'))
+  const [perspectiveId, setPerspectiveId] = useState<string | undefined>(() => embedded?.view.perspective)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set(embedded?.view.collapsed ?? []))
   const [selection, setSelection] = useState<Selection | null>(null)
   const [history, setHistory] = useState<{ items: Selection[]; index: number }>({ items: [], index: -1 })
@@ -74,6 +75,14 @@ export default function App() {
 
   const result = useMemo(() => (loaded ? parseArchitecture(loaded.yaml) : null), [loaded])
   const arch = result?.architecture ?? null
+
+  const perspectives = useMemo(() => Object.values(arch?.perspectives ?? {}), [arch])
+  const effectivePerspectiveId = useMemo(() => {
+    if (!arch) return ''
+    if (perspectiveId === '') return ''
+    if (perspectiveId && arch.perspectives[perspectiveId]) return perspectiveId
+    return defaultPerspectiveId(arch) ?? ''
+  }, [arch, perspectiveId])
 
   const flows = useMemo(() => Object.values(arch?.flows ?? {}), [arch])
   const activeFlow = arch && flowId ? arch.flows[flowId] : undefined
@@ -96,6 +105,7 @@ export default function App() {
     setUrlLoading(false)
     setSelection(null)
     setHistory({ items: [], index: -1 })
+    setPerspectiveId(undefined)
     setCollapsed(new Set())
     setFlowId('')
     setFocus(null)
@@ -178,34 +188,69 @@ export default function App() {
     [select, activeFlow],
   )
 
-  // Selects an entity from anywhere in the UI, revealing it if it is hidden in a collapsed container.
+  // Selects an entity from anywhere in the UI, revealing it if it is hidden in a collapsed group.
   const navigate = useCallback(
     (id: string, { record = true, onlyIfHidden = false }: { record?: boolean; onlyIfHidden?: boolean } = {}) => {
       if (!arch) return
+      let targetPerspective = effectivePerspectiveId
       let ids = [id]
-      const conn = arch.connections[id]
-      if (conn) {
-        // A connection is shown between whatever its endpoints currently look like; do not expand anything.
-        const visible = (x: string) => {
-          const c = arch.components[x]?.container
-          return c && collapsed.has(c) ? c : x
+      const expandAncestors = (groupId: string, includeSelf: boolean) => {
+        const toExpand: string[] = []
+        for (let cur: string | undefined = includeSelf ? groupId : arch.groups[groupId]?.parentId; cur; cur = arch.groups[cur]?.parentId) {
+          if (collapsed.has(cur)) toExpand.push(cur)
         }
-        ids = [conn.from, conn.to].filter((x): x is string => !!x).map(visible)
-      } else {
-        const container = arch.components[id]?.container
-        if (container && collapsed.has(container)) {
+        if (toExpand.length > 0) {
           setCollapsed((prev) => {
             const next = new Set(prev)
-            next.delete(container)
+            for (const g of toExpand) next.delete(g)
             return next
           })
         }
+      }
+      const conn = arch.connections[id]
+      if (conn) {
+        if (conn.fromGroup && arch.groups[conn.fromGroup] && arch.groups[conn.fromGroup].perspectiveId !== targetPerspective) {
+          targetPerspective = arch.groups[conn.fromGroup].perspectiveId
+          setPerspectiveId(targetPerspective)
+        } else if (conn.toGroup && arch.groups[conn.toGroup] && arch.groups[conn.toGroup].perspectiveId !== targetPerspective) {
+          targetPerspective = arch.groups[conn.toGroup].perspectiveId
+          setPerspectiveId(targetPerspective)
+        }
+        const visible = (x: string) => {
+          if (x in arch.groups) {
+            let highest = x
+            for (let cur: string | undefined = x; cur; cur = arch.groups[cur]?.parentId) {
+              if (collapsed.has(cur)) highest = cur
+            }
+            return highest
+          }
+          const groups = Object.values(arch.groups).filter((g) => g.perspectiveId === targetPerspective && g.members.includes(x))
+          if (groups.length === 0) return x
+          const gid = groups[0].id
+          let highest = groups.length > 1 ? `${x}::${gid}` : x
+          for (let cur: string | undefined = gid; cur; cur = arch.groups[cur]?.parentId) {
+            if (collapsed.has(cur)) highest = cur
+          }
+          return highest
+        }
+        ids = [conn.from, conn.to].filter((x): x is string => !!x).map(visible)
+      } else if (arch.groups[id]) {
+        const g = arch.groups[id]
+        if (g.perspectiveId !== targetPerspective) {
+          targetPerspective = g.perspectiveId
+          setPerspectiveId(targetPerspective)
+        }
+        expandAncestors(id, false)
+      } else {
+        const groups = Object.values(arch.groups).filter((g) => g.perspectiveId === targetPerspective && g.members.includes(id))
+        for (const g of groups) expandAncestors(g.id, true)
+        if (groups.length > 1) ids = groups.map((g) => `${id}::${g.id}`)
       }
       if (record) select({ type: 'entity', id })
       else setSelection({ type: 'entity', id })
       setFocus((f) => ({ ids, nonce: (f?.nonce ?? 0) + 1, onlyIfHidden }))
     },
-    [arch, collapsed, select],
+    [arch, collapsed, effectivePerspectiveId, select],
   )
 
   const step = (delta: -1 | 1) => {
@@ -228,7 +273,13 @@ export default function App() {
   const chooseFlow = (id: string) => {
     setFlowId(id)
     setStepIndex(0)
-    if (id && arch) goToStep(0, arch.flows[id])
+    if (id && arch) {
+      const f = arch.flows[id]
+      if (f?.perspectives?.length && !f.perspectives.includes(effectivePerspectiveId)) {
+        setPerspectiveId(f.perspectives[0])
+      }
+      goToStep(0, f)
+    }
   }
 
   // Keep the current step in sync when a connection of the flow is picked elsewhere.
@@ -391,13 +442,17 @@ export default function App() {
     if (!loaded) return
     const base = (arch?.document?.id ?? loaded.fileName.replace(/\.[^.]+$/, '')) || 'architecture'
     downloadExport(
-      { fileName: loaded.fileName, yaml: loaded.yaml, view: { layout: regularLayout, collapsed: [...collapsed] } },
+      {
+        fileName: loaded.fileName,
+        yaml: loaded.yaml,
+        view: { layout: regularLayout, collapsed: [...collapsed], perspective: effectivePerspectiveId },
+      },
       title,
       base,
     )
   }
 
-  const containers = arch ? collapsibleContainers(arch) : []
+  const containers = arch ? collapsibleGroups(arch, effectivePerspectiveId) : []
 
   return (
     <ThemeContext.Provider value={themeMode}>
@@ -434,6 +489,19 @@ export default function App() {
                   ))}
                 </select>
               </label>
+              {perspectives.length > 0 && (
+                <label className="control">
+                  Perspective
+                  <select value={effectivePerspectiveId} onChange={(e) => setPerspectiveId(e.target.value)}>
+                    {perspectives.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {displayName(p)}
+                      </option>
+                    ))}
+                    <option value="">Ungrouped</option>
+                  </select>
+                </label>
+              )}
               {flows.length > 0 && (
                 <label className="control">
                   Flow
@@ -575,6 +643,7 @@ export default function App() {
               <ReactFlowProvider>
                 <Diagram
                   arch={viewArch}
+                  perspectiveId={effectivePerspectiveId}
                   collapsed={collapsed}
                   layout={layout}
                   selection={selection}

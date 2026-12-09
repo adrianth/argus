@@ -34,7 +34,7 @@ export function DiagnosticsPanel({
         <ul>
           {diagnostics.map((d, i) => {
             const target = d.entityId && arch && displayName(
-              arch.components[d.entityId] ?? arch.containers[d.entityId] ?? arch.connections[d.entityId] ?? { id: '' },
+              arch.components[d.entityId] ?? arch.groups[d.entityId] ?? arch.connections[d.entityId] ?? { id: '' },
             )
             const navigable = !!d.entityId && !!target
             return (

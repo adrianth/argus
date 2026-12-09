@@ -5,13 +5,14 @@ import type {
   Artifact,
   Component,
   Confidence,
-  Lifecycle,
   Connection,
-  Container,
   Diagnostic,
   EntityKind,
   Flow,
+  Group,
   Interaction,
+  Lifecycle,
+  Perspective,
   Severity,
   Source,
   Style,
@@ -19,6 +20,7 @@ import type {
 import { CONFIDENCES, INTERACTIONS, LIFECYCLES, STYLES, kindOf } from './model'
 
 const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const SUPPORTED_VERSIONS = new Set(['1.0', '2.0'])
 
 /** Pre-split `type` values, mapped to the equivalent interaction and style. */
 const LEGACY_CONNECTION_TYPES: Record<string, { interaction: Interaction; style?: Style }> = {
@@ -37,6 +39,7 @@ const describeMapping = (m: { interaction: Interaction; style?: Style }) =>
 
 const str = z.string().nullish()
 const strArr = z.array(z.string()).nullish()
+const bool = z.boolean().nullish()
 const meta = z.record(z.string(), z.unknown()).nullish()
 
 const described = {
@@ -49,9 +52,32 @@ const described = {
 }
 
 const schemas = {
-  container: z.object(described),
-  component: z.object({ ...described, type: str, container: str, technology: strArr, owner: str, repoUrl: z.union([z.string(), strArr]), aliases: strArr, confidence: str, lifecycle: str }),
-  connection: z.object({ ...described, from: str, to: str, interaction: str, style: str, type: str, protocol: str, confidence: str, lifecycle: str }),
+  group: z.object(described),
+  component: z.object({
+    ...described,
+    type: str,
+    container: str,
+    perspectives: strArr,
+    technology: strArr,
+    owner: str,
+    repoUrl: z.union([z.string(), strArr]),
+    aliases: strArr,
+    confidence: str,
+    lifecycle: str,
+  }),
+  connection: z.object({
+    ...described,
+    from: str,
+    to: str,
+    fromGroup: str,
+    toGroup: str,
+    interaction: str,
+    style: str,
+    type: str,
+    protocol: str,
+    confidence: str,
+    lifecycle: str,
+  }),
   source: z.object({
     id: z.string().min(1),
     type: str,
@@ -72,12 +98,50 @@ const schemas = {
   }),
 } as const
 
+type GroupRaw = {
+  id: string
+  name?: string | null
+  description?: string | null
+  type?: string | null
+  technology?: string[] | null
+  owner?: string | null
+  confidence?: string | null
+  lifecycle?: string | null
+  sources?: string[] | null
+  artifacts?: string[] | null
+  metadata?: Record<string, unknown> | null
+  members?: string[] | null
+  groups?: unknown[] | null
+}
+
+const groupSchema: z.ZodType<GroupRaw> = z.lazy(() =>
+  z.object({
+    ...described,
+    type: str,
+    technology: strArr,
+    owner: str,
+    confidence: str,
+    lifecycle: str,
+    members: strArr,
+    groups: z.array(z.unknown()).nullish(),
+  }),
+)
+
+const perspectiveSchema = z.object({
+  ...described,
+  default: bool,
+  allowMultiple: bool,
+  includeUngrouped: bool,
+  groups: z.array(z.unknown()).nullish(),
+})
+
 const flowSchema = z.object({
   id: z.string().min(1),
   name: str,
   description: str,
   confidence: str,
   lifecycle: str,
+  perspectives: strArr,
   sources: strArr,
   artifacts: strArr,
   steps: z.array(z.object({ connection: z.string().min(1), name: str, description: str })).nullish(),
@@ -91,8 +155,7 @@ const documentSchema = z.object({
   lastReviewed: str,
 })
 
-const SECTIONS: { key: string; kind: Exclude<EntityKind, never> }[] = [
-  { key: 'containers', kind: 'container' },
+const SECTIONS: { key: string; kind: Exclude<EntityKind, 'group'> }[] = [
   { key: 'components', kind: 'component' },
   { key: 'connections', kind: 'connection' },
   { key: 'sources', kind: 'source' },
@@ -115,7 +178,8 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 
 function emptyArchitecture(): Architecture {
   return {
-    containers: Object.create(null),
+    perspectives: Object.create(null),
+    groups: Object.create(null),
     components: Object.create(null),
     connections: Object.create(null),
     flows: Object.create(null),
@@ -153,12 +217,13 @@ export function parseArchitecture(text: string): ParseResult {
     return { architecture: null, diagnostics }
   }
 
-  if (data.schemaVersion !== '1.0') {
+  const version = typeof data.schemaVersion === 'string' ? data.schemaVersion : undefined
+  if (!version || !SUPPORTED_VERSIONS.has(version)) {
     add(
       'error',
       data.schemaVersion === undefined
-        ? 'schemaVersion is missing; expected "1.0".'
-        : `Unsupported schemaVersion ${JSON.stringify(data.schemaVersion)}; expected the string "1.0".`,
+        ? 'schemaVersion is missing; expected "2.0" (or "1.0").'
+        : `Unsupported schemaVersion ${JSON.stringify(data.schemaVersion)}; expected "2.0" or "1.0".`,
     )
   }
 
@@ -166,6 +231,9 @@ export function parseArchitecture(text: string): ParseResult {
   const parsedDoc = documentSchema.safeParse(data.document)
   if (parsedDoc.success) arch.document = clean(parsedDoc.data) as Architecture['document']
   else add('error', 'document must have an id and a name.')
+
+  parsePerspectives(data.perspectives, arch, add)
+  parseLegacyContainers(data.containers, version, arch, add)
 
   for (const { key, kind } of SECTIONS) {
     const section = data[key]
@@ -190,22 +258,7 @@ export function parseArchitecture(text: string): ParseResult {
         return
       }
       const entity = clean(parsed.data) as { id: string }
-      const existing = kindOf(arch, entity.id)
-      if (existing === kind) {
-        add('error', `Duplicate ${kind} "${entity.id}"; the first definition is used.`, { entityId: entity.id })
-        return
-      }
-      if (existing) {
-        add('error', `ID "${entity.id}" is already used by a ${existing}; this ${kind} is ignored.`, {
-          entityId: entity.id,
-        })
-        return
-      }
-      if (!ID_RE.test(entity.id)) {
-        add('warning', `ID "${entity.id}" does not match the recommended pattern (lowercase words joined by "-").`, {
-          entityId: entity.id,
-        })
-      }
+      if (!registerUniqueId(arch, kind, entity.id, add)) return
       store(arch, kind, entity)
     })
   }
@@ -215,16 +268,188 @@ export function parseArchitecture(text: string): ParseResult {
   return { architecture: arch, diagnostics }
 }
 
-function store(arch: Architecture, kind: EntityKind, e: { id: string }) {
+type Add = (severity: Severity, message: string, extra?: Partial<Diagnostic>) => void
+
+function registerUniqueId(arch: Architecture, kind: EntityKind, id: string, add: Add): boolean {
+  const existing = kindOf(arch, id)
+  if (existing === kind) {
+    add('error', `Duplicate ${kind} "${id}"; the first definition is used.`, { entityId: id })
+    return false
+  }
+  if (existing) {
+    add('error', `ID "${id}" is already used by a ${existing}; this ${kind} is ignored.`, { entityId: id })
+    return false
+  }
+  if (!ID_RE.test(id)) {
+    add('warning', `ID "${id}" does not match the recommended pattern (lowercase words joined by "-").`, {
+      entityId: id,
+    })
+  }
+  return true
+}
+
+function parsePerspectives(section: unknown, arch: Architecture, add: Add) {
+  if (section === undefined || section === null) return
+  if (!Array.isArray(section)) {
+    add('error', '"perspectives" must be a list.')
+    return
+  }
+  section.forEach((raw, index) => {
+    const label = `perspectives[${index}]`
+    if (!isObject(raw)) {
+      add('error', `${label} must be a mapping.`)
+      return
+    }
+    const parsed = perspectiveSchema.safeParse(raw)
+    const rawId = typeof raw.id === 'string' ? raw.id : undefined
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]
+      add('error', `${label}${rawId ? ` (${rawId})` : ''}: ${issue.path.join('.') || 'record'} ${issue.message}`)
+      return
+    }
+    const p = parsed.data
+    if (p.id in arch.perspectives) {
+      add('error', `Duplicate perspective "${p.id}"; the first definition is used.`)
+      return
+    }
+    if (!ID_RE.test(p.id)) {
+      add('warning', `Perspective ID "${p.id}" does not match the recommended pattern (lowercase words joined by "-").`)
+    }
+    const rootGroupIds = parseGroups(p.groups, p.id, undefined, `${label}.groups`, arch, add)
+    arch.perspectives[p.id] = clean({
+      id: p.id,
+      name: p.name ?? undefined,
+      description: p.description ?? undefined,
+      default: p.default ?? undefined,
+      allowMultiple: p.allowMultiple ?? undefined,
+      includeUngrouped: p.includeUngrouped ?? true,
+      sources: p.sources ?? [],
+      artifacts: p.artifacts ?? [],
+      metadata: p.metadata ?? undefined,
+      rootGroupIds,
+    }) as Perspective
+  })
+}
+
+function parseGroups(
+  section: unknown,
+  perspectiveId: string,
+  parentId: string | undefined,
+  pathLabel: string,
+  arch: Architecture,
+  add: Add,
+): string[] {
+  if (section === undefined || section === null) return []
+  if (!Array.isArray(section)) {
+    add('error', `"${pathLabel}" must be a list.`)
+    return []
+  }
+  const ids: string[] = []
+  section.forEach((raw, index) => {
+    const label = `${pathLabel}[${index}]`
+    if (!isObject(raw)) {
+      add('error', `${label} must be a mapping.`)
+      return
+    }
+    const parsed = groupSchema.safeParse(raw)
+    const rawId = typeof raw.id === 'string' ? raw.id : undefined
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]
+      add('error', `${label}${rawId ? ` (${rawId})` : ''}: ${issue.path.join('.') || 'record'} ${issue.message}`, {
+        entityId: rawId,
+      })
+      return
+    }
+    const g = parsed.data
+    if (!registerUniqueId(arch, 'group', g.id, add)) return
+    const group = clean({
+      id: g.id,
+      name: g.name ?? undefined,
+      description: g.description ?? undefined,
+      type: g.type ?? undefined,
+      technology: g.technology ?? [],
+      owner: g.owner ?? undefined,
+      confidence: g.confidence ?? undefined,
+      lifecycle: g.lifecycle ?? undefined,
+      sources: g.sources ?? [],
+      artifacts: g.artifacts ?? [],
+      metadata: g.metadata ?? undefined,
+      perspectiveId,
+      parentId,
+      members: g.members ?? [],
+      children: [] as string[],
+    }) as Group
+    arch.groups[g.id] = group
+    group.children = parseGroups(g.groups, perspectiveId, g.id, `${label}.groups`, arch, add)
+    ids.push(g.id)
+  })
+  return ids
+}
+
+function parseLegacyContainers(section: unknown, version: string | undefined, arch: Architecture, add: Add) {
+  if (section === undefined || section === null) return
+  if (version === '2.0') {
+    add('info', '"containers" is deprecated in schemaVersion "2.0"; use "perspectives" instead.')
+  }
+  if (!Array.isArray(section)) {
+    add('error', '"containers" must be a list.')
+    return
+  }
+  const perspectiveId = 'logical'
+  const existingPerspective = arch.perspectives[perspectiveId]
+  const rootGroupIds: string[] = existingPerspective ? [...existingPerspective.rootGroupIds] : []
+
+  section.forEach((raw, index) => {
+    const label = `containers[${index}]`
+    if (!isObject(raw)) {
+      add('error', `${label} must be a mapping.`)
+      return
+    }
+    const parsed = schemas.group.safeParse(raw)
+    const rawId = typeof raw.id === 'string' ? raw.id : undefined
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]
+      add('error', `${label}${rawId ? ` (${rawId})` : ''}: ${issue.path.join('.') || 'record'} ${issue.message}`, {
+        entityId: rawId,
+      })
+      return
+    }
+    const c = clean(parsed.data) as { id: string }
+    if (!registerUniqueId(arch, 'group', c.id, add)) return
+    arch.groups[c.id] = {
+      ...(c as unknown as Omit<Group, 'perspectiveId' | 'technology' | 'members' | 'children'>),
+      sources: (c as { sources?: string[] }).sources ?? [],
+      artifacts: (c as { artifacts?: string[] }).artifacts ?? [],
+      technology: [],
+      perspectiveId,
+      members: [],
+      children: [],
+    }
+    rootGroupIds.push(c.id)
+  })
+
+  if (!existingPerspective && rootGroupIds.length > 0) {
+    arch.perspectives[perspectiveId] = {
+      id: perspectiveId,
+      name: 'Logical',
+      default: Object.keys(arch.perspectives).length === 0,
+      includeUngrouped: true,
+      sources: [],
+      artifacts: [],
+      rootGroupIds,
+    }
+  } else if (existingPerspective) {
+    existingPerspective.rootGroupIds = rootGroupIds
+  }
+}
+
+function store(arch: Architecture, kind: Exclude<EntityKind, 'group'>, e: { id: string }) {
   const withLists = (x: Record<string, unknown>) => ({
     ...x,
     sources: (x.sources as string[] | undefined) ?? [],
     artifacts: (x.artifacts as string[] | undefined) ?? [],
   })
   switch (kind) {
-    case 'container':
-      arch.containers[e.id] = withLists(e) as unknown as Container
-      break
     case 'component':
       arch.components[e.id] = {
         ...withLists(e),
@@ -244,8 +469,6 @@ function store(arch: Architecture, kind: EntityKind, e: { id: string }) {
       break
   }
 }
-
-type Add = (severity: Severity, message: string, extra?: Partial<Diagnostic>) => void
 
 // Flows live in their own namespace; steps that name an unknown connection are dropped with a warning.
 function parseFlows(section: unknown, arch: Architecture, add: Add) {
@@ -278,8 +501,16 @@ function parseFlows(section: unknown, arch: Architecture, add: Add) {
         add('warning', `Flow "${f.id}": ${field} "${id}" does not exist.`)
         return false
       })
+    const perspectives = f.perspectives
+      ? f.perspectives.filter((pid) => {
+          if (pid in arch.perspectives) return true
+          add('warning', `Flow "${f.id}": perspective "${pid}" does not exist.`)
+          return false
+        })
+      : undefined
     const flow = clean({
       ...f,
+      perspectives,
       sources: refs('source', f.sources, 'source'),
       artifacts: refs('artifact', f.artifacts, 'artifact'),
       steps,
@@ -334,20 +565,64 @@ function resolveReferences(arch: Architecture, add: Add) {
   }
   const resolveList = (owner: string, field: string, ids: string[], kind: EntityKind) =>
     ids.filter((id) => resolve(owner, field, id, [kind]) !== undefined)
+  const resolvePerspectives = (owner: string, ids: string[] | undefined) =>
+    ids?.filter((pid) => {
+      if (pid in arch.perspectives) return true
+      add('warning', `${owner}: perspective "${pid}" does not exist.`, { entityId: owner })
+      return false
+    })
 
-  for (const c of Object.values(arch.containers)) {
-    c.sources = resolveList(c.id, 'source', c.sources, 'source')
-    c.artifacts = resolveList(c.id, 'artifact', c.artifacts, 'artifact')
-    if (!c.name) add('info', `Container "${c.id}" has no name.`, { entityId: c.id })
+  for (const p of Object.values(arch.perspectives)) {
+    p.sources = resolveList(p.id, 'source', p.sources, 'source')
+    p.artifacts = resolveList(p.id, 'artifact', p.artifacts, 'artifact')
+    if (!p.name) add('info', `Perspective "${p.id}" has no name.`)
   }
+
+  const seenMembersByPerspective = new Map<string, Set<string>>()
+  for (const g of Object.values(arch.groups)) {
+    g.sources = resolveList(g.id, 'source', g.sources, 'source')
+    g.artifacts = resolveList(g.id, 'artifact', g.artifacts, 'artifact')
+    g.confidence = checkConfidence(g, add)
+    g.lifecycle = checkLifecycle(g, add)
+    if (!g.name) add('info', `Group "${g.id}" has no name.`, { entityId: g.id })
+
+    const p = arch.perspectives[g.perspectiveId]
+    const seen = seenMembersByPerspective.get(g.perspectiveId) ?? new Set<string>()
+    seenMembersByPerspective.set(g.perspectiveId, seen)
+    g.members = g.members.filter((mid) => {
+      if (resolve(g.id, 'member', mid, ['component']) === undefined) return false
+      if (!p?.allowMultiple && seen.has(mid)) {
+        add(
+          'warning',
+          `Group "${g.id}": component "${mid}" is already in another group of perspective "${g.perspectiveId}" (set allowMultiple: true on the perspective to allow this).`,
+          { entityId: g.id },
+        )
+        return false
+      }
+      seen.add(mid)
+      return true
+    })
+  }
+
   for (const c of Object.values(arch.components)) {
     c.sources = resolveList(c.id, 'source', c.sources, 'source')
     c.artifacts = resolveList(c.id, 'artifact', c.artifacts, 'artifact')
-    c.container = resolve(c.id, 'container', c.container, ['container'])
+    c.perspectives = resolvePerspectives(c.id, c.perspectives)
+    c.container = resolve(c.id, 'container', c.container, ['group'])
+    if (c.container) {
+      const g = arch.groups[c.container]
+      const p = g ? arch.perspectives[g.perspectiveId] : undefined
+      const seen = g ? seenMembersByPerspective.get(g.perspectiveId) : undefined
+      if (g && (!seen?.has(c.id) || p?.allowMultiple)) {
+        if (!g.members.includes(c.id)) g.members.push(c.id)
+        seen?.add(c.id)
+      }
+    }
     c.confidence = checkConfidence(c, add)
     c.lifecycle = checkLifecycle(c, add)
     if (!c.name) add('info', `Component "${c.id}" has no name.`, { entityId: c.id })
   }
+
   for (const c of Object.values(arch.connections)) {
     c.sources = resolveList(c.id, 'source', c.sources, 'source')
     c.artifacts = resolveList(c.id, 'artifact', c.artifacts, 'artifact')
@@ -355,11 +630,13 @@ function resolveReferences(arch: Architecture, add: Add) {
     c.lifecycle = checkLifecycle(c, add)
     const hadFrom = c.from
     const hadTo = c.to
-    c.from = resolve(c.id, 'from', c.from, ['component', 'container'])
-    c.to = resolve(c.id, 'to', c.to, ['component', 'container'])
+    c.from = resolve(c.id, 'from', c.from, ['component', 'group'])
+    c.to = resolve(c.id, 'to', c.to, ['component', 'group'])
+    c.fromGroup = resolve(c.id, 'fromGroup', c.fromGroup, ['group'])
+    c.toGroup = resolve(c.id, 'toGroup', c.toGroup, ['group'])
     if (!hadFrom) add('warning', `Connection "${c.id}" has no "from" endpoint and is not drawn.`, { entityId: c.id })
     if (!hadTo) add('warning', `Connection "${c.id}" has no "to" endpoint and is not drawn.`, { entityId: c.id })
-    if (c.from && c.from === c.to) {
+    if (c.from && c.from === c.to && (!c.fromGroup || c.fromGroup === c.toGroup)) {
       add('warning', `Connection "${c.id}" connects "${c.from}" to itself and is not drawn.`, { entityId: c.id })
     }
     if (c.interaction !== undefined && !INTERACTIONS.includes(c.interaction)) {

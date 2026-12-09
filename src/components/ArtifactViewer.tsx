@@ -71,7 +71,7 @@ export function UriLine({ uri }: { uri: string }) {
       >
         {copied ? 'Copied' : 'Copy'}
       </button>
-      <div className="note">Relative path — cannot be opened from the browser.</div>
+      <div className="note">Path cannot be opened from the browser.</div>
     </div>
   )
 }

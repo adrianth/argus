@@ -5,7 +5,7 @@ import { TypeIcon, typeClass } from '../icons'
 
 interface Hit {
   id: string
-  kind: 'container' | 'component' | 'connection' | 'flow'
+  kind: 'group' | 'component' | 'connection' | 'flow'
   label: string
   aliases: string[]
   type?: string
@@ -13,7 +13,7 @@ interface Hit {
 
 const KIND_LABEL: Record<string, string> = {
   component: 'comp',
-  container: 'cont',
+  group: 'grp',
   connection: 'conn',
 }
 
@@ -33,7 +33,7 @@ export function Search({
     const q = query.trim().toLowerCase()
     if (!q) return []
     const all: Hit[] = [
-      ...Object.values(arch.containers).map((e) => ({ id: e.id, kind: 'container' as const, label: displayName(e), aliases: [] })),
+      ...Object.values(arch.groups).map((e) => ({ id: e.id, kind: 'group' as const, label: displayName(e), aliases: [], type: e.type })),
       ...Object.values(arch.components).map((e) => ({ id: e.id, kind: 'component' as const, label: displayName(e), aliases: e.aliases, type: e.type })),
       ...Object.values(arch.connections).map((e) => ({ id: e.id, kind: 'connection' as const, label: displayName(e), aliases: [] })),
       ...Object.values(arch.flows).map((f) => ({ id: f.id, kind: 'flow' as const, label: f.name || f.id, aliases: [] })),

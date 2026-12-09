@@ -3,7 +3,7 @@ import type { LayoutKind } from './layout'
 export interface ExportPayload {
   fileName: string
   yaml: string
-  view: { layout: LayoutKind; collapsed: string[] }
+  view: { layout: LayoutKind; collapsed: string[]; perspective?: string }
 }
 
 export const DATA_ELEMENT_ID = 'argus-data'

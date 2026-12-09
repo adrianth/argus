@@ -1,9 +1,11 @@
+import type { CSSProperties } from 'react'
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import { useActions } from '../context'
 import { TypeIcon, UiIcon, typeClass } from '../icons'
 import type { Confidence, Lifecycle } from '../model'
 
 export interface ComponentData extends Record<string, unknown> {
+  componentId?: string
   label: string
   type?: string
   technology?: string
@@ -30,6 +32,7 @@ export interface ContainerData extends Record<string, unknown> {
   label: string
   collapsed: boolean
   memberCount: number
+  depth?: number
 }
 
 export { typeClass }
@@ -99,7 +102,10 @@ export function ComponentNode({ data, selected }: NodeProps<Node<ComponentData>>
 export function ContainerNode({ id, data, selected }: NodeProps<Node<ContainerData>>) {
   const { toggleContainer } = useActions()
   return (
-    <div className={`node container${data.collapsed ? ' collapsed' : ''}${selected ? ' selected' : ''}`}>
+    <div
+      className={`node container${data.collapsed ? ' collapsed' : ''}${selected ? ' selected' : ''}`}
+      style={{ '--depth': data.depth ?? 0 } as CSSProperties}
+    >
       <Handles />
       <div className="container-header">
         {data.memberCount > 0 && (

@@ -131,11 +131,11 @@ function Chips({ items }: { items: string[] }) {
 
 export function Sidebar({ arch, selection, onNavigate, canBack, canForward, onBack, onForward, flow, stepIndex = 0, onStep, onPickFlow }: Props) {
   const nameOf = (id: string) =>
-    displayName(arch.components[id] ?? arch.containers[id] ?? arch.connections[id] ?? { id })
+    displayName(arch.components[id] ?? arch.groups[id] ?? arch.connections[id] ?? { id })
 
 const KIND_LABEL: Record<string, string> = {
   component: 'comp',
-  container: 'cont',
+  group: 'grp',
   connection: 'conn',
 }
 
@@ -312,7 +312,7 @@ const KIND_LABEL: Record<string, string> = {
               const name = st.name || c?.name || (c ? `${nameOf(c.from!)} → ${nameOf(c.to!)}` : st.connection)
               return (
                 <>
-                  <div>{name}</div>
+                  <div><strong>{name}</strong></div>
                   {st.description && <p className="description">{st.description}</p>}
                 </>
               )
@@ -322,6 +322,7 @@ const KIND_LABEL: Record<string, string> = {
         {flow.confidence && <Field label="Confidence">{flow.confidence}</Field>}
         {flow.lifecycle && <Field label="Lifecycle">{flow.lifecycle}</Field>}
         {references(flow)}
+        <MoreDetails id={flow.id} />
       </div>
     </div>
   )
@@ -350,9 +351,28 @@ const KIND_LABEL: Record<string, string> = {
     )
     const outgoing = Object.values(arch.connections).filter((x) => x.from === c.id)
     const incoming = Object.values(arch.connections).filter((x) => x.to === c.id)
+    const memberGroups = Object.values(arch.groups).filter((g) => g.members.includes(c.id))
     body = (
       <>
         {common(c)}
+        {memberGroups.length > 0 && (
+          <Field label={memberGroups.length > 1 ? 'Groups' : 'Group'}>
+            {memberGroups.map((g) => {
+              const p = arch.perspectives[g.perspectiveId]
+              return (
+                <div key={g.id} className="connection-row">
+                  {link(g.id)}
+                  {p && <span className="muted"> ({displayName(p)})</span>}
+                </div>
+              )
+            })}
+          </Field>
+        )}
+        {c.perspectives && c.perspectives.length > 0 && (
+          <Field label="Perspectives">
+            <Chips items={c.perspectives.map((pid) => displayName(arch.perspectives[pid] ?? { id: pid }))} />
+          </Field>
+        )}
         {c.technology.length > 0 && (
           <Field label="Technology">
             <Chips items={c.technology} />
@@ -389,22 +409,40 @@ const KIND_LABEL: Record<string, string> = {
         </MoreDetails>
       </>
     )
-  } else if (arch.containers[selection.id]) {
-    const c = arch.containers[selection.id]
-    title = displayName(c)
-    subtitle = 'container'
-    const members = Object.values(arch.components).filter((x) => x.container === c.id)
-    const outgoing = Object.values(arch.connections).filter((x) => x.from === c.id)
-    const incoming = Object.values(arch.connections).filter((x) => x.to === c.id)
+  } else if (arch.groups[selection.id]) {
+    const g = arch.groups[selection.id]
+    const p = arch.perspectives[g.perspectiveId]
+    const pName = p ? displayName(p) : g.perspectiveId
+    title = displayName(g)
+    subtitle = g.type ? `${g.type} · ${pName}` : pName
+    const members = g.members.map((id) => arch.components[id]).filter(Boolean)
+    const childGroups = g.children.map((id) => arch.groups[id]).filter(Boolean)
+    const outgoing = Object.values(arch.connections).filter((x) => x.from === g.id)
+    const incoming = Object.values(arch.connections).filter((x) => x.to === g.id)
     body = (
       <>
-        {common(c)}
-        {references(c)}
-        {metadata(c)}
-        <MoreDetails id={c.id}>
+        {common(g)}
+        {g.parentId && <Field label="Parent group">{link(g.parentId)}</Field>}
+        {g.technology.length > 0 && (
+          <Field label="Technology">
+            <Chips items={g.technology} />
+          </Field>
+        )}
+        {g.confidence && <Field label="Confidence">{g.confidence}</Field>}
+        {g.lifecycle && <Field label="Lifecycle">{g.lifecycle}</Field>}
+        {g.owner && <Field label="Owner">{g.owner}</Field>}
+        {references(g)}
+        {metadata(g)}
+        <MoreDetails id={g.id}>
+          {childGroups.length > 0 && (
+            <section>
+              <h3>Child groups ({childGroups.length})</h3>
+              {childGroups.map((cg) => link(cg.id))}
+            </section>
+          )}
           <section>
             <h3>Components ({members.length})</h3>
-            {members.length === 0 && <div className="note">No components belong to this container.</div>}
+            {members.length === 0 && <div className="note">No direct member components.</div>}
             {members.map((m) => link(m.id))}
           </section>
           {connectionLists(outgoing, incoming)}
@@ -423,7 +461,9 @@ const KIND_LABEL: Record<string, string> = {
       <>
         {common(c)}
         <Field label="From">{c.from ? link(c.from) : <span className="muted">not set</span>}</Field>
+        {c.fromGroup && <Field label="From group">{link(c.fromGroup)}</Field>}
         <Field label="To">{c.to ? link(c.to) : <span className="muted">not set</span>}</Field>
+        {c.toGroup && <Field label="To group">{link(c.toGroup)}</Field>}
         {c.interaction && <Field label="Interaction">{c.interaction}</Field>}
         {c.style && <Field label="Style">{c.style}</Field>}
         {c.protocol && <Field label="Protocol">{c.protocol}</Field>}

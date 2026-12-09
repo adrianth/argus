@@ -1,4 +1,4 @@
-export type EntityKind = 'container' | 'component' | 'connection' | 'source' | 'artifact'
+export type EntityKind = 'group' | 'component' | 'connection' | 'source' | 'artifact'
 
 export interface Described {
   id: string
@@ -9,11 +9,29 @@ export interface Described {
   metadata?: Record<string, unknown>
 }
 
-export interface Container extends Described {}
+export interface Group extends Described {
+  perspectiveId: string
+  parentId?: string
+  type?: string
+  technology: string[]
+  owner?: string
+  confidence?: Confidence
+  lifecycle?: Lifecycle
+  members: string[]
+  children: string[]
+}
+
+export interface Perspective extends Described {
+  default?: boolean
+  allowMultiple?: boolean
+  includeUngrouped?: boolean
+  rootGroupIds: string[]
+}
 
 export interface Component extends Described {
   type?: string
   container?: string
+  perspectives?: string[]
   technology: string[]
   owner?: string
   repoUrl: string[]
@@ -42,6 +60,8 @@ export const CONFIDENCES: readonly Confidence[] = ['verified', 'documented', 'in
 export interface Connection extends Described {
   from?: string
   to?: string
+  fromGroup?: string
+  toGroup?: string
   interaction?: Interaction
   style?: Style
   protocol?: string
@@ -61,6 +81,7 @@ export interface Flow {
   description?: string
   confidence?: Confidence
   lifecycle?: Lifecycle
+  perspectives?: string[]
   sources: string[]
   artifacts: string[]
   steps: FlowStep[]
@@ -96,7 +117,8 @@ export interface DocumentMeta {
 
 export interface Architecture {
   document?: DocumentMeta
-  containers: Record<string, Container>
+  perspectives: Record<string, Perspective>
+  groups: Record<string, Group>
   components: Record<string, Component>
   connections: Record<string, Connection>
   flows: Record<string, Flow>
@@ -115,7 +137,7 @@ export interface Diagnostic {
 }
 
 export function kindOf(arch: Architecture, id: string): EntityKind | undefined {
-  if (id in arch.containers) return 'container'
+  if (id in arch.groups) return 'group'
   if (id in arch.components) return 'component'
   if (id in arch.connections) return 'connection'
   if (id in arch.sources) return 'source'
@@ -125,4 +147,9 @@ export function kindOf(arch: Architecture, id: string): EntityKind | undefined {
 
 export function displayName(e: { id: string; name?: string; title?: string }): string {
   return e.name || e.title || e.id
+}
+
+export function defaultPerspectiveId(arch: Architecture): string | undefined {
+  const list = Object.values(arch.perspectives)
+  return list.find((p) => p.default)?.id ?? list[0]?.id
 }

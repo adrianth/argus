@@ -63,8 +63,104 @@ describe('filterByFlow', () => {
   it('keeps only participating components, their containers and the flow connections', () => {
     const f = filterByFlow(arch, arch.flows.f)
     expect(Object.keys(f.components).sort()).toEqual(['a', 'loose', 'x'])
-    expect(Object.keys(f.containers).sort()).toEqual(['c1', 'c2'])
+    expect(Object.keys(f.groups).sort()).toEqual(['c1', 'c2'])
     expect(Object.keys(f.connections).sort()).toEqual(['a-x', 'loose-a'])
     expect(arch.flows.f.steps).toHaveLength(2)
+  })
+})
+
+describe('perspectives, nesting, and multi-instance affinity', () => {
+  const v2 = parseArchitecture(`schemaVersion: "2.0"
+document: {id: d, name: D}
+components:
+  - id: web
+  - id: svc
+  - id: db
+  - id: nat
+    perspectives: [deployment]
+perspectives:
+  - id: logical
+    name: Logical
+    default: true
+    groups:
+      - id: domain
+        name: Domain
+        members: [svc, db]
+  - id: deployment
+    name: Deployment
+    allowMultiple: true
+    groups:
+      - id: gcp
+        name: GCP
+        groups:
+          - id: us
+            name: US
+            members: [svc, db, nat]
+          - id: eu
+            name: EU
+            members: [svc, db]
+  - id: focused
+    name: Focused
+    includeUngrouped: false
+    groups:
+      - id: core-only
+        members: [svc]
+connections:
+  - id: web-svc
+    from: web
+    to: svc
+  - id: svc-db
+    from: svc
+    to: db
+  - id: svc-nat
+    from: svc
+    to: nat
+  - id: us-eu-dr
+    from: svc
+    fromGroup: us
+    to: db
+    toGroup: eu
+`).architecture!
+
+  it('hides deployment-scoped components and connections in logical view', () => {
+    const g = projectGraph(v2, new Set(), 'logical')
+    expect(g.nodes.map((n) => n.id)).not.toContain('nat')
+    expect(g.edges.some((e) => e.connectionIds.includes('svc-nat'))).toBe(false)
+    expect(g.edges.some((e) => e.connectionIds.includes('us-eu-dr'))).toBe(false)
+  })
+
+  it('prefers same-branch instances and honors fromGroup/toGroup overrides in deployment view', () => {
+    const g = projectGraph(v2, new Set(), 'deployment')
+    expect(edgeBetween(g, 'web', 'svc::us')).toBeDefined()
+    expect(edgeBetween(g, 'web', 'svc::eu')).toBeDefined()
+    expect(edgeBetween(g, 'svc::us', 'db::us')?.connectionIds).toEqual(['svc-db'])
+    expect(edgeBetween(g, 'svc::eu', 'db::eu')?.connectionIds).toEqual(['svc-db'])
+    expect(edgeBetween(g, 'svc::eu', 'db::us')).toBeUndefined()
+    expect(edgeBetween(g, 'svc::us', 'db::eu')?.connectionIds).toEqual(['us-eu-dr'])
+    expect(edgeBetween(g, 'svc::us', 'nat')?.connectionIds).toEqual(['svc-nat'])
+    const edgeIds = g.edges.map((e) => e.id)
+    expect(new Set(edgeIds).size).toBe(edgeIds.length)
+  })
+
+  it('collapses nested groups to the highest collapsed ancestor', () => {
+    const g = projectGraph(v2, new Set(['gcp']), 'deployment')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual(['gcp', 'web'])
+    expect(g.nodes.find((n) => n.id === 'gcp')).toMatchObject({ collapsed: true, memberCount: 5 })
+    expect(edgeBetween(g, 'web', 'gcp')?.connectionIds).toEqual(['web-svc'])
+  })
+
+  it('orders parent groups before child groups and members in nodes', () => {
+    const g = projectGraph(v2, new Set(), 'deployment')
+    const indexById = new Map(g.nodes.map((n, i) => [n.id, i]))
+    for (const n of g.nodes) {
+      if (n.parentId) {
+        expect(indexById.get(n.parentId)!).toBeLessThan(indexById.get(n.id)!)
+      }
+    }
+  })
+
+  it('hides ungrouped components when includeUngrouped is false', () => {
+    const g = projectGraph(v2, new Set(), 'focused')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual(['core-only', 'svc'])
   })
 })
