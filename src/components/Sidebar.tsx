@@ -139,7 +139,7 @@ const KIND_LABEL: Record<string, string> = {
   connection: 'conn',
 }
 
-  const link = (id: string) => {
+  const link = (id: string, suffix?: ReactNode) => {
     const kind = kindOf(arch, id)
     const comp = kind === 'component' ? arch.components[id] : undefined
     return (
@@ -150,7 +150,14 @@ const KIND_LABEL: Record<string, string> = {
             <TypeIcon type={comp.type} size={14} />
           </span>
         )}
-        {nameOf(id)}
+        {suffix ? (
+          <span>
+            {nameOf(id)}
+            {suffix}
+          </span>
+        ) : (
+          nameOf(id)
+        )}
       </button>
     )
   }
@@ -361,8 +368,7 @@ const KIND_LABEL: Record<string, string> = {
               const p = arch.perspectives[g.perspectiveId]
               return (
                 <div key={g.id} className="connection-row">
-                  {link(g.id)}
-                  {p && <span className="muted"> ({displayName(p)})</span>}
+                  {link(g.id, p && <span className="muted"> · {displayName(p)}</span>)}
                 </div>
               )
             })}

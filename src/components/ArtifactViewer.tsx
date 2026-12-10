@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Artifact } from '../model'
 import { UiIcon } from '../icons'
 import { useResolvedTheme } from '../theme'
@@ -49,13 +49,61 @@ function MermaidView({ source }: { source: string }) {
 
 export const isHttpUri = (uri: string) => /^https?:\/\//i.test(uri)
 
+export function isElementOverflowing(el: { scrollHeight: number; clientHeight: number }): boolean {
+  return el.scrollHeight > el.clientHeight + 1
+}
+
 export function UriLine({ uri }: { uri: string }) {
   const [copied, setCopied] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const [isOverflowing, setIsOverflowing] = useState(false)
+  const linkRef = useRef<HTMLAnchorElement>(null)
+
+  useEffect(() => {
+    setExpanded(false)
+    setIsOverflowing(false)
+  }, [uri])
+
+  useEffect(() => {
+    if (!isHttpUri(uri) || expanded) return
+    const el = linkRef.current
+    if (!el) return
+
+    const check = () => setIsOverflowing(isElementOverflowing(el))
+    check()
+
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(check)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [uri, expanded])
+
   if (isHttpUri(uri)) {
     return (
-      <a href={uri} target="_blank" rel="noopener noreferrer" className="uri">
-        {uri}
-      </a>
+      <span className="uri-wrap">
+        <a
+          ref={linkRef}
+          href={uri}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={expanded ? 'uri' : 'uri is-clamped'}
+        >
+          {uri}
+        </a>
+        {(isOverflowing || expanded) && (
+          <button
+            type="button"
+            className="uri-toggle"
+            aria-expanded={expanded}
+            onClick={(e) => {
+              setExpanded((v) => !v)
+              e.currentTarget.blur()
+            }}
+          >
+            {expanded ? 'Show less' : 'Show full'}
+          </button>
+        )}
+      </span>
     )
   }
   return (

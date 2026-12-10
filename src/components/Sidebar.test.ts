@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { Architecture } from '../model'
 import { clampFlowHeight, Sidebar } from './Sidebar'
+import { isElementOverflowing, UriLine } from './ArtifactViewer'
 
 function makeArch(): Architecture {
   return {
@@ -251,5 +252,65 @@ describe('Sidebar flow resizer', () => {
     expect(clampFlowHeight(550, 600)).toBe(480)
     expect(clampFlowHeight(20, 600, 110)).toBe(110)
     expect(clampFlowHeight(20, 180, 110)).toBe(110)
+  })
+})
+
+describe('UriLine 2-line clamping and overflow detection', () => {
+  it('renders HTTP links with the 2-line clamp class and full href', () => {
+    const uri = 'https://example.com/some/path'
+    const html = renderToStaticMarkup(createElement(UriLine, { uri }))
+    expect(html).toBe(
+      `<span class="uri-wrap"><a href="${uri}" target="_blank" rel="noopener noreferrer" class="uri is-clamped">${uri}</a></span>`,
+    )
+  })
+
+  it('detects when a clamped link overflows 2 lines', () => {
+    expect(isElementOverflowing({ scrollHeight: 40, clientHeight: 40 })).toBe(false)
+    expect(isElementOverflowing({ scrollHeight: 41, clientHeight: 40 })).toBe(false)
+    expect(isElementOverflowing({ scrollHeight: 60, clientHeight: 40 })).toBe(true)
+  })
+
+  it('renders clamped links in both sidebar sources and artifacts', () => {
+    const sourceUri = `https://example.com/source/${'s'.repeat(130)}`
+    const artifactUri = `https://example.com/artifact/${'a'.repeat(130)}`
+    const arch: Architecture = {
+      sources: {
+        s1: { id: 's1', title: 'Long Source', uri: sourceUri },
+      },
+      artifacts: {
+        a1: { id: 'a1', title: 'Long Artifact', uri: artifactUri },
+      },
+      flows: {},
+      perspectives: {},
+      groups: {},
+      components: {
+        api: {
+          id: 'api',
+          name: 'API Service',
+          type: 'service',
+          technology: [],
+          aliases: [],
+          sources: ['s1'],
+          artifacts: ['a1'],
+          repoUrl: [],
+        },
+      },
+      connections: {},
+    }
+
+    const html = renderToStaticMarkup(
+      createElement(Sidebar, {
+        arch,
+        selection: { type: 'entity', id: 'api' },
+        onNavigate: () => {},
+        canBack: false,
+        canForward: false,
+        onBack: () => {},
+        onForward: () => {},
+      }),
+    )
+
+    expect(html).toContain(`<a href="${sourceUri}" target="_blank" rel="noopener noreferrer" class="uri is-clamped">${sourceUri}</a>`)
+    expect(html).toContain(`<a href="${artifactUri}" target="_blank" rel="noopener noreferrer" class="uri is-clamped">${artifactUri}</a>`)
   })
 })

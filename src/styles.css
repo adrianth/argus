@@ -844,9 +844,36 @@ background-size: 14px 14px;
 .ref-title {
   font-weight: 500;
 }
+.uri-wrap {
+  position: relative;
+  display: block;
+}
 .uri {
   word-break: break-all;
   color: var(--accent);
+}
+.uri.is-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.uri-toggle {
+  display: none;
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  z-index: 10;
+  padding: 2px 8px;
+  font-size: 12px;
+  background: var(--panel);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+.uri-wrap:hover .uri-toggle,
+.uri:focus-visible + .uri-toggle,
+.uri-toggle:focus-visible {
+  display: inline-block;
 }
 .uri-local {
   display: flex;
