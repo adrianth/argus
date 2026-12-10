@@ -12,13 +12,29 @@ export interface ComponentData extends Record<string, unknown> {
   lifecycle?: Lifecycle
   confidence?: Confidence
   incomplete?: boolean
-  showBadges?: boolean
+  showLifecycleBadges?: boolean
+  showConfidenceBadges?: boolean
 }
 
-const LIFECYCLE_BADGE: Partial<Record<Lifecycle, { letter: string; label: string }>> = {
+export const LIFECYCLE_BADGE: Partial<Record<Lifecycle, { letter: string; label: string }>> = {
   proposed: { letter: 'P', label: 'Proposed' },
   deprecated: { letter: 'D', label: 'Deprecated' },
   historical: { letter: 'H', label: 'Historical' },
+}
+
+/** Renders a P, D, or H lifecycle badge when lifecycle is set to a non-current state. */
+export function LifecycleBadge({ lifecycle, className }: { lifecycle?: Lifecycle; className: string }) {
+  const badge = lifecycle ? LIFECYCLE_BADGE[lifecycle] : undefined
+  if (!badge) return null
+  return (
+    <span
+      className={`${className} lifecycle-${lifecycle}`}
+      title={`Lifecycle: ${lifecycle}`}
+      aria-label={`Lifecycle: ${badge.label}`}
+    >
+      {badge.letter}
+    </span>
+  )
 }
 
 const CONFIDENCE_ICON: Record<Confidence, 'check' | 'file-text' | 'sparkles' | 'circle-question-mark'> = {
@@ -56,18 +72,9 @@ export function ComponentBadges({
   lifecycle?: Lifecycle
   confidence?: Confidence
 }) {
-  const lifecycleBadge = lifecycle ? LIFECYCLE_BADGE[lifecycle] : undefined
   return (
     <>
-      {lifecycleBadge && (
-        <span
-          className={`node-badge node-badge-lifecycle lifecycle-${lifecycle}`}
-          title={`Lifecycle: ${lifecycle}`}
-          aria-label={`Lifecycle: ${lifecycleBadge.label}`}
-        >
-          {lifecycleBadge.letter}
-        </span>
-      )}
+      <LifecycleBadge lifecycle={lifecycle} className="node-badge node-badge-lifecycle" />
       {confidence && (
         <span
           className={`node-badge node-badge-confidence confidence-${confidence}`}
@@ -94,7 +101,12 @@ export function ComponentNode({ data, selected }: NodeProps<Node<ComponentData>>
         </div>
         <div className="node-sub">{[data.type, data.technology].filter(Boolean).join(' · ') || ' '}</div>
       </div>
-      {data.showBadges && <ComponentBadges lifecycle={data.lifecycle} confidence={data.confidence} />}
+      {(data.showLifecycleBadges || data.showConfidenceBadges) && (
+        <ComponentBadges
+          lifecycle={data.showLifecycleBadges ? data.lifecycle : undefined}
+          confidence={data.showConfidenceBadges ? data.confidence : undefined}
+        />
+      )}
     </div>
   )
 }

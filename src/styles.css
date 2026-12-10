@@ -343,25 +343,25 @@ background-size: 14px 14px;
   bottom: 5px;
 }
 .lifecycle-proposed {
-  background: #7c3aed;
+  background: color-mix(in srgb, #7c3aed 72%, transparent);
 }
 .lifecycle-deprecated {
-  background: #dc2626;
+  background: color-mix(in srgb, #dc2626 72%, transparent);
 }
 .lifecycle-historical {
-  background: #64748b;
+  background: color-mix(in srgb, #64748b 72%, transparent);
 }
 .confidence-verified {
-  background: #16a34a;
+  background: color-mix(in srgb, #16a34a 72%, transparent);
 }
 .confidence-documented {
-  background: #2563eb;
+  background: color-mix(in srgb, #2563eb 72%, transparent);
 }
 .confidence-inferred {
-  background: #d97706;
+  background: color-mix(in srgb, #d97706 72%, transparent);
 }
 .confidence-unknown {
-  background: #dc2626;
+  background: color-mix(in srgb, #dc2626 72%, transparent);
 }
 .node-icon {
   display: flex;
@@ -494,7 +494,7 @@ background-size: 14px 14px;
   --xy-controls-button-background-color-default: var(--panel);
   --xy-controls-button-color-default: var(--text);
   --xy-controls-button-border-color-default: var(--border);
-  --xy-controls-button-background-color-hover-default: var(--code-bg);
+  --xy-controls-button-background-color-hover-default: color-mix(in srgb, var(--panel) 55%, var(--code-bg));
   --xy-controls-button-color-hover-default: var(--text);
 }
 /* Document details shown behind the diagram while the grid is visible. */
@@ -534,9 +534,9 @@ background-size: 14px 14px;
   background: none;
 }
 .react-flow__controls-button {
-  padding: 6px;
-  width: 35px;
-  height: 35px;
+  padding: 5px;
+  width: 31px;
+  height: 31px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--panel);
@@ -544,22 +544,66 @@ background-size: 14px 14px;
   align-items: center;
   justify-content: center;
 }
-.react-flow__controls-button:hover {
-  border-color: var(--accent);
+.react-flow__controls-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--panel) 55%, var(--code-bg));
+  border-color: var(--border);
+  color: var(--text);
 }
 .react-flow__controls-button.is-copied {
   width: auto;
   gap: 6px;
-  padding: 6px 10px;
+  padding: 5px 9px;
   font-size: 13px;
 }
 .react-flow__controls-button:last-child {
   border-bottom: 1px solid var(--border);
 }
+.react-flow__controls-button.is-active,
+.react-flow__controls-button.is-active:hover:not(:disabled) {
+  border-color: var(--accent);
+}
 .react-flow__controls-button svg {
   max-width: none;
   max-height: none;
   fill: none;
+}
+.controls-menu {
+  position: relative;
+}
+.controls-menu-panel {
+  position: absolute;
+  left: calc(100% + 6px);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 50;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.controls-menu-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.controls-menu-option:hover {
+  background: var(--code-bg);
+}
+.controls-menu-option input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
 }
 /* Edges */
 /* Edge SVGs sit in a 0×0 layer and paint via overflow:visible. A global `svg { max-width: 100% }` (e.g. injected by SharePoint's HTML viewer) would clamp them to zero and hide every edge. */
@@ -634,18 +678,27 @@ background-size: 14px 14px;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.edge-step {
+.edge-step,
+.edge-lifecycle {
   flex: none;
   min-width: 16px;
-  margin: 0 5px 0 -6px;
   padding: 0 5px;
   border-radius: 8px;
-  background: var(--accent);
   color: #fff;
   font-size: 11px;
   font-weight: 700;
   text-align: center;
   line-height: 16px;
+}
+.edge-step {
+  margin: 0 5px 0 -6px;
+  background: var(--accent);
+}
+.edge-lifecycle {
+  margin: 0 -6px 0 5px;
+}
+.edge-lifecycle:first-child {
+  margin-left: -6px;
 }
 .edge-label.selected {
   border-color: var(--accent);

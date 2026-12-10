@@ -9,7 +9,8 @@ import {
   type InternalNode,
 } from '@xyflow/react'
 import { useActions } from '../context'
-import type { Interaction } from '../model'
+import type { Interaction, Lifecycle } from '../model'
+import { LIFECYCLE_BADGE, LifecycleBadge } from './nodes'
 
 export type EdgeLinkDirection = 'outgoing' | 'incoming'
 
@@ -17,10 +18,12 @@ export interface FloatingEdgeData extends Record<string, unknown> {
   label?: string
   step?: string
   /** Set when several flow steps share this edge; each is shown on its own line. */
-  stepItems?: { n: number; name: string }[]
+  stepItems?: { n: number; name: string; lifecycle?: Lifecycle }[]
   /** 1-based step number currently selected in the active flow, when this edge holds multiple steps. */
   activeStep?: number
   interaction?: Interaction
+  lifecycle?: Lifecycle
+  showLifecycleBadges?: boolean
   connectionIds: string[]
   hasReverse?: boolean
   bundled?: boolean
@@ -146,15 +149,17 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
   let lx = mx
   let ly = my
   const items = data.stepItems
-  if (data.hasReverse && (data.label || data.step || items)) {
+  const hasBadge = (lifecycle?: Lifecycle) => !!data.showLifecycleBadges && !!lifecycle && lifecycle in LIFECYCLE_BADGE
+  const hasLifecycleBadge = items ? items.some((i) => hasBadge(i.lifecycle)) : hasBadge(data.lifecycle)
+  if (data.hasReverse && (data.label || data.step || items || hasLifecycleBadge)) {
     // Keep the label on its line, but slide it along the line (towards its own source) until it clears the
     // opposite edge's label. The two parallel lines are 28px apart.
     const len = Math.hypot(tx - sx, ty - sy) || 1
     const dx = (tx - sx) / len
     const dy = (ty - sy) / len
     const chars = items
-      ? Math.max(...items.map((i) => i.name.length + String(i.n).length + 3))
-      : (data.label?.length ?? 0) + (data.step ? data.step.length + 3 : 0)
+      ? Math.max(...items.map((i) => i.name.length + String(i.n).length + 3 + (hasBadge(i.lifecycle) ? 3 : 0)))
+      : (data.label?.length ?? 0) + (data.step ? data.step.length + 3 : 0) + (hasBadge(data.lifecycle) ? 3 : 0)
     const w = chars * 7 + 20
     const h = 26 * (items?.length ?? 1)
     let gap = 0
@@ -189,13 +194,13 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
           <animateMotion dur={motion.dur} begin={motion.begin} repeatCount="indefinite" path={path} />
         </circle>
       )}
-      {(data.label || data.step || items) && (
+      {(data.label || data.step || items || hasLifecycleBadge) && (
         <EdgeLabelRenderer>
           <div
             className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}`}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
           >
-            {(items ?? [{ n: data.step, name: data.label }]).map((i) => {
+            {(items ?? [{ n: data.step, name: data.label, lifecycle: data.lifecycle }]).map((i) => {
               const labelSelected = isEdgeLabelSelected(selected, data.activeStep, i.n)
               return (
                 <div
@@ -207,7 +212,8 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
                   }}
                 >
                   {i.n && <span className="edge-step">{i.n}</span>}
-                  <FitText text={i.name} />
+                  {i.name && <FitText text={i.name} />}
+                  {data.showLifecycleBadges && <LifecycleBadge lifecycle={i.lifecycle} className="edge-lifecycle" />}
                 </div>
               )
             })}

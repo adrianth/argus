@@ -1,5 +1,8 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { edgeMotionTiming, isEdgeLabelSelected } from './FloatingEdge'
+import { LifecycleBadge } from './nodes'
 
 const parseSeconds = (v?: string) => (v ? parseFloat(v) : 0)
 
@@ -44,5 +47,24 @@ describe('isEdgeLabelSelected', () => {
     expect(isEdgeLabelSelected(true, 2, 2)).toBe(true)
     expect(isEdgeLabelSelected(true, 2, 5)).toBe(false)
     expect(isEdgeLabelSelected(false, 2, 2)).toBe(false)
+  })
+})
+
+describe('edge lifecycle badge', () => {
+  it('renders P, D, and H badges and omits current or unset lifecycle', () => {
+    const proposed = renderToStaticMarkup(createElement(LifecycleBadge, { lifecycle: 'proposed', className: 'edge-lifecycle' }))
+    expect(proposed).toContain('class="edge-lifecycle lifecycle-proposed"')
+    expect(proposed).toContain('>P<')
+
+    const deprecated = renderToStaticMarkup(createElement(LifecycleBadge, { lifecycle: 'deprecated', className: 'edge-lifecycle' }))
+    expect(deprecated).toContain('class="edge-lifecycle lifecycle-deprecated"')
+    expect(deprecated).toContain('>D<')
+
+    const historical = renderToStaticMarkup(createElement(LifecycleBadge, { lifecycle: 'historical', className: 'edge-lifecycle' }))
+    expect(historical).toContain('class="edge-lifecycle lifecycle-historical"')
+    expect(historical).toContain('>H<')
+
+    expect(renderToStaticMarkup(createElement(LifecycleBadge, { lifecycle: 'current', className: 'edge-lifecycle' }))).toBe('')
+    expect(renderToStaticMarkup(createElement(LifecycleBadge, { className: 'edge-lifecycle' }))).toBe('')
   })
 })

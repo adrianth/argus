@@ -163,4 +163,45 @@ connections:
     const g = projectGraph(v2, new Set(), 'focused')
     expect(g.nodes.map((n) => n.id).sort()).toEqual(['core-only', 'svc'])
   })
+
+  it('propagates lifecycle on single and uniformly bundled edges and omits mixed bundles', () => {
+    const arch = parseArchitecture(`
+components:
+  - id: a
+  - id: b
+  - id: c
+perspectives:
+  - id: logical
+    default: true
+    groups:
+      - id: g
+        members: [b, c]
+connections:
+  - id: a-b
+    from: a
+    to: b
+    lifecycle: deprecated
+  - id: a-c
+    from: a
+    to: c
+    lifecycle: deprecated
+  - id: b-a
+    from: b
+    to: a
+    lifecycle: proposed
+  - id: c-a
+    from: c
+    to: a
+    lifecycle: current
+`).architecture!
+
+    const expanded = projectGraph(arch, new Set())
+    expect(expanded.edges.find((e) => e.id === 'a-b')?.lifecycle).toBe('deprecated')
+    expect(expanded.edges.find((e) => e.id === 'b-a')?.lifecycle).toBe('proposed')
+    expect(expanded.edges.find((e) => e.id === 'c-a')?.lifecycle).toBe('current')
+
+    const collapsed = projectGraph(arch, new Set(['g']))
+    expect(collapsed.edges.find((e) => e.source === 'a' && e.target === 'g')?.lifecycle).toBe('deprecated')
+    expect(collapsed.edges.find((e) => e.source === 'g' && e.target === 'a')?.lifecycle).toBeUndefined()
+  })
 })

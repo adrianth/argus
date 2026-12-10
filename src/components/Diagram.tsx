@@ -23,7 +23,8 @@ import { FloatingEdge, type EdgeLinkDirection, type FloatingEdgeData } from './F
 import { UiIcon } from '../icons'
 
 const SHOW_GRID_KEY = 'argus.showGrid'
-const SHOW_BADGES_KEY = 'argus.showBadges'
+const SHOW_LIFECYCLE_BADGES_KEY = 'argus.showLifecycleBadges'
+const SHOW_CONFIDENCE_BADGES_KEY = 'argus.showConfidenceBadges'
 
 function loadFlag(key: string, defaultOn: boolean) {
   try {
@@ -141,18 +142,46 @@ export function Diagram({ arch, perspectiveId, collapsed, layout, selection, foc
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>([])
   const [animate, setAnimate] = useState(false)
   const [showGrid, setShowGrid] = useState(() => loadFlag(SHOW_GRID_KEY, true))
-  const [showBadges, setShowBadges] = useState(() => loadFlag(SHOW_BADGES_KEY, false))
+  const [showLifecycleBadges, setShowLifecycleBadges] = useState(() => loadFlag(SHOW_LIFECYCLE_BADGES_KEY, false))
+  const [showConfidenceBadges, setShowConfidenceBadges] = useState(() => loadFlag(SHOW_CONFIDENCE_BADGES_KEY, false))
+  const [badgesMenuOpen, setBadgesMenuOpen] = useState(false)
+  const badgesMenuRef = useRef<HTMLDivElement>(null)
   const [pngCopied, setPngCopied] = useState(false)
   const toggleGrid = () => {
     const next = !showGrid
     saveFlag(SHOW_GRID_KEY, next)
     setShowGrid(next)
   }
-  const toggleBadges = () => {
-    const next = !showBadges
-    saveFlag(SHOW_BADGES_KEY, next)
-    setShowBadges(next)
+  const toggleLifecycleBadges = () => {
+    const next = !showLifecycleBadges
+    saveFlag(SHOW_LIFECYCLE_BADGES_KEY, next)
+    setShowLifecycleBadges(next)
   }
+  const toggleConfidenceBadges = () => {
+    const next = !showConfidenceBadges
+    saveFlag(SHOW_CONFIDENCE_BADGES_KEY, next)
+    setShowConfidenceBadges(next)
+  }
+  useEffect(() => {
+    if (!badgesMenuOpen) return
+    const onPointerDown = (e: PointerEvent) => {
+      if (badgesMenuRef.current && !badgesMenuRef.current.contains(e.target as HTMLElement)) {
+        setBadgesMenuOpen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation()
+        setBadgesMenuOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [badgesMenuOpen])
   const graph = useMemo(() => projectGraph(arch, collapsed, perspectiveId), [arch, collapsed, perspectiveId])
   const [rerunKey, setRerunKey] = useState(0)
 
@@ -298,6 +327,7 @@ export function Diagram({ arch, perspectiveId, collapsed, layout, selection, foc
             : []
           const stepName = (x: (typeof steps)[number]) => x.st.name || arch.connections[x.st.connection]?.name || ''
           const flowLabel = steps.length === 1 ? stepName(steps[0]) : undefined
+          const stepLifecycle = (x: (typeof steps)[number]) => arch.connections[x.st.connection]?.lifecycle
           return {
           id: e.id,
           source: e.source,
@@ -308,7 +338,9 @@ export function Diagram({ arch, perspectiveId, collapsed, layout, selection, foc
           data: {
             label: flow ? flowLabel : e.label,
             step: steps.length === 1 ? String(steps[0].n) : undefined,
-            stepItems: steps.length > 1 ? steps.map((x) => ({ n: x.n, name: stepName(x) })) : undefined,
+            stepItems:
+              steps.length > 1 ? steps.map((x) => ({ n: x.n, name: stepName(x), lifecycle: stepLifecycle(x) })) : undefined,
+            lifecycle: flow ? (steps.length === 1 ? stepLifecycle(steps[0]) : undefined) : e.lifecycle,
             interaction: e.interaction,
             connectionIds: e.connectionIds,
             hasReverse: e.hasReverse,
@@ -392,10 +424,15 @@ export function Diagram({ arch, perspectiveId, collapsed, layout, selection, foc
           : selected || inActiveContainer(n.id)
             ? SELECTED_NODE_Z
             : n.zIndex
-      const data = n.type === 'component' && (n.data as ComponentData).showBadges !== showBadges ? { ...n.data, showBadges } : n.data
+      const data =
+        n.type === 'component' &&
+        ((n.data as ComponentData).showLifecycleBadges !== showLifecycleBadges ||
+          (n.data as ComponentData).showConfidenceBadges !== showConfidenceBadges)
+          ? { ...n.data, showLifecycleBadges, showConfidenceBadges }
+          : n.data
       return !!n.selected === selected && n.zIndex === zIndex && data === n.data ? n : { ...n, selected, zIndex, data }
     })
-  }, [nodes, selectedIds, activeContainers, showBadges])
+  }, [nodes, selectedIds, activeContainers, showLifecycleBadges, showConfidenceBadges])
   const renderEdges = useMemo(() => {
     const parents = new Map(nodes.map((n) => [n.id, n.parentId]))
     // True when the node is an active container, or sits inside one.
@@ -421,16 +458,16 @@ export function Diagram({ arch, perspectiveId, collapsed, layout, selection, foc
           ? stepIndex + 1
           : undefined
       const zIndex = selected ? SELECTED_EDGE_Z : linkDirection ? LINKED_EDGE_Z : over ? OVER_CONTAINER_EDGE_Z : EDGE_Z
-      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && e.data?.activeStep === activeStep && m?.color === color && m.width === size && m.height === size) return e
+      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && e.data?.activeStep === activeStep && !!e.data?.showLifecycleBadges === showLifecycleBadges && m?.color === color && m.width === size && m.height === size) return e
       return {
         ...e,
         selected,
         zIndex,
-        data: { ...e.data!, attached, linkDirection, overContainer: over, activeStep },
+        data: { ...e.data!, attached, linkDirection, overContainer: over, activeStep, showLifecycleBadges },
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
-  }, [edges, nodes, selection, selectedIds, selectedNodeIds, activeContainers, flow, stepIndex])
+  }, [edges, nodes, selection, selectedIds, selectedNodeIds, activeContainers, flow, stepIndex, showLifecycleBadges])
 
   const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement)
   useEffect(() => {
@@ -590,31 +627,48 @@ export function Diagram({ arch, perspectiveId, collapsed, layout, selection, foc
         )}
         <Controls showInteractive={false} showFitView={false} showZoom={false}>
           <ControlButton onClick={() => void fitView({ duration: 300, padding: FIT_PADDING })} title="Fit view" aria-label="Fit view">
-            <UiIcon name="scan" size={23} />
+            <UiIcon name="scan" size={19} />
           </ControlButton>
           <ControlButton
             onClick={toggleGrid}
             title={showGrid ? 'Hide grid' : 'Show grid'}
             aria-label={showGrid ? 'Hide grid' : 'Show grid'}
             aria-pressed={showGrid}
+            className={showGrid ? 'is-active' : undefined}
           >
-            <UiIcon name="grid" size={23} />
+            <UiIcon name="grid" size={19} />
           </ControlButton>
-          <ControlButton
-            onClick={toggleBadges}
-            title={showBadges ? 'Hide lifecycle and confidence badges' : 'Show lifecycle and confidence badges'}
-            aria-label={showBadges ? 'Hide lifecycle and confidence badges' : 'Show lifecycle and confidence badges'}
-            aria-pressed={showBadges}
-          >
-            <UiIcon name="info" size={23} />
-          </ControlButton>
+          <div className="controls-menu" ref={badgesMenuRef}>
+            <ControlButton
+              onClick={() => setBadgesMenuOpen((o) => !o)}
+              title="Badges"
+              aria-label="Badges"
+              aria-haspopup="dialog"
+              aria-expanded={badgesMenuOpen}
+              className={showLifecycleBadges || showConfidenceBadges ? 'is-active' : undefined}
+            >
+              <UiIcon name="info" size={19} />
+            </ControlButton>
+            {badgesMenuOpen && (
+              <div className="controls-menu-panel" role="group" aria-label="Badge visibility">
+                <label className="controls-menu-option">
+                  <input type="checkbox" checked={showLifecycleBadges} onChange={toggleLifecycleBadges} />
+                  <span>Lifecycle</span>
+                </label>
+                <label className="controls-menu-option">
+                  <input type="checkbox" checked={showConfidenceBadges} onChange={toggleConfidenceBadges} />
+                  <span>Confidence</span>
+                </label>
+              </div>
+            )}
+          </div>
           <ControlButton
             onClick={() => void savePng()}
             title="Copy view as PNG"
             aria-label="Copy view as PNG"
             className={pngCopied ? 'is-copied' : undefined}
           >
-            <UiIcon name={pngCopied ? 'check' : 'camera'} size={23} />
+            <UiIcon name={pngCopied ? 'check' : 'camera'} size={19} />
             {pngCopied && <span>Copied</span>}
           </ControlButton>
           <ControlButton
@@ -622,7 +676,7 @@ export function Diagram({ arch, perspectiveId, collapsed, layout, selection, foc
             title={isFullscreen ? 'Exit full screen' : 'Full screen'}
             aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
           >
-            <UiIcon name={isFullscreen ? 'minimize' : 'maximize'} size={23} />
+            <UiIcon name={isFullscreen ? 'minimize' : 'maximize'} size={19} />
           </ControlButton>
         </Controls>
       </ReactFlow>

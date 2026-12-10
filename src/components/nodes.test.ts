@@ -41,20 +41,26 @@ describe('ComponentBadges', () => {
     expect(html).toContain('<svg')
   })
 
-  it('hides badges on a component node when showBadges is false', () => {
+  it('shows lifecycle and confidence badges independently on a component node', () => {
     const props = { selected: false, id: 'a', type: 'component', zIndex: 10, dragging: false, isConnectable: false, positionAbsoluteX: 0, positionAbsoluteY: 0, draggable: true, selectable: true, deletable: true } as unknown as Omit<NodeProps<Node<ComponentData>>, 'data'>
     const data: ComponentData = { label: 'A', lifecycle: 'proposed', confidence: 'inferred' }
-    expect(
-      renderToStaticMarkup(createElement(ReactFlowProvider, null, createElement(ComponentNode, { ...props, data }))),
-    ).not.toContain('node-badge')
-    expect(
+    const render = (overrides: Partial<ComponentData> = {}) =>
       renderToStaticMarkup(
-        createElement(
-          ReactFlowProvider,
-          null,
-          createElement(ComponentNode, { ...props, data: { ...data, showBadges: true } }),
-        ),
-      ),
-    ).toContain('node-badge-lifecycle')
+        createElement(ReactFlowProvider, null, createElement(ComponentNode, { ...props, data: { ...data, ...overrides } })),
+      )
+
+    expect(render()).not.toContain('node-badge')
+
+    const lifecycleOnly = render({ showLifecycleBadges: true })
+    expect(lifecycleOnly).toContain('node-badge-lifecycle')
+    expect(lifecycleOnly).not.toContain('node-badge-confidence')
+
+    const confidenceOnly = render({ showConfidenceBadges: true })
+    expect(confidenceOnly).not.toContain('node-badge-lifecycle')
+    expect(confidenceOnly).toContain('node-badge-confidence')
+
+    const both = render({ showLifecycleBadges: true, showConfidenceBadges: true })
+    expect(both).toContain('node-badge-lifecycle')
+    expect(both).toContain('node-badge-confidence')
   })
 })
