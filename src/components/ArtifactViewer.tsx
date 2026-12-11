@@ -1,7 +1,77 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Marked, type Tokens } from 'marked'
 import type { Artifact } from '../model'
 import { UiIcon } from '../icons'
 import { useResolvedTheme } from '../theme'
+
+const HTML_ESCAPE: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) => HTML_ESCAPE[ch])
+}
+
+function sanitizeHref(href: string | null | undefined, allowMailto = true): string | null {
+  if (!href) return null
+  const trimmed = href.trim()
+  if (!trimmed) return null
+  if (trimmed.startsWith('#') || trimmed.startsWith('/') || trimmed.startsWith('./') || trimmed.startsWith('../')) {
+    return trimmed
+  }
+  const normalized = trimmed.replace(/[\u0000-\u001f\u007f\s]+/g, '')
+  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(normalized)
+  if (!schemeMatch) return trimmed
+  const scheme = schemeMatch[1].toLowerCase()
+  if (scheme === 'http' || scheme === 'https') return trimmed
+  if (allowMailto && scheme === 'mailto') return trimmed
+  return null
+}
+
+const markdownParser = new Marked({
+  gfm: true,
+  breaks: false,
+  renderer: {
+    html({ text }: Tokens.HTML | Tokens.Tag) {
+      return escapeHtml(text)
+    },
+    link({ href, title, tokens }: Tokens.Link) {
+      const label = this.parser.parseInline(tokens)
+      const safeHref = sanitizeHref(href, true)
+      if (!safeHref) return label
+      const titleAttr = title ? ` title="${escapeHtml(title)}"` : ''
+      const externalAttrs = isHttpUri(safeHref) ? ' target="_blank" rel="noopener noreferrer"' : ''
+      return `<a href="${escapeHtml(safeHref)}"${titleAttr}${externalAttrs}>${label}</a>`
+    },
+    image({ href, title, text }: Tokens.Image) {
+      const safeHref = sanitizeHref(href, false)
+      const alt = escapeHtml(text)
+      if (!safeHref) return alt
+      const titleAttr = title ? ` title="${escapeHtml(title)}"` : ''
+      return `<img src="${escapeHtml(safeHref)}" alt="${alt}"${titleAttr}>`
+    },
+  },
+})
+
+export function isMarkdownArtifact(artifact: Pick<Artifact, 'type' | 'format'>): boolean {
+  return [artifact.type, artifact.format].some((v) => {
+    const norm = v?.trim().toLowerCase()
+    return norm === 'markdown' || norm === 'md' || norm === 'text/markdown'
+  })
+}
+
+export function renderMarkdown(source: string): string {
+  return markdownParser.parse(source, { async: false })
+}
+
+function MarkdownView({ source }: { source: string }) {
+  const html = useMemo(() => renderMarkdown(source), [source])
+  return <div className="markdown-view" dangerouslySetInnerHTML={{ __html: html }} />
+}
 
 let mermaidModule: Promise<typeof import('mermaid').default> | null = null
 let initializedTheme: 'light' | 'dark' | null = null
@@ -145,6 +215,7 @@ function CopyButton({ text }: { text: string }) {
 
 export function ArtifactViewer({ artifact }: { artifact: Artifact }) {
   const isMermaid = artifact.type === 'mermaid' || artifact.format === 'mermaid'
+  const isMarkdown = !isMermaid && isMarkdownArtifact(artifact)
   return (
     <div className="artifact-body">
       {artifact.description && <p>{artifact.description}</p>}
@@ -152,9 +223,15 @@ export function ArtifactViewer({ artifact }: { artifact: Artifact }) {
       {artifact.content !== undefined ? (
         <>
           {artifact.uri && <div className="note">Embedded snapshot; may differ from the linked original.</div>}
-          <div className="artifact-content">
+          <div className={isMarkdown ? 'artifact-content is-markdown' : 'artifact-content'}>
             <CopyButton text={artifact.content} />
-            {isMermaid ? <MermaidView source={artifact.content} /> : <pre className="code">{artifact.content}</pre>}
+            {isMermaid ? (
+              <MermaidView source={artifact.content} />
+            ) : isMarkdown ? (
+              <MarkdownView source={artifact.content} />
+            ) : (
+              <pre className="code">{artifact.content}</pre>
+            )}
           </div>
         </>
       ) : (

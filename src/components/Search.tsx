@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { Architecture } from '../model'
 import { displayName } from '../model'
 import { TypeIcon, typeClass } from '../icons'
@@ -67,6 +67,7 @@ export function Search({
 }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
 
   const hits = useMemo<SearchHit[]>(() => searchEntities(arch, query), [arch, query])
 
@@ -75,11 +76,13 @@ export function Search({
     else onPick(h.id)
     setQuery('')
     setOpen(false)
+    inputRef.current?.blur()
   }
 
   return (
     <div className="search">
       <input
+        ref={inputRef}
         type="search"
         placeholder="Search by name, ID, or alias…"
         value={query}

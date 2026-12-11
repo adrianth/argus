@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { Architecture } from '../model'
 import { clampFlowHeight, Sidebar } from './Sidebar'
-import { isElementOverflowing, UriLine } from './ArtifactViewer'
+import { ArtifactViewer, isElementOverflowing, isMarkdownArtifact, renderMarkdown, UriLine } from './ArtifactViewer'
 
 function makeArch(): Architecture {
   return {
@@ -312,5 +312,62 @@ describe('UriLine 2-line clamping and overflow detection', () => {
 
     expect(html).toContain(`<a href="${sourceUri}" target="_blank" rel="noopener noreferrer" class="uri is-clamped">${sourceUri}</a>`)
     expect(html).toContain(`<a href="${artifactUri}" target="_blank" rel="noopener noreferrer" class="uri is-clamped">${artifactUri}</a>`)
+  })
+})
+
+describe('ArtifactViewer markdown rendering', () => {
+  it('detects markdown artifacts by type or format', () => {
+    expect(isMarkdownArtifact({ type: 'markdown' })).toBe(true)
+    expect(isMarkdownArtifact({ format: 'markdown' })).toBe(true)
+    expect(isMarkdownArtifact({ format: 'MD' })).toBe(true)
+    expect(isMarkdownArtifact({ type: 'text/markdown' })).toBe(true)
+    expect(isMarkdownArtifact({ type: 'openapi', format: 'yaml' })).toBe(false)
+    expect(isMarkdownArtifact({ type: 'mermaid', format: 'mermaid' })).toBe(false)
+  })
+
+  it('renders markdown artifacts with marked inside .markdown-view instead of <pre class="code">', () => {
+    const html = renderToStaticMarkup(
+      createElement(ArtifactViewer, {
+        artifact: {
+          id: 'doc-1',
+          title: 'Overview',
+          type: 'markdown',
+          content: '# Platform\n\n- **Control plane** with `edge`\n- [Docs](https://example.com/docs)',
+        },
+      }),
+    )
+
+    expect(html).toContain('<div class="markdown-view">')
+    expect(html).not.toContain('<pre class="code">')
+    expect(html).toContain('<h1>Platform</h1>')
+    expect(html).toContain('<li><strong>Control plane</strong> with <code>edge</code></li>')
+    expect(html).toContain('<a href="https://example.com/docs" target="_blank" rel="noopener noreferrer">Docs</a>')
+  })
+
+  it('keeps non-markdown artifacts in <pre class="code">', () => {
+    const html = renderToStaticMarkup(
+      createElement(ArtifactViewer, {
+        artifact: {
+          id: 'spec-1',
+          type: 'openapi',
+          format: 'yaml',
+          content: 'openapi: 3.1.0',
+        },
+      }),
+    )
+
+    expect(html).toContain('<pre class="code">openapi: 3.1.0</pre>')
+    expect(html).not.toContain('markdown-view')
+  })
+
+  it('escapes raw HTML and strips unsafe link/image protocols', () => {
+    const html = renderMarkdown(
+      '<script>alert(1)</script>\n\n[Click](javascript:alert(1)) and ![pic](javascript:alert(2))',
+    )
+
+    expect(html).not.toContain('<script>')
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+    expect(html).not.toContain('javascript:')
+    expect(html).toContain('Click')
   })
 })
