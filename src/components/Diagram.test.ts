@@ -1,5 +1,15 @@
-import { describe, expect, it } from 'vitest'
-import { edgeLinkDirection, nodesAfterNodeClick, selectionAfterNodeClick } from './Diagram'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  attachViewportGestures,
+  edgeLinkDirection,
+  isMacPlatform,
+  isZoomWheelModifier,
+  nodesAfterNodeClick,
+  pinchViewport,
+  selectionAfterNodeClick,
+  zoomViewportAtPoint,
+  type GestureElement,
+} from './Diagram'
 
 describe('Diagram node click selection', () => {
   it('unselects only the last clicked entity when multiple entities or containers are selected', () => {
@@ -101,5 +111,176 @@ describe('edgeLinkDirection', () => {
     const selected = new Set(['api', 'db'])
     expect(edgeLinkDirection({ source: 'api', target: 'db' }, selected, false)).toBe('outgoing')
     expect(edgeLinkDirection({ source: 'api', target: 'db' }, selected, true)).toBeUndefined()
+  })
+})
+
+describe('Cmd/Ctrl wheel zoom helpers', () => {
+  it('matches Meta on macOS and Control on non-macOS platforms', () => {
+    expect(isMacPlatform('MacIntel', '')).toBe(true)
+    expect(isMacPlatform('Win32', 'Windows NT 10.0')).toBe(false)
+
+    expect(isZoomWheelModifier({ metaKey: true, ctrlKey: false }, true)).toBe(true)
+    expect(isZoomWheelModifier({ metaKey: false, ctrlKey: true }, true)).toBe(false)
+    expect(isZoomWheelModifier({ metaKey: false, ctrlKey: true }, false)).toBe(true)
+    expect(isZoomWheelModifier({ metaKey: true, ctrlKey: false }, false)).toBe(false)
+  })
+
+  it('zooms toward the cursor point while keeping that canvas coordinate anchored', () => {
+    const start = { x: 100, y: 50, zoom: 1 }
+    const cursor = { x: 300, y: 250 }
+    const flowBefore = {
+      x: (cursor.x - start.x) / start.zoom,
+      y: (cursor.y - start.y) / start.zoom,
+    }
+
+    const zoomedIn = zoomViewportAtPoint(start, cursor, { deltaY: -120, deltaMode: 0 })
+    expect(zoomedIn.zoom).toBeGreaterThan(start.zoom)
+    expect((cursor.x - zoomedIn.x) / zoomedIn.zoom).toBeCloseTo(flowBefore.x, 6)
+    expect((cursor.y - zoomedIn.y) / zoomedIn.zoom).toBeCloseTo(flowBefore.y, 6)
+
+    const zoomedOut = zoomViewportAtPoint(zoomedIn, cursor, { deltaY: 120, deltaMode: 0 })
+    expect(zoomedOut.zoom).toBeCloseTo(start.zoom, 6)
+    expect(zoomedOut.x).toBeCloseTo(start.x, 6)
+    expect(zoomedOut.y).toBeCloseTo(start.y, 6)
+  })
+
+  it('clamps zoom to bounds and returns the original viewport reference at the limit', () => {
+    const atMax = { x: 0, y: 0, zoom: 2 }
+    expect(zoomViewportAtPoint(atMax, { x: 100, y: 100 }, { deltaY: -500, deltaMode: 0 })).toBe(atMax)
+
+    const atMin = { x: 0, y: 0, zoom: 0.1 }
+    expect(zoomViewportAtPoint(atMin, { x: 100, y: 100 }, { deltaY: 500, deltaMode: 0 })).toBe(atMin)
+  })
+})
+
+describe('touch pinchViewport', () => {
+  it('scales toward the pinch midpoint while tracking midpoint pan movement', () => {
+    const start = { x: 0, y: 0, zoom: 1 }
+    const prev = { center: { x: 200, y: 200 }, distance: 100 }
+    const next = { center: { x: 220, y: 190 }, distance: 150 }
+
+    const result = pinchViewport(start, prev, next)
+    expect(result.zoom).toBeCloseTo(1.5, 6)
+    // Flow coordinate under prev.center (200, 200) should now map to next.center (220, 190).
+    expect(result.x + 200 * result.zoom).toBeCloseTo(220, 6)
+    expect(result.y + 200 * result.zoom).toBeCloseTo(190, 6)
+  })
+
+  it('clamps zoom within bounds and ignores zero-distance samples', () => {
+    const start = { x: 10, y: 20, zoom: 1.5 }
+    expect(pinchViewport(start, { center: { x: 0, y: 0 }, distance: 0 }, { center: { x: 0, y: 0 }, distance: 100 })).toBe(start)
+
+    const clamped = pinchViewport(start, { center: { x: 100, y: 100 }, distance: 50 }, { center: { x: 100, y: 100 }, distance: 500 })
+    expect(clamped.zoom).toBe(2)
+  })
+})
+
+function createGestureHarness(initial = { x: 0, y: 0, zoom: 1 }, isMac = true) {
+  let viewport = initial
+  const listeners = new Map<string, EventListener>()
+  const el: GestureElement = {
+    getBoundingClientRect: () => ({ left: 10, top: 20 }),
+    addEventListener: (type, listener) => listeners.set(type, listener),
+    removeEventListener: (type, listener) => {
+      if (listeners.get(type) === listener) listeners.delete(type)
+    },
+  }
+  const setViewport = vi.fn((next: typeof viewport) => {
+    viewport = next
+  })
+  const detach = attachViewportGestures(el, {
+    getViewport: () => viewport,
+    setViewport,
+    isMac,
+  })
+  const dispatch = (type: string, event: Record<string, unknown>) => {
+    const preventDefault = vi.fn()
+    const stopPropagation = vi.fn()
+    listeners.get(type)?.({ preventDefault, stopPropagation, ...event } as unknown as Event)
+    return { preventDefault, stopPropagation }
+  }
+  return { getViewport: () => viewport, setViewport, dispatch, detach }
+}
+
+const noWheelTarget = { closest: (sel: string) => (sel === '.nowheel' ? {} : null) }
+const canvasTarget = { closest: () => null }
+
+describe('attachViewportGestures', () => {
+  it('intercepts Cmd/Ctrl+wheel to zoom around the cursor and leaves unmodified wheel untouched', () => {
+    const h = createGestureHarness({ x: 0, y: 0, zoom: 1 }, true)
+
+    const plain = h.dispatch('wheel', { deltaY: -120, deltaMode: 0, metaKey: false, ctrlKey: false, clientX: 110, clientY: 120, target: canvasTarget })
+    expect(plain.preventDefault).not.toHaveBeenCalled()
+    expect(plain.stopPropagation).not.toHaveBeenCalled()
+    expect(h.setViewport).not.toHaveBeenCalled()
+
+    const cmdWheel = h.dispatch('wheel', { deltaY: -3, deltaMode: 1, metaKey: true, ctrlKey: false, clientX: 110, clientY: 120, target: canvasTarget })
+    expect(cmdWheel.preventDefault).toHaveBeenCalledTimes(1)
+    expect(cmdWheel.stopPropagation).toHaveBeenCalledTimes(1)
+    expect(h.getViewport().zoom).toBeGreaterThan(1)
+
+    const overNoWheel = h.dispatch('wheel', { deltaY: -120, deltaMode: 0, metaKey: true, ctrlKey: false, clientX: 110, clientY: 120, target: noWheelTarget })
+    expect(overNoWheel.preventDefault).toHaveBeenCalledTimes(1)
+    expect(overNoWheel.stopPropagation).not.toHaveBeenCalled()
+    expect(h.setViewport).toHaveBeenCalledTimes(1)
+  })
+
+  it('handles 2-finger pinch zoom, suppresses trailing single-finger drift, and leaves 1-finger gestures intact', () => {
+    const h = createGestureHarness({ x: 0, y: 0, zoom: 1 })
+
+    // Single-finger touch passes through for normal node drag / canvas pan.
+    const oneFinger = h.dispatch('touchstart', { touches: [{ clientX: 50, clientY: 50, target: canvasTarget }] })
+    expect(oneFinger.preventDefault).not.toHaveBeenCalled()
+    expect(oneFinger.stopPropagation).not.toHaveBeenCalled()
+
+    // Second finger lands -> pinch starts and intercepts events.
+    const pinchStart = h.dispatch('touchstart', {
+      touches: [
+        { clientX: 110, clientY: 120, target: canvasTarget },
+        { clientX: 210, clientY: 120, target: canvasTarget },
+      ],
+    })
+    expect(pinchStart.preventDefault).toHaveBeenCalledTimes(1)
+    expect(pinchStart.stopPropagation).toHaveBeenCalledTimes(1)
+
+    // Spread fingers from 100px to 150px -> 1.5x zoom.
+    const pinchMove = h.dispatch('touchmove', {
+      touches: [
+        { clientX: 85, clientY: 120, target: canvasTarget },
+        { clientX: 235, clientY: 120, target: canvasTarget },
+      ],
+    })
+    expect(pinchMove.preventDefault).toHaveBeenCalledTimes(1)
+    expect(pinchMove.stopPropagation).toHaveBeenCalledTimes(1)
+    expect(h.getViewport().zoom).toBeCloseTo(1.5, 6)
+
+    // One finger lifts -> trailing single-finger touchmove is suppressed until all fingers lift.
+    h.dispatch('touchend', { touches: [{ clientX: 85, clientY: 120, target: canvasTarget }] })
+    const trailingMove = h.dispatch('touchmove', { touches: [{ clientX: 95, clientY: 120, target: canvasTarget }] })
+    expect(trailingMove.preventDefault).toHaveBeenCalledTimes(1)
+    expect(trailingMove.stopPropagation).toHaveBeenCalledTimes(1)
+
+    // Final finger lifts -> single-finger touchmove passes through again.
+    h.dispatch('touchend', { touches: [] })
+    const afterLift = h.dispatch('touchmove', { touches: [{ clientX: 100, clientY: 120, target: canvasTarget }] })
+    expect(afterLift.preventDefault).not.toHaveBeenCalled()
+    expect(afterLift.stopPropagation).not.toHaveBeenCalled()
+  })
+
+  it('ignores 2-finger pinch inside .nowheel and cleans up listeners on detach', () => {
+    const h = createGestureHarness({ x: 0, y: 0, zoom: 1 }, false)
+
+    const blocked = h.dispatch('touchstart', {
+      touches: [
+        { clientX: 10, clientY: 10, target: noWheelTarget },
+        { clientX: 110, clientY: 10, target: canvasTarget },
+      ],
+    })
+    expect(blocked.preventDefault).not.toHaveBeenCalled()
+
+    h.detach()
+    const afterDetach = h.dispatch('wheel', { deltaY: -120, deltaMode: 0, metaKey: false, ctrlKey: true, clientX: 100, clientY: 100, target: canvasTarget })
+    expect(afterDetach.preventDefault).not.toHaveBeenCalled()
+    expect(h.setViewport).not.toHaveBeenCalled()
   })
 })

@@ -11,6 +11,7 @@ import {
   useReactFlowStoreApi,
   type Edge,
   type Node,
+  type Viewport,
 } from '@xyflow/react'
 import { toPng } from 'html-to-image'
 import type { Architecture } from '../model'
@@ -55,6 +56,174 @@ function saveFlag(key: string, on: boolean) {
 const nodeTypes = { component: ComponentNode, container: ContainerNode }
 const edgeTypes = { floating: FloatingEdge }
 const SNAP_GRID: [number, number] = [GRID_SIZE, GRID_SIZE]
+const MIN_ZOOM = 0.1
+const MAX_ZOOM = 2
+
+export function isMacPlatform(
+  platform = typeof navigator !== 'undefined' ? navigator.platform : '',
+  userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '',
+): boolean {
+  return /mac|iphone|ipad|ipod/i.test(platform) || /mac os x/i.test(userAgent)
+}
+
+export function isZoomWheelModifier(event: Pick<WheelEvent, 'metaKey' | 'ctrlKey'>, isMac: boolean): boolean {
+  return isMac ? event.metaKey : event.ctrlKey
+}
+
+function scaleViewport(
+  viewport: Viewport,
+  factor: number,
+  from: { x: number; y: number },
+  to = from,
+  minZoom = MIN_ZOOM,
+  maxZoom = MAX_ZOOM,
+): Viewport {
+  const nextZoom = Math.min(maxZoom, Math.max(minZoom, viewport.zoom * factor))
+  const scale = nextZoom / viewport.zoom
+  const nextX = to.x - (from.x - viewport.x) * scale
+  const nextY = to.y - (from.y - viewport.y) * scale
+  if (nextX === viewport.x && nextY === viewport.y && nextZoom === viewport.zoom) return viewport
+  return { x: nextX, y: nextY, zoom: nextZoom }
+}
+
+export function zoomViewportAtPoint(
+  viewport: Viewport,
+  point: { x: number; y: number },
+  wheel: Pick<WheelEvent, 'deltaY' | 'deltaMode'>,
+  minZoom = MIN_ZOOM,
+  maxZoom = MAX_ZOOM,
+): Viewport {
+  const delta = -wheel.deltaY * (wheel.deltaMode === 1 ? 0.05 : wheel.deltaMode ? 1 : 0.002)
+  return scaleViewport(viewport, Math.pow(2, delta), point, point, minZoom, maxZoom)
+}
+
+export interface TouchPinchSample {
+  center: { x: number; y: number }
+  distance: number
+}
+
+export function pinchViewport(
+  viewport: Viewport,
+  prev: TouchPinchSample,
+  next: TouchPinchSample,
+  minZoom = MIN_ZOOM,
+  maxZoom = MAX_ZOOM,
+): Viewport {
+  if (prev.distance <= 0 || next.distance <= 0) return viewport
+  return scaleViewport(viewport, next.distance / prev.distance, prev.center, next.center, minZoom, maxZoom)
+}
+
+export interface GestureElement {
+  getBoundingClientRect(): { left: number; top: number }
+  addEventListener(type: string, listener: EventListener, options?: AddEventListenerOptions | boolean): void
+  removeEventListener(type: string, listener: EventListener, options?: EventListenerOptions | boolean): void
+}
+
+export function attachViewportGestures(
+  el: GestureElement,
+  {
+    getViewport,
+    setViewport,
+    isMac = isMacPlatform(),
+  }: {
+    getViewport: () => Viewport
+    setViewport: (viewport: Viewport) => unknown
+    isMac?: boolean
+  },
+): () => void {
+  let prevPinch: TouchPinchSample | null = null
+  let suppressTrailingMove = false
+
+  const isNoWheelTarget = (target: EventTarget | null) => Boolean((target as HTMLElement | null)?.closest?.('.nowheel'))
+  const hasNoWheelTouch = (touches: ArrayLike<Pick<Touch, 'target'>>) => {
+    for (let i = 0; i < touches.length; i++) {
+      if (isNoWheelTarget(touches[i].target)) return true
+    }
+    return false
+  }
+  const applyViewport = (compute: (current: Viewport) => Viewport) => {
+    const current = getViewport()
+    const next = compute(current)
+    if (next !== current) void setViewport(next)
+  }
+  const samplePinch = (touches: ArrayLike<Pick<Touch, 'clientX' | 'clientY'>>): TouchPinchSample => {
+    const rect = el.getBoundingClientRect()
+    const t0 = touches[0]
+    const t1 = touches[1]
+    return {
+      center: {
+        x: (t0.clientX + t1.clientX) / 2 - rect.left,
+        y: (t0.clientY + t1.clientY) / 2 - rect.top,
+      },
+      distance: Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY),
+    }
+  }
+
+  // Intercept Cmd/Ctrl+wheel and 2-finger touch pinch in capture phase so zoom works even when
+  // keydown is not delivered to the page or d3-drag on a node/group would otherwise swallow touches.
+  const onWheel: EventListener = (rawEvent) => {
+    const event = rawEvent as WheelEvent
+    if (!isZoomWheelModifier(event, isMac)) return
+    if (isNoWheelTarget(event.target)) {
+      event.preventDefault()
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    const rect = el.getBoundingClientRect()
+    const point = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    applyViewport((current) => zoomViewportAtPoint(current, point, event))
+  }
+
+  const onTouchStart: EventListener = (rawEvent) => {
+    const event = rawEvent as TouchEvent
+    if (event.touches.length < 2 || hasNoWheelTouch(event.touches)) return
+    event.preventDefault()
+    event.stopPropagation()
+    prevPinch = samplePinch(event.touches)
+    suppressTrailingMove = true
+  }
+
+  const onTouchMove: EventListener = (rawEvent) => {
+    const event = rawEvent as TouchEvent
+    if (event.touches.length >= 2) {
+      if (!suppressTrailingMove && hasNoWheelTouch(event.touches)) return
+      event.preventDefault()
+      event.stopPropagation()
+      const nextSample = samplePinch(event.touches)
+      if (prevPinch) {
+        const prev = prevPinch
+        applyViewport((current) => pinchViewport(current, prev, nextSample))
+      }
+      prevPinch = nextSample
+      suppressTrailingMove = true
+      return
+    }
+    if (suppressTrailingMove) {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+  }
+
+  const onTouchEnd: EventListener = (rawEvent) => {
+    const event = rawEvent as TouchEvent
+    if (event.touches.length < 2) prevPinch = null
+    if (event.touches.length === 0) suppressTrailingMove = false
+  }
+
+  el.addEventListener('wheel', onWheel, { passive: false, capture: true })
+  el.addEventListener('touchstart', onTouchStart, { passive: false, capture: true })
+  el.addEventListener('touchmove', onTouchMove, { passive: false, capture: true })
+  el.addEventListener('touchend', onTouchEnd, { capture: true })
+  el.addEventListener('touchcancel', onTouchEnd, { capture: true })
+  return () => {
+    el.removeEventListener('wheel', onWheel, { capture: true })
+    el.removeEventListener('touchstart', onTouchStart, { capture: true })
+    el.removeEventListener('touchmove', onTouchMove, { capture: true })
+    el.removeEventListener('touchend', onTouchEnd, { capture: true })
+    el.removeEventListener('touchcancel', onTouchEnd, { capture: true })
+  }
+}
 
 export interface FocusRequest {
   ids: string[]
@@ -212,6 +381,13 @@ export function Diagram({
       window.removeEventListener('keydown', onKeyDown, true)
     }
   }, [badgesMenuOpen])
+
+  useEffect(() => {
+    const el = diagramRef.current
+    if (!el) return
+    return attachViewportGestures(el, { getViewport, setViewport })
+  }, [getViewport, setViewport])
+
   const graph = useMemo(() => projectGraph(arch, collapsed, perspectiveId), [arch, collapsed, perspectiveId])
   const [rerunKey, setRerunKey] = useState(0)
 
@@ -743,6 +919,11 @@ export function Diagram({
             else applyFocus(req)
           }
         }}
+        panOnScroll
+        panOnScrollSpeed={1}
+        zoomOnScroll={false}
+        zoomOnPinch
+        zoomActivationKeyCode={null}
         zoomOnDoubleClick={false}
         onSelectionStart={() => onSelect(null)}
         onPaneClick={(ev) => {
@@ -759,8 +940,8 @@ export function Diagram({
         selectionKeyCode="Shift"
         snapToGrid={showGrid}
         snapGrid={SNAP_GRID}
-        minZoom={0.1}
-        maxZoom={2}
+        minZoom={MIN_ZOOM}
+        maxZoom={MAX_ZOOM}
         proOptions={{ hideAttribution: true }}
       >
         {showGrid && <Background gap={GRID_SIZE} />}
