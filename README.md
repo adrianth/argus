@@ -50,19 +50,13 @@ You describe your system in a simple YAML file: components, how they're grouped,
 A tiny but complete example. Copy it and paste it into the [Argus viewer](https://adrianth.github.io/argus/) to see it in action.
 
 ```yaml
-schemaVersion: "1.0"
+schemaVersion: "2.0"
 
 document:
   id: shop-platform
   name: Shop Platform
   description: Online shop where customers place orders and get notified.
   lastReviewed: "2026-12-04"
-
-# logical groupings of components
-containers:
-  - id: ordering
-    name: Ordering
-    description: Everything involved in accepting and processing orders.
 
 # services, databases, queues, topics, etc.
 components:
@@ -76,12 +70,11 @@ components:
 
   - id: order-service
     name: Order Service
-    aliases: [OMS, Order Manager]  # other names people search for
+    aliases: [OMS, Order Manager] # other names people search for
     type: service
-    container: ordering # belongs to the "Ordering" box
     description: >
-        Validates and stores orders, then announces them to
-        the rest of the system. Idempotent on order ID.
+      Validates and stores orders, then announces them to
+      the rest of the system. Idempotent on order ID.
     technology: [Java, Spring Boot]
     owner: Ordering Team
     repoUrl: [https://github.com/example/order-service]
@@ -91,7 +84,6 @@ components:
   - id: orders-db
     name: Orders DB
     type: database
-    container: ordering
     description: System of record for orders.
     technology: [PostgreSQL]
     confidence: documented # stated in a doc, not checked in code
@@ -100,7 +92,6 @@ components:
   - id: order-events
     name: Order Events
     type: topic
-    container: ordering
     description: Emits an event whenever an order is placed.
     technology: [Kafka]
     confidence: inferred # deduced from indirect evidence
@@ -113,7 +104,32 @@ components:
     confidence: documented
     lifecycle: proposed
 
-# directed arrows (from -> to) between components or containers
+# named viewpoints that organize components into groups
+perspectives:
+  - id: logical
+    name: Logical Capabilities
+    default: true
+    groups:
+      - id: ordering
+        name: Ordering
+        type: domain
+        description: Everything involved in accepting and processing orders.
+        members: [order-service, orders-db, order-events]
+
+  - id: deployment
+    name: Cloud Deployment
+    groups:
+      - id: aws-us-east
+        name: AWS us-east-1
+        type: region
+        members: [web-app, notifier]
+        groups: # groups can nest
+          - id: eks-prod
+            name: EKS Production
+            type: cluster
+            members: [order-service, orders-db, order-events]
+
+# directed arrows (from -> to) between components or groups
 connections:
   - id: web-to-orders
     name: Place order
@@ -123,8 +139,8 @@ connections:
     style: request-response
     protocol: REST
     description: >
-        Checkout submits the cart. Returns 409 on duplicate
-        order IDs; the client retries with the same ID.
+      Checkout submits the cart. Returns 409 on duplicate
+      order IDs; the client retries with the same ID.
     confidence: verified
 
   - id: orders-to-db
@@ -144,8 +160,8 @@ connections:
     style: event
     protocol: Kafka
     description: >
-        Published after the transaction commits. Failed publishes
-        are retried with backoff.
+      Published after the transaction commits. Failed publishes
+      are retried with backoff.
 
   - id: events-to-notifier
     name: Notify customer
@@ -155,8 +171,8 @@ connections:
     style: event
     protocol: Kafka
     description: >
-        The notifier consumes OrderPlaced and sends a
-        confirmation email.
+      The notifier consumes OrderPlaced and sends a
+      confirmation email.
 
 # ordered walks through connections, explained at each step
 flows:
