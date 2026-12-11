@@ -761,10 +761,15 @@ background-size: 14px 14px;
 }
 .flow-panel {
   flex: none;
+  display: flex;
+  flex-direction: column;
   min-height: 80px;
   max-height: 45%;
-  overflow: auto;
+  overflow: hidden;
   border-bottom: 1px solid var(--border);
+}
+.flow-panel > header {
+  flex: none;
 }
 .flow-resizer {
   flex: none;
@@ -789,6 +794,9 @@ background-size: 14px 14px;
   background: var(--border);
 }
 .flow-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
   padding: 0 16px 14px;
 }
 .sidebar-heading {

@@ -84,7 +84,10 @@ export default function App() {
     return defaultPerspectiveId(arch) ?? ''
   }, [arch, perspectiveId])
 
-  const flows = useMemo(() => Object.values(arch?.flows ?? {}), [arch])
+  const flows = useMemo(
+    () => Object.values(arch?.flows ?? {}).sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id)),
+    [arch],
+  )
   const activeFlow = arch && flowId ? arch.flows[flowId] : undefined
   const viewArch = useMemo(() => (arch && activeFlow ? filterByFlow(arch, activeFlow) : arch), [arch, activeFlow])
   const layout = activeFlow ? flowLayout : regularLayout

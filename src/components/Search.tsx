@@ -3,7 +3,7 @@ import type { Architecture } from '../model'
 import { displayName } from '../model'
 import { TypeIcon, typeClass } from '../icons'
 
-interface Hit {
+export interface SearchHit {
   id: string
   kind: 'group' | 'component' | 'connection' | 'flow'
   label: string
@@ -11,10 +11,49 @@ interface Hit {
   type?: string
 }
 
+const KIND_ORDER: Record<SearchHit['kind'], number> = {
+  group: 0,
+  component: 1,
+  connection: 2,
+  flow: 3,
+}
+
 const KIND_LABEL: Record<string, string> = {
   component: 'comp',
   group: 'grp',
   connection: 'conn',
+}
+
+/**
+ * Splits a search query into lowercased terms: quoted sequences stay intact as a
+ * single term (including internal whitespace), and unquoted text splits on whitespace.
+ */
+export function parseSearchTerms(query: string): string[] {
+  const terms: string[] = []
+  const re = /"([^"]*)(?:"|$)|([^\s"]+)/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(query)) !== null) {
+    const raw = match[1] ?? match[2]
+    if (raw.length > 0) terms.push(raw.toLowerCase())
+  }
+  return terms
+}
+
+export function searchEntities(arch: Architecture, query: string): SearchHit[] {
+  const terms = parseSearchTerms(query)
+  if (terms.length === 0) return []
+  const all: SearchHit[] = [
+    ...Object.values(arch.groups).map((e) => ({ id: e.id, kind: 'group' as const, label: displayName(e), aliases: [], type: e.type })),
+    ...Object.values(arch.components).map((e) => ({ id: e.id, kind: 'component' as const, label: displayName(e), aliases: e.aliases, type: e.type })),
+    ...Object.values(arch.connections).map((e) => ({ id: e.id, kind: 'connection' as const, label: displayName(e), aliases: [] })),
+    ...Object.values(arch.flows).map((f) => ({ id: f.id, kind: 'flow' as const, label: f.name || f.id, aliases: [] })),
+  ]
+  return all
+    .filter((h) => {
+      const fields = [h.label.toLowerCase(), h.id.toLowerCase(), ...h.aliases.map((a) => a.toLowerCase())]
+      return terms.every((t) => fields.some((f) => f.includes(t)))
+    })
+    .sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.label.localeCompare(b.label))
 }
 
 export function Search({
@@ -29,25 +68,9 @@ export function Search({
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
 
-  const hits = useMemo<Hit[]>(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return []
-    const all: Hit[] = [
-      ...Object.values(arch.groups).map((e) => ({ id: e.id, kind: 'group' as const, label: displayName(e), aliases: [], type: e.type })),
-      ...Object.values(arch.components).map((e) => ({ id: e.id, kind: 'component' as const, label: displayName(e), aliases: e.aliases, type: e.type })),
-      ...Object.values(arch.connections).map((e) => ({ id: e.id, kind: 'connection' as const, label: displayName(e), aliases: [] })),
-      ...Object.values(arch.flows).map((f) => ({ id: f.id, kind: 'flow' as const, label: f.name || f.id, aliases: [] })),
-    ]
-    return all
-      .filter(
-        (h) =>
-          h.label.toLowerCase().includes(q) ||
-          h.id.toLowerCase().includes(q) ||
-          h.aliases.some((a) => a.toLowerCase().includes(q)),
-      )
-  }, [arch, query])
+  const hits = useMemo<SearchHit[]>(() => searchEntities(arch, query), [arch, query])
 
-  const pick = (h: Hit) => {
+  const pick = (h: SearchHit) => {
     if (h.kind === 'flow') onPickFlow(h.id)
     else onPick(h.id)
     setQuery('')
