@@ -6,8 +6,19 @@ import { collapsibleGroups, filterByFlow } from './graph'
 import { LAYOUTS, type LayoutKind } from './layout'
 import { ActionsContext, type Actions, type Selection } from './context'
 import { canExport, downloadExport, readEmbeddedPayload, type ExportPayload } from './exporter'
+import {
+  clearHistory,
+  createHistory,
+  historyShortcutAction,
+  invalidateScope,
+  pushCommand,
+  redoHistory,
+  undoHistory,
+  type CommandHistory,
+  type HistoryCommand,
+} from './history'
 import { fetchYamlFromUrl, getYamlUrlParam } from './urlLoader'
-import { Diagram, type FocusRequest } from './components/Diagram'
+import { Diagram, type DiagramHistoryHandle, type FocusRequest } from './components/Diagram'
 import { Sidebar } from './components/Sidebar'
 import { DiagnosticsPanel } from './components/DiagnosticsPanel'
 import { Search } from './components/Search'
@@ -71,6 +82,8 @@ export default function App() {
   const pasteSink = useRef<HTMLDivElement>(null)
   const downloadMenuRef = useRef<HTMLDivElement>(null)
   const manualLoadRef = useRef(false)
+  const commandHistoryRef = useRef<CommandHistory>(createHistory())
+  const diagramHistoryRef = useRef<DiagramHistoryHandle | null>(null)
   const [themeMode, setThemeMode] = useThemeMode()
 
   const result = useMemo(() => (loaded ? parseArchitecture(loaded.yaml) : null), [loaded])
@@ -108,10 +121,23 @@ export default function App() {
     setUrlLoading(false)
     setSelection(null)
     setHistory({ items: [], index: -1 })
+    commandHistoryRef.current = clearHistory(commandHistoryRef.current)
     setPerspectiveId(undefined)
     setCollapsed(new Set())
     setFlowId('')
     setFocus(null)
+  }, [])
+
+  const recordCommand = useCallback((command: HistoryCommand) => {
+    commandHistoryRef.current = pushCommand(commandHistoryRef.current, command)
+  }, [])
+
+  const applyCommand = useCallback((command: HistoryCommand, direction: 'undo' | 'redo') => {
+    switch (command.type) {
+      case 'canvas-geometry':
+        diagramHistoryRef.current?.applyGeometry(direction === 'undo' ? command.before : command.after)
+        break
+    }
   }, [])
 
   const loadText = useCallback(
@@ -307,6 +333,45 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [activeFlow])
+
+  // View/layout switches discard canvas-scoped geometry commands while preserving future document-level edits.
+  useEffect(() => {
+    commandHistoryRef.current = invalidateScope(commandHistoryRef.current, 'canvas')
+  }, [viewArch, effectivePerspectiveId, layout, activeFlow, collapsed])
+
+  // Global Undo/Redo shortcuts; yield to native browser undo inside editable inputs.
+  useEffect(() => {
+    if (!arch) return
+    const isEditable = (t: EventTarget | null) => {
+      const el = t as HTMLElement | null
+      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const action = historyShortcutAction(e)
+      if (!action) return
+      if (isEditable(e.target) && e.target !== pasteSink.current) return
+      if (diagramHistoryRef.current?.isDragging()) {
+        if (action !== 'undo') return
+        e.preventDefault()
+        const finished = diagramHistoryRef.current.finishActiveDrag()
+        if (finished) {
+          commandHistoryRef.current = pushCommand(commandHistoryRef.current, finished)
+        }
+        const res = undoHistory(commandHistoryRef.current)
+        if (!res.command) return
+        commandHistoryRef.current = res.history
+        applyCommand(res.command, 'undo')
+        return
+      }
+      e.preventDefault()
+      const res = action === 'undo' ? undoHistory(commandHistoryRef.current) : redoHistory(commandHistoryRef.current)
+      if (!res.command) return
+      commandHistoryRef.current = res.history
+      applyCommand(res.command, action)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [arch, applyCommand])
 
   // In the regular view, Escape closes the sidebar by clearing the selection.
   useEffect(() => {
@@ -655,6 +720,8 @@ export default function App() {
                   stepIndex={stepIndex}
                   onSelect={select}
                   onCloseFlow={() => chooseFlow('')}
+                  onRecordCommand={recordCommand}
+                  historyHandleRef={diagramHistoryRef}
                 />
               </ReactFlowProvider>
               {selection && (

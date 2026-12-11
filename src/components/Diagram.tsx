@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   Background,
   ControlButton,
@@ -17,6 +17,14 @@ import type { Architecture } from '../model'
 import { displayName, type Flow } from '../model'
 import { projectGraph } from '../graph'
 import { COLLAPSED_SIZE, CONTAINER_PADDING, GRID_SIZE, computeLayout, containerTopPadding, type LayoutKind } from '../layout'
+import {
+  applyNodeGeometry,
+  captureNodeGeometry,
+  diffNodeGeometry,
+  type CanvasGeometryCommand,
+  type HistoryCommand,
+  type NodeGeometryMap,
+} from '../history'
 import type { Selection } from '../context'
 import { ComponentNode, ContainerNode, type ComponentData, type ContainerData } from './nodes'
 import { FloatingEdge, type EdgeLinkDirection, type FloatingEdgeData } from './FloatingEdge'
@@ -55,6 +63,12 @@ export interface FocusRequest {
   onlyIfHidden?: boolean
 }
 
+export interface DiagramHistoryHandle {
+  applyGeometry: (geometry: NodeGeometryMap) => void
+  isDragging: () => boolean
+  finishActiveDrag: () => CanvasGeometryCommand | null
+}
+
 interface Props {
   arch: Architecture
   perspectiveId?: string
@@ -66,6 +80,8 @@ interface Props {
   stepIndex?: number
   onSelect: (s: Selection | null) => void
   onCloseFlow?: () => void
+  onRecordCommand?: (command: HistoryCommand) => void
+  historyHandleRef?: RefObject<DiagramHistoryHandle | null>
 }
 
 // React Flow 13 reads a numeric padding as pixels, so use a string for a screen-relative margin.
@@ -128,7 +144,20 @@ export function edgeLinkDirection(
   return undefined
 }
 
-export function Diagram({ arch, perspectiveId, collapsed, layout, selection, focus, flow, stepIndex, onSelect, onCloseFlow }: Props) {
+export function Diagram({
+  arch,
+  perspectiveId,
+  collapsed,
+  layout,
+  selection,
+  focus,
+  flow,
+  stepIndex,
+  onSelect,
+  onCloseFlow,
+  onRecordCommand,
+  historyHandleRef,
+}: Props) {
   const { fitView, setViewport, getViewport, getInternalNode, getNodes, getNodesBounds } = useReactFlow()
   const store = useReactFlowStoreApi()
   // Dismiss React Flow's post-selection bounding box so it does not linger or block clicks on individual selected nodes.
@@ -192,7 +221,82 @@ export function Diagram({ arch, perspectiveId, collapsed, layout, selection, foc
   const runId = useRef(0)
   const nodesRef = useRef<FlowNode[]>([])
   nodesRef.current = nodes
-  const prevRun = useRef<{ arch: unknown; perspectiveId?: string; layout: LayoutKind; collapsed: ReadonlySet<string> } | null>(null)
+  const animateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const dragActiveRef = useRef(false)
+  const dragBeforeRef = useRef<NodeGeometryMap | null>(null)
+  const dragLabelRef = useRef('Move')
+  const [dragStopTick, setDragStopTick] = useState(0)
+  const prevRun = useRef<{
+    arch: unknown
+    perspectiveId?: string
+    layout: LayoutKind
+    collapsed: ReadonlySet<string>
+    flow?: Flow
+    rerunKey: number
+  } | null>(null)
+
+  useEffect(() => {
+    if (!historyHandleRef) return
+    historyHandleRef.current = {
+      applyGeometry: (geometry) => {
+        if (animateTimerRef.current) {
+          clearTimeout(animateTimerRef.current)
+          animateTimerRef.current = null
+        }
+        setAnimate(false)
+        setNodes((all) => applyNodeGeometry(all, geometry))
+      },
+      isDragging: () => dragActiveRef.current,
+      finishActiveDrag: () => {
+        if (!dragActiveRef.current) return null
+        const before = dragBeforeRef.current
+        const label = dragLabelRef.current
+        dragActiveRef.current = false
+        dragBeforeRef.current = null
+        // End d3-drag immediately (e.g. during macOS three-finger-drag release delay) so a delayed OS mouseup cannot re-apply the drag.
+        // Dispatch on a DOM Node (not window) so XYDrag's `domNode.contains(event.target)` succeeds as the event bubbles to window.
+        ;(diagramRef.current ?? document.body).dispatchEvent(
+          new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }),
+        )
+        if (!before) return null
+        const diff = diffNodeGeometry(before, captureNodeGeometry(nodesRef.current))
+        if (!diff) return null
+        return {
+          type: 'canvas-geometry',
+          scope: 'canvas',
+          label,
+          before: diff.before,
+          after: diff.after,
+        }
+      },
+    }
+    return () => {
+      historyHandleRef.current = null
+    }
+  }, [historyHandleRef, setNodes])
+
+  useEffect(() => {
+    return () => {
+      if (animateTimerRef.current) clearTimeout(animateTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (dragStopTick === 0) return
+    const before = dragBeforeRef.current
+    dragBeforeRef.current = null
+    if (!before || !onRecordCommand) return
+    const diff = diffNodeGeometry(before, captureNodeGeometry(nodesRef.current))
+    if (diff) {
+      onRecordCommand({
+        type: 'canvas-geometry',
+        scope: 'canvas',
+        label: dragLabelRef.current,
+        before: diff.before,
+        after: diff.after,
+      })
+    }
+  }, [dragStopTick, onRecordCommand])
 
   useEffect(() => {
     fitAllNext.current = true
@@ -254,7 +358,18 @@ export function Diagram({ arch, perspectiveId, collapsed, layout, selection, foc
   useEffect(() => {
     const id = ++runId.current
     const prev = prevRun.current
-    prevRun.current = { arch, perspectiveId, layout, collapsed }
+    prevRun.current = { arch, perspectiveId, layout, collapsed, flow, rerunKey }
+    dragActiveRef.current = false
+    dragBeforeRef.current = null
+    const isRerun =
+      !!prev &&
+      prev.arch === arch &&
+      prev.perspectiveId === perspectiveId &&
+      prev.layout === layout &&
+      prev.collapsed === collapsed &&
+      prev.flow === flow &&
+      prev.rerunKey !== rerunKey
+    const rerunBefore = isRerun ? captureNodeGeometry(nodesRef.current) : null
     // Collapsing only: keep existing positions instead of re-running the layout.
     const onlyCollapsed =
       prev &&
@@ -352,6 +467,18 @@ export function Diagram({ arch, perspectiveId, collapsed, layout, selection, foc
         setAnimate(true)
         setNodes(fNodes)
         setEdges(fEdges)
+        if (rerunBefore && onRecordCommand) {
+          const diff = diffNodeGeometry(rerunBefore, captureNodeGeometry(fNodes))
+          if (diff) {
+            onRecordCommand({
+              type: 'canvas-geometry',
+              scope: 'canvas',
+              label: 'Reset layout',
+              before: diff.before,
+              after: diff.after,
+            })
+          }
+        }
         layoutPending.current = false
         setTimeout(() => {
           if (id !== runId.current) return
@@ -363,13 +490,17 @@ export function Diagram({ arch, perspectiveId, collapsed, layout, selection, foc
           }
           focusRef.current = null
         }, 60)
-        setTimeout(() => setAnimate(false), 700)
+        if (animateTimerRef.current) clearTimeout(animateTimerRef.current)
+        animateTimerRef.current = setTimeout(() => {
+          animateTimerRef.current = null
+          setAnimate(false)
+        }, 700)
       })
       .catch((err) => {
         console.error('Layout failed', err)
         layoutPending.current = false
       })
-  }, [graph, layout, arch, perspectiveId, collapsed, flow, rerunKey, fitView, applyFocus, setNodes, setEdges])
+  }, [graph, layout, arch, perspectiveId, collapsed, flow, rerunKey, fitView, applyFocus, setNodes, setEdges, onRecordCommand])
 
   useEffect(() => {
     if (!focus) return
@@ -520,39 +651,52 @@ export function Diagram({ arch, perspectiveId, collapsed, layout, selection, foc
   }
 
   const fitContainer = useCallback(
-    (id: string) =>
-      setNodes((all) => {
-        const box = (n: FlowNode) => ({
-          x: n.position.x,
-          y: n.position.y,
-          w: n.measured?.width ?? n.width ?? 0,
-          h: n.measured?.height ?? n.height ?? 0,
-        })
-        const kids = all.filter((n) => n.parentId === id).map(box)
-        if (!kids.length) return all
-        const minX = Math.min(...kids.map((k) => k.x))
-        const minY = Math.min(...kids.map((k) => k.y))
-        const maxX = Math.max(...kids.map((k) => k.x + k.w))
-        const maxY = Math.max(...kids.map((k) => k.y + k.h))
-        const dx = CONTAINER_PADDING.left - minX
-        const width = maxX - minX + CONTAINER_PADDING.left + CONTAINER_PADDING.right
-        const data = all.find((n) => n.id === id)?.data as ContainerData
-        const top = containerTopPadding(data.label, width, data.memberCount)
-        const dy = top - minY
-        return all.map((n) => {
-          if (n.id === id) {
-            return {
-              ...n,
-              position: { x: n.position.x - dx, y: n.position.y - dy },
-              width,
-              height: maxY - minY + top + CONTAINER_PADDING.bottom,
-              measured: undefined,
-            }
+    (id: string) => {
+      const all = nodesRef.current
+      const box = (n: FlowNode) => ({
+        x: n.position.x,
+        y: n.position.y,
+        w: n.measured?.width ?? n.width ?? 0,
+        h: n.measured?.height ?? n.height ?? 0,
+      })
+      const kids = all.filter((n) => n.parentId === id).map(box)
+      if (!kids.length) return
+      const minX = Math.min(...kids.map((k) => k.x))
+      const minY = Math.min(...kids.map((k) => k.y))
+      const maxX = Math.max(...kids.map((k) => k.x + k.w))
+      const maxY = Math.max(...kids.map((k) => k.y + k.h))
+      const dx = CONTAINER_PADDING.left - minX
+      const width = maxX - minX + CONTAINER_PADDING.left + CONTAINER_PADDING.right
+      const data = all.find((n) => n.id === id)?.data as ContainerData
+      const top = containerTopPadding(data.label, width, data.memberCount)
+      const dy = top - minY
+      const next = all.map((n) => {
+        if (n.id === id) {
+          return {
+            ...n,
+            position: { x: n.position.x - dx, y: n.position.y - dy },
+            width,
+            height: maxY - minY + top + CONTAINER_PADDING.bottom,
+            measured: undefined,
           }
-          return n.parentId === id ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n
-        })
-      }),
-    [setNodes],
+        }
+        return n.parentId === id ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n
+      })
+      setNodes(next)
+      if (onRecordCommand) {
+        const diff = diffNodeGeometry(captureNodeGeometry(all), captureNodeGeometry(next))
+        if (diff) {
+          onRecordCommand({
+            type: 'canvas-geometry',
+            scope: 'canvas',
+            label: `Fit ${data.label}`,
+            before: diff.before,
+            after: diff.after,
+          })
+        }
+      }
+    },
+    [setNodes, onRecordCommand],
   )
 
   return (
@@ -564,6 +708,16 @@ export function Diagram({ arch, perspectiveId, collapsed, layout, selection, foc
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
+        onNodeDragStart={(_, node, draggedNodes) => {
+          dragActiveRef.current = true
+          dragBeforeRef.current = captureNodeGeometry(nodesRef.current)
+          const label = (node.data as ComponentData | ContainerData).label
+          dragLabelRef.current = draggedNodes.length > 1 ? `Move ${draggedNodes.length} items` : `Move ${label}`
+        }}
+        onNodeDragStop={() => {
+          dragActiveRef.current = false
+          if (dragBeforeRef.current) setDragStopTick((t) => t + 1)
+        }}
         onNodeDoubleClick={(_, n) => n.type === 'container' && fitContainer(n.id)}
         onNodeClick={(ev, n) => {
           // The second click of a double-click must not toggle again, or it would undo the first and interfere with the double-click action.
