@@ -12,10 +12,10 @@ export interface SearchHit {
 }
 
 const KIND_ORDER: Record<SearchHit['kind'], number> = {
-  group: 0,
-  component: 1,
-  connection: 2,
-  flow: 3,
+  component: 0,
+  connection: 1,
+  flow: 2,
+  group: 3,
 }
 
 const KIND_LABEL: Record<string, string> = {

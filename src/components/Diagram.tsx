@@ -16,7 +16,7 @@ import { toPng } from 'html-to-image'
 import type { Architecture } from '../model'
 import { displayName, type Flow } from '../model'
 import { projectGraph } from '../graph'
-import { COLLAPSED_SIZE, CONTAINER_PADDING, computeLayout, containerTopPadding, type LayoutKind } from '../layout'
+import { COLLAPSED_SIZE, CONTAINER_PADDING, GRID_SIZE, computeLayout, containerTopPadding, type LayoutKind } from '../layout'
 import type { Selection } from '../context'
 import { ComponentNode, ContainerNode, type ComponentData, type ContainerData } from './nodes'
 import { FloatingEdge, type EdgeLinkDirection, type FloatingEdgeData } from './FloatingEdge'
@@ -46,6 +46,7 @@ function saveFlag(key: string, on: boolean) {
 
 const nodeTypes = { component: ComponentNode, container: ContainerNode }
 const edgeTypes = { floating: FloatingEdge }
+const SNAP_GRID: [number, number] = [GRID_SIZE, GRID_SIZE]
 
 export interface FocusRequest {
   ids: string[]
@@ -602,12 +603,13 @@ export function Diagram({ arch, perspectiveId, collapsed, layout, selection, foc
         zIndexMode="manual"
         multiSelectionKeyCode={['Meta', 'Control', 'Shift']}
         selectionKeyCode="Shift"
-        snapToGrid={showGrid}        snapGrid={[15, 15]}
+        snapToGrid={showGrid}
+        snapGrid={SNAP_GRID}
         minZoom={0.1}
         maxZoom={2}
         proOptions={{ hideAttribution: true }}
       >
-        {showGrid && <Background gap={15} />}
+        {showGrid && <Background gap={GRID_SIZE} />}
         {showGrid && arch.document && (
           <div className="diagram-doc-info">
             <div className="diagram-doc-name">{arch.document.name}</div>

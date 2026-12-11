@@ -105,4 +105,17 @@ describe('searchEntities', () => {
     expect(searchEntities(arch, '""')).toEqual([])
     expect(searchEntities(arch, '"')).toEqual([])
   })
+
+  it('orders results as component, connection, flow, then group', () => {
+    const arch = makeArch()
+    arch.groups['core-order'] = { id: 'core-order', name: 'Order Group', perspectiveId: 'logical', technology: [], members: [], children: [], sources: [], artifacts: [] }
+    arch.connections['order-conn'] = { id: 'order-conn', name: 'Order Connection', from: 'orders-svc', to: 'link-db', sources: [], artifacts: [] }
+    expect(searchEntities(arch, 'order').map((h) => h.kind)).toEqual([
+      'component',
+      'connection',
+      'connection',
+      'flow',
+      'group',
+    ])
+  })
 })

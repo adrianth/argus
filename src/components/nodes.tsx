@@ -135,7 +135,7 @@ export function ContainerNode({ id, data, selected }: NodeProps<Node<ContainerDa
         <span className="node-title" title={data.label}>
           {data.label}
         </span>
-        <span className="badge">{data.memberCount}</span>
+        {data.collapsed && <span className="badge">{data.memberCount}</span>}
       </div>
     </div>
   )

@@ -20,10 +20,21 @@ export interface Box {
   height: number
 }
 
+export const GRID_SIZE = 15
+
 export const COMPONENT_SIZE = { width: 196, height: 64 }
 export const COLLAPSED_SIZE = { width: 228, height: 72 }
 export const EMPTY_CONTAINER_SIZE = { width: 220, height: 96 }
-export const CONTAINER_PADDING = { top: 48, left: 20, bottom: 20, right: 20 }
+export const CONTAINER_PADDING = { top: 45, left: 15, bottom: 15, right: 15 }
+
+/** Rounds a coordinate to the nearest grid mark (avoiding -0). */
+export function snapToGrid(value: number, grid = GRID_SIZE): number {
+  return Math.round(value / grid) * grid || 0
+}
+
+function snapUpToGrid(value: number, grid = GRID_SIZE): number {
+  return Math.ceil(value / grid) * grid || 0
+}
 
 const TITLE_LINE_HEIGHT = 24
 const TITLE_FONT = '600 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
@@ -50,7 +61,7 @@ export function containerTopPadding(label: string, width: number, memberCount: n
   // Header is a flex row of [chevron] title [badge]: minus borders, header padding, and the gap before the badge.
   const available = width - 3 - 24 - chevron - 8 - badge
   const oneLine = textWidth(label, TITLE_FONT) <= available - TITLE_FIT_SLACK
-  return CONTAINER_PADDING.top + (oneLine ? 0 : TITLE_LINE_HEIGHT)
+  return snapUpToGrid(CONTAINER_PADDING.top + (oneLine ? 0 : TITLE_LINE_HEIGHT))
 }
 
 const elk = new ELK()
@@ -188,7 +199,12 @@ export async function computeLayout(
   // Header height depends on the container widths chosen above, so only wrapped titles need another pass.
   const tops = wrappedHeaderTops(nodes, result)
   if (tops.size) result = await elk.layout(buildElkGraph(nodes, edges, used, tops))
-  if (kind !== 'layered-down' && kind !== 'layered-right') separateOverlaps(result.children ?? [])
+  snapContainerChildren(result, tops)
+  if (used !== 'layered-down' && used !== 'layered-right') separateOverlaps(result.children ?? [])
+  for (const child of result.children ?? []) {
+    child.x = snapToGrid(child.x ?? 0)
+    child.y = snapToGrid(child.y ?? 0)
+  }
   const boxes = new Map<string, Box>()
   const walk = (n: ElkNode) => {
     for (const c of n.children ?? []) {
@@ -198,6 +214,39 @@ export async function computeLayout(
   }
   walk(result)
   return boxes
+}
+
+/**
+ * Snaps every descendant node's relative (x, y) to the grid bottom-up, shifting children if needed
+ * to preserve container padding and expanding container bounds to enclose the snapped children.
+ */
+function snapContainerChildren(node: ElkNode, tops: Map<string, number>) {
+  for (const child of node.children ?? []) {
+    if (child.children?.length) snapContainerChildren(child, tops)
+  }
+  if (!node.children?.length || node.id === '__root__') return
+
+  const topPad = tops.get(node.id) ?? CONTAINER_PADDING.top
+  for (const child of node.children) {
+    child.x = snapToGrid(child.x ?? 0)
+    child.y = snapToGrid(child.y ?? 0)
+  }
+
+  const minX = Math.min(...node.children.map((c) => c.x ?? 0))
+  const minY = Math.min(...node.children.map((c) => c.y ?? 0))
+  const shiftX = Math.max(0, CONTAINER_PADDING.left - minX)
+  const shiftY = Math.max(0, topPad - minY)
+  if (shiftX || shiftY) {
+    for (const child of node.children) {
+      child.x = (child.x ?? 0) + shiftX
+      child.y = (child.y ?? 0) + shiftY
+    }
+  }
+
+  const maxRight = Math.max(...node.children.map((c) => (c.x ?? 0) + (c.width ?? 0)))
+  const maxBottom = Math.max(...node.children.map((c) => (c.y ?? 0) + (c.height ?? 0)))
+  node.width = Math.max(node.width ?? 0, maxRight + CONTAINER_PADDING.right)
+  node.height = Math.max(node.height ?? 0, maxBottom + CONTAINER_PADDING.bottom)
 }
 
 /** Pushes overlapping top-level nodes apart; ELK's force, stress and radial ignore node sizes. */
