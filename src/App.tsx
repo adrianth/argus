@@ -18,6 +18,7 @@ import {
   type HistoryCommand,
 } from './history'
 import { fetchYamlFromUrl, getYamlUrlParam } from './urlLoader'
+import { parseYamlMessage } from './messageLoader'
 import { isCopyShortcut, isEditableTarget, isPasteShortcut } from './clipboard'
 import { Diagram, type DiagramHistoryHandle, type FocusRequest } from './components/Diagram'
 import { Sidebar } from './components/Sidebar'
@@ -397,6 +398,18 @@ export default function App() {
       window.removeEventListener('drop', prevent)
     }
   }, [])
+
+  // Lets another page or frame load YAML via window.postMessage({ type: 'argus:load-yaml', yaml, fileName? }).
+  useEffect(() => {
+    if (embedded) return
+    const onMessage = (e: MessageEvent) => {
+      const loadedYaml = parseYamlMessage(e.data)
+      if (!loadedYaml) return
+      loadText(loadedYaml.fileName, loadedYaml.yaml)
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [embedded, loadText])
 
   // Lets the user paste YAML with Ctrl/Cmd+V as long as no form field is focused.
   // Browsers only dispatch `paste` to editable targets in some cases (e.g. Safari/Firefox on a plain page),
