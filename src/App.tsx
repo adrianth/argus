@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
 import { parseArchitecture } from './parse'
 import { defaultPerspectiveId, displayName, type Flow } from './model'
-import { collapsibleGroups, filterByFlow } from './graph'
+import { collapsibleGroups, filterByFlow, resolveNavigationTarget } from './graph'
 import { LAYOUTS, type LayoutKind } from './layout'
 import { ActionsContext, type Actions, type Selection } from './context'
 import { canExport, downloadExport, readEmbeddedPayload, type ExportPayload } from './exporter'
@@ -18,6 +18,7 @@ import {
   type HistoryCommand,
 } from './history'
 import { fetchYamlFromUrl, getYamlUrlParam } from './urlLoader'
+import { isCopyShortcut, isEditableTarget, isPasteShortcut } from './clipboard'
 import { Diagram, type DiagramHistoryHandle, type FocusRequest } from './components/Diagram'
 import { Sidebar } from './components/Sidebar'
 import { DiagnosticsPanel } from './components/DiagnosticsPanel'
@@ -219,67 +220,41 @@ export default function App() {
 
   // Selects an entity from anywhere in the UI, revealing it if it is hidden in a collapsed group.
   const navigate = useCallback(
-    (id: string, { record = true, onlyIfHidden = false }: { record?: boolean; onlyIfHidden?: boolean } = {}) => {
+    (
+      id: string,
+      {
+        record = true,
+        onlyIfHidden = false,
+        zoomToReadable = false,
+      }: { record?: boolean; onlyIfHidden?: boolean; zoomToReadable?: boolean } = {},
+    ) => {
       if (!arch) return
-      let targetPerspective = effectivePerspectiveId
-      let ids = [id]
-      const expandAncestors = (groupId: string, includeSelf: boolean) => {
-        const toExpand: string[] = []
-        for (let cur: string | undefined = includeSelf ? groupId : arch.groups[groupId]?.parentId; cur; cur = arch.groups[cur]?.parentId) {
-          if (collapsed.has(cur)) toExpand.push(cur)
-        }
-        if (toExpand.length > 0) {
-          setCollapsed((prev) => {
-            const next = new Set(prev)
-            for (const g of toExpand) next.delete(g)
-            return next
-          })
-        }
+      const plan = resolveNavigationTarget(arch, id, {
+        perspectiveId: effectivePerspectiveId,
+        collapsed,
+        viewArch: viewArch ?? undefined,
+        hasActiveFlow: !!activeFlow,
+        zoomToReadable,
+      })
+      if (plan.exitFlow) {
+        setFlowId('')
+        setStepIndex(0)
       }
-      const conn = arch.connections[id]
-      if (conn) {
-        if (conn.fromGroup && arch.groups[conn.fromGroup] && arch.groups[conn.fromGroup].perspectiveId !== targetPerspective) {
-          targetPerspective = arch.groups[conn.fromGroup].perspectiveId
-          setPerspectiveId(targetPerspective)
-        } else if (conn.toGroup && arch.groups[conn.toGroup] && arch.groups[conn.toGroup].perspectiveId !== targetPerspective) {
-          targetPerspective = arch.groups[conn.toGroup].perspectiveId
-          setPerspectiveId(targetPerspective)
-        }
-        const visible = (x: string) => {
-          if (x in arch.groups) {
-            let highest = x
-            for (let cur: string | undefined = x; cur; cur = arch.groups[cur]?.parentId) {
-              if (collapsed.has(cur)) highest = cur
-            }
-            return highest
-          }
-          const groups = Object.values(arch.groups).filter((g) => g.perspectiveId === targetPerspective && g.members.includes(x))
-          if (groups.length === 0) return x
-          const gid = groups[0].id
-          let highest = groups.length > 1 ? `${x}::${gid}` : x
-          for (let cur: string | undefined = gid; cur; cur = arch.groups[cur]?.parentId) {
-            if (collapsed.has(cur)) highest = cur
-          }
-          return highest
-        }
-        ids = [conn.from, conn.to].filter((x): x is string => !!x).map(visible)
-      } else if (arch.groups[id]) {
-        const g = arch.groups[id]
-        if (g.perspectiveId !== targetPerspective) {
-          targetPerspective = g.perspectiveId
-          setPerspectiveId(targetPerspective)
-        }
-        expandAncestors(id, false)
-      } else {
-        const groups = Object.values(arch.groups).filter((g) => g.perspectiveId === targetPerspective && g.members.includes(id))
-        for (const g of groups) expandAncestors(g.id, true)
-        if (groups.length > 1) ids = groups.map((g) => `${id}::${g.id}`)
+      if (plan.perspectiveId !== undefined) {
+        setPerspectiveId(plan.perspectiveId)
+      }
+      if (plan.expandGroups.length > 0) {
+        setCollapsed((prev) => {
+          const next = new Set(prev)
+          for (const g of plan.expandGroups) next.delete(g)
+          return next
+        })
       }
       if (record) select({ type: 'entity', id })
       else setSelection({ type: 'entity', id })
-      setFocus((f) => ({ ids, nonce: (f?.nonce ?? 0) + 1, onlyIfHidden }))
+      setFocus((f) => ({ ids: plan.ids, nonce: (f?.nonce ?? 0) + 1, onlyIfHidden, zoomToReadable }))
     },
-    [arch, collapsed, effectivePerspectiveId, select],
+    [arch, viewArch, activeFlow, collapsed, effectivePerspectiveId, select],
   )
 
   const step = (delta: -1 | 1) => {
@@ -451,17 +426,13 @@ export default function App() {
 
   useEffect(() => {
     if (embedded) return
-    const isEditable = (t: EventTarget | null) => {
-      const el = t as HTMLElement | null
-      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
-    }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'v') return
-      if (isEditable(e.target)) return
+      if (!isPasteShortcut(e)) return
+      if (isEditableTarget(e.target as HTMLElement | null)) return
       pasteSink.current?.focus()
     }
     const onPaste = (e: ClipboardEvent) => {
-      if (isEditable(e.target) && e.target !== pasteSink.current) return
+      if (isEditableTarget(e.target as HTMLElement | null) && e.target !== pasteSink.current) return
       const text = e.clipboardData?.getData('text/plain')
       if (!text?.trim()) return
       e.preventDefault()
@@ -474,6 +445,23 @@ export default function App() {
       window.removeEventListener('paste', onPaste)
     }
   }, [embedded, loadText])
+
+  // Lets the user copy the current YAML with Ctrl/Cmd+C when no editable field or text is selected.
+  useEffect(() => {
+    const yaml = loaded?.yaml
+    if (!yaml) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!isCopyShortcut(e)) return
+      if (isEditableTarget(e.target as HTMLElement | null)) return
+      if (window.getSelection()?.toString()) return
+      e.preventDefault()
+      void navigator.clipboard?.writeText(yaml).catch(() => {
+        window.alert('Could not copy to the clipboard. Your browser may require permission.')
+      })
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [loaded?.yaml])
 
   useEffect(() => {
     if (!downloadOpen) return
@@ -546,7 +534,7 @@ export default function App() {
           </div>
           {arch && (
             <>
-              <Search arch={arch} onPick={navigate} onPickFlow={chooseFlow} />
+              <Search arch={arch} onPick={(id) => navigate(id, { zoomToReadable: true })} onPickFlow={chooseFlow} />
               <label className="control">
                 Layout
                 <select value={layout} onChange={(e) => changeLayout(e.target.value as LayoutKind)}>

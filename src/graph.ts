@@ -76,14 +76,7 @@ export function projectGraph(
   const hasContents = (groupId: string) =>
     (subtreeCounts.get(groupId) ?? 0) > 0 || (arch.groups[groupId]?.children.length ?? 0) > 0
   const isCollapsed = (groupId: string) => collapsed.has(groupId) && hasContents(groupId)
-
-  const highestCollapsedAncestor = (groupId: string): string | undefined => {
-    let highest: string | undefined
-    for (let cur: string | undefined = groupId; cur; cur = arch.groups[cur]?.parentId) {
-      if (isCollapsed(cur)) highest = cur
-    }
-    return highest
-  }
+  const highestCollapsedAncestor = (groupId: string) => highestCollapsedGroup(arch.groups, groupId, isCollapsed)
 
   const hasCollapsedStrictAncestor = (groupId: string): boolean => {
     for (let cur = arch.groups[groupId]?.parentId; cur; cur = arch.groups[cur]?.parentId) {
@@ -152,13 +145,6 @@ export function projectGraph(
     return parent ? (highestCollapsedAncestor(parent) ?? nodeId) : nodeId
   }
 
-  const isDescendantOrSelf = (groupId: string, ancestorId: string): boolean => {
-    for (let cur: string | undefined = groupId; cur; cur = arch.groups[cur]?.parentId) {
-      if (cur === ancestorId) return true
-    }
-    return false
-  }
-
   const groupChain = (nodeId: string): string[] => {
     const start = nodeId in arch.groups ? nodeId : placementParent.get(nodeId)
     const chain: string[] = []
@@ -182,7 +168,7 @@ export function projectGraph(
     if (!scopeGroup) return list
     return list.filter((pid) => {
       const g = placementParent.get(pid)
-      return g ? isDescendantOrSelf(g, scopeGroup) : false
+      return g ? isGroupDescendantOrSelf(arch.groups, g, scopeGroup) : false
     })
   }
 
@@ -252,6 +238,25 @@ const sharedValue = <T>(values: (T | undefined)[]): T | undefined => {
   return distinct.size === 1 ? values[0] : undefined
 }
 
+function isGroupDescendantOrSelf(groups: Architecture['groups'], groupId: string, ancestorId: string): boolean {
+  for (let cur: string | undefined = groupId; cur; cur = groups[cur]?.parentId) {
+    if (cur === ancestorId) return true
+  }
+  return false
+}
+
+function highestCollapsedGroup(
+  groups: Architecture['groups'],
+  groupId: string,
+  isCollapsed: (id: string) => boolean,
+): string | undefined {
+  let highest: string | undefined
+  for (let cur: string | undefined = groupId; cur; cur = groups[cur]?.parentId) {
+    if (isCollapsed(cur)) highest = cur
+  }
+  return highest
+}
+
 /** Ids of groups in the active perspective that have at least one member or child group. */
 export function collapsibleGroups(arch: Architecture, perspectiveId?: string): string[] {
   const activeId = perspectiveId === undefined ? defaultPerspectiveId(arch) : perspectiveId
@@ -300,3 +305,156 @@ export function filterByFlow(arch: Architecture, flow: Flow): Architecture {
   }
   return { ...arch, connections, components, groups }
 }
+
+export interface NavigationPlan {
+  ids: string[]
+  expandGroups: string[]
+  perspectiveId?: string
+  exitFlow: boolean
+}
+
+/**
+ * Resolves the perspective switch, flow exit, collapsed groups to expand, and canvas node IDs
+ * to focus when navigating to an entity.
+ */
+export function resolveNavigationTarget(
+  arch: Architecture,
+  id: string,
+  {
+    perspectiveId,
+    collapsed,
+    viewArch,
+    hasActiveFlow = false,
+    zoomToReadable = false,
+  }: {
+    perspectiveId: string
+    collapsed: ReadonlySet<string>
+    viewArch?: Architecture
+    hasActiveFlow?: boolean
+    zoomToReadable?: boolean
+  },
+): NavigationPlan {
+  const inViewArch = viewArch ? id in viewArch.components || id in viewArch.groups || id in viewArch.connections : true
+  const exitFlow = zoomToReadable && hasActiveFlow && !inViewArch
+  const targetArch = exitFlow || !viewArch ? arch : viewArch
+
+  let targetPerspective = perspectiveId
+  let nextPerspectiveId: string | undefined
+  const setTargetPerspective = (pId: string) => {
+    if (pId === targetPerspective) return false
+    targetPerspective = pId
+    nextPerspectiveId = pId
+    return true
+  }
+  const switchPerspectiveForGroup = (groupId?: string): boolean => {
+    const g = groupId ? targetArch.groups[groupId] : undefined
+    return g ? setTargetPerspective(g.perspectiveId) : false
+  }
+
+  const expandSet = new Set<string>()
+  const queueAncestors = (groupId: string, includeSelf: boolean) => {
+    for (
+      let cur: string | undefined = includeSelf ? groupId : targetArch.groups[groupId]?.parentId;
+      cur;
+      cur = targetArch.groups[cur]?.parentId
+    ) {
+      if (collapsed.has(cur)) expandSet.add(cur)
+    }
+  }
+  const isCollapsed = (groupId: string) => collapsed.has(groupId)
+  const groupsForComponentIn = (componentId: string, pId: string) =>
+    Object.values(targetArch.groups).filter((g) => g.perspectiveId === pId && g.members.includes(componentId))
+  const groupsForComponent = (componentId: string) => groupsForComponentIn(componentId, targetPerspective)
+
+  const isComponentVisibleIn = (componentId: string, pId: string): boolean => {
+    const comp = targetArch.components[componentId]
+    if (!comp) return false
+    const p = pId ? targetArch.perspectives[pId] : undefined
+    if (!p) return true
+    if (comp.perspectives && !comp.perspectives.includes(p.id)) return false
+    if (p.includeUngrouped === false && groupsForComponentIn(componentId, p.id).length === 0) return false
+    return true
+  }
+
+  const isEndpointVisibleIn = (entityId: string, pId: string): boolean =>
+    entityId in targetArch.groups ? targetArch.groups[entityId].perspectiveId === pId : isComponentVisibleIn(entityId, pId)
+
+  const isConnectionVisibleIn = (conn: Architecture['connections'][string], pId: string): boolean => {
+    if (conn.fromGroup && targetArch.groups[conn.fromGroup]?.perspectiveId !== pId) return false
+    if (conn.toGroup && targetArch.groups[conn.toGroup]?.perspectiveId !== pId) return false
+    if (conn.from && !isEndpointVisibleIn(conn.from, pId)) return false
+    if (conn.to && !isEndpointVisibleIn(conn.to, pId)) return false
+    return true
+  }
+
+  const findPerspectiveForComponent = (componentId: string): string => {
+    const perspectives = Object.values(targetArch.perspectives)
+    const grouped = perspectives.find((p) => isComponentVisibleIn(componentId, p.id) && groupsForComponentIn(componentId, p.id).length > 0)
+    if (grouped) return grouped.id
+    const visible = perspectives.find((p) => isComponentVisibleIn(componentId, p.id))
+    return visible ? visible.id : ''
+  }
+
+  let ids = [id]
+  const conn = targetArch.connections[id] ?? arch.connections[id]
+  if (conn) {
+    if (!isConnectionVisibleIn(conn, targetPerspective)) {
+      if (
+        !switchPerspectiveForGroup(conn.fromGroup) &&
+        !switchPerspectiveForGroup(conn.toGroup) &&
+        !switchPerspectiveForGroup(conn.from) &&
+        !switchPerspectiveForGroup(conn.to)
+      ) {
+        const match = Object.values(targetArch.perspectives).find((p) => isConnectionVisibleIn(conn, p.id))
+        if (match) setTargetPerspective(match.id)
+        else if (isConnectionVisibleIn(conn, '')) setTargetPerspective('')
+      }
+    }
+    const resolveEndpoint = (x: string, scopeGroup?: string): string => {
+      if (x in targetArch.groups) {
+        if (zoomToReadable) {
+          queueAncestors(x, false)
+          return x
+        }
+        return highestCollapsedGroup(targetArch.groups, x, isCollapsed) ?? x
+      }
+      const groups = groupsForComponent(x)
+      if (groups.length === 0) return x
+      const chosen = (scopeGroup && groups.find((g) => isGroupDescendantOrSelf(targetArch.groups, g.id, scopeGroup))) || groups[0]
+      const nodeId = groups.length > 1 ? `${x}::${chosen.id}` : x
+      if (zoomToReadable) {
+        queueAncestors(chosen.id, true)
+        return nodeId
+      }
+      return highestCollapsedGroup(targetArch.groups, chosen.id, isCollapsed) ?? nodeId
+    }
+    const resolved = [
+      conn.from ? resolveEndpoint(conn.from, conn.fromGroup) : undefined,
+      conn.to ? resolveEndpoint(conn.to, conn.toGroup) : undefined,
+    ].filter((x): x is string => !!x)
+    ids = [...new Set(resolved)]
+  } else if (targetArch.groups[id]) {
+    switchPerspectiveForGroup(id)
+    queueAncestors(id, false)
+  } else {
+    if (!isComponentVisibleIn(id, targetPerspective)) {
+      setTargetPerspective(findPerspectiveForComponent(id))
+    }
+    const groups = groupsForComponent(id)
+    if (zoomToReadable) {
+      if (groups.length > 0) queueAncestors(groups[0].id, true)
+      if (groups.length > 1) ids = [`${id}::${groups[0].id}`]
+    } else {
+      for (const g of groups) queueAncestors(g.id, true)
+      if (groups.length > 1) ids = groups.map((g) => `${id}::${g.id}`)
+    }
+  }
+
+  return {
+    ids,
+    expandGroups: [...expandSet],
+    perspectiveId: nextPerspectiveId,
+    exitFlow,
+  }
+}
+

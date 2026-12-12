@@ -58,6 +58,38 @@ const edgeTypes = { floating: FloatingEdge }
 const SNAP_GRID: [number, number] = [GRID_SIZE, GRID_SIZE]
 const MIN_ZOOM = 0.1
 const MAX_ZOOM = 2
+const READABLE_FOCUS_MAX_ZOOM = 0.9
+const FOCUS_PADDING = 40
+
+/**
+ * Computes a centered viewport for `bounds` at a comfortable reading zoom.
+ * Zooms in up to `readableMaxZoom` when zoomed out, keeps `currentZoom` if already zoomed in
+ * closer and `bounds` still fits with padding, and zooms out if needed to fit large bounds.
+ */
+export function computeReadableFocusViewport(
+  bounds: { x: number; y: number; width: number; height: number },
+  viewportSize: { width: number; height: number },
+  currentZoom: number,
+  {
+    padding = FOCUS_PADDING,
+    readableMaxZoom = READABLE_FOCUS_MAX_ZOOM,
+    minZoom = MIN_ZOOM,
+    maxZoom = MAX_ZOOM,
+  }: { padding?: number; readableMaxZoom?: number; minZoom?: number; maxZoom?: number } = {},
+): Viewport {
+  const availW = Math.max(1, viewportSize.width - padding * 2)
+  const availH = Math.max(1, viewportSize.height - padding * 2)
+  const fitZoom = Math.min(availW / Math.max(1, bounds.width), availH / Math.max(1, bounds.height))
+  const targetZoom = currentZoom > readableMaxZoom ? Math.min(currentZoom, fitZoom) : Math.min(fitZoom, readableMaxZoom)
+  const zoom = Math.min(maxZoom, Math.max(minZoom, targetZoom))
+  const centerX = bounds.x + bounds.width / 2
+  const centerY = bounds.y + bounds.height / 2
+  return {
+    x: viewportSize.width / 2 - centerX * zoom,
+    y: viewportSize.height / 2 - centerY * zoom,
+    zoom,
+  }
+}
 
 export function isMacPlatform(
   platform = typeof navigator !== 'undefined' ? navigator.platform : '',
@@ -230,6 +262,8 @@ export interface FocusRequest {
   nonce: number
   // Skip the refocus when every node is already fully inside the viewport.
   onlyIfHidden?: boolean
+  // Zoom to a readable scale and center the target in the visible viewport.
+  zoomToReadable?: boolean
 }
 
 export interface DiagramHistoryHandle {
@@ -494,31 +528,42 @@ export function Diagram({
     [getInternalNode, getViewport, store],
   )
 
+  const focusFrameIdRef = useRef(0)
+
   const applyFocus = useCallback(
     (req: FocusRequest) => {
+      focusFrameIdRef.current++
       if (req.onlyIfHidden && req.ids.every(isFullyVisible)) return
       const targetNodes = req.ids.map((id) => getInternalNode(id)).filter((n): n is NonNullable<typeof n> => n != null)
       if (targetNodes.length > 0) {
         const { x, y, zoom } = getViewport()
         const { width, height } = store.viewportStore.getState()
         const bounds = getNodesBounds(targetNodes)
-        const pad = 40
-        const bw = bounds.width * zoom
-        const bh = bounds.height * zoom
-        if (bw + pad * 2 <= width && bh + pad * 2 <= height) {
-          const left = bounds.x * zoom + x
-          const top = bounds.y * zoom + y
-          const right = left + bw
-          const bottom = top + bh
-          const dx = left < pad ? pad - left : right > width - pad ? width - pad - right : 0
-          const dy = top < pad ? pad - top : bottom > height - pad ? height - pad - bottom : 0
-          if (dx !== 0 || dy !== 0) {
-            void setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 500 })
+        if (req.zoomToReadable) {
+          if (width > 0 && height > 0 && bounds.width > 0 && bounds.height > 0) {
+            const next = computeReadableFocusViewport(bounds, { width, height }, zoom)
+            void setViewport(next, { duration: 500 })
+            return
           }
-          return
+        } else {
+          const pad = FOCUS_PADDING
+          const bw = bounds.width * zoom
+          const bh = bounds.height * zoom
+          if (bw + pad * 2 <= width && bh + pad * 2 <= height) {
+            const left = bounds.x * zoom + x
+            const top = bounds.y * zoom + y
+            const right = left + bw
+            const bottom = top + bh
+            const dx = left < pad ? pad - left : right > width - pad ? width - pad - right : 0
+            const dy = top < pad ? pad - top : bottom > height - pad ? height - pad - bottom : 0
+            if (dx !== 0 || dy !== 0) {
+              void setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 500 })
+            }
+            return
+          }
         }
       }
-      void fitView({ nodes: req.ids.map((id) => ({ id })), duration: 500, maxZoom: 1.1, padding: '40px' })
+      void fitView({ nodes: req.ids.map((id) => ({ id })), duration: 500, maxZoom: READABLE_FOCUS_MAX_ZOOM, padding: `${FOCUS_PADDING}px` })
     },
     [fitView, setViewport, getViewport, getInternalNode, getNodesBounds, store, isFullyVisible],
   )
@@ -526,7 +571,12 @@ export function Diagram({
   // Wait two frames so layout and React Flow's ResizeObserver reflect the newly opened sidebar width.
   const focusAfterResize = useCallback(
     (req: FocusRequest) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => applyFocus(req)))
+      const token = ++focusFrameIdRef.current
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (focusFrameIdRef.current === token) applyFocus(req)
+        }),
+      )
     },
     [applyFocus],
   )
@@ -658,13 +708,17 @@ export function Diagram({
         layoutPending.current = false
         setTimeout(() => {
           if (id !== runId.current) return
-          if (fitAllNext.current) {
+          const pendingFocus = focusRef.current
+          focusRef.current = null
+          if (pendingFocus?.zoomToReadable) {
+            fitAllNext.current = false
+            applyFocus(pendingFocus)
+          } else if (fitAllNext.current) {
             fitAllNext.current = false
             void fitView({ duration: 500, padding: FIT_PADDING })
-          } else if (focusRef.current) {
-            applyFocus(focusRef.current)
+          } else if (pendingFocus) {
+            applyFocus(pendingFocus)
           }
-          focusRef.current = null
         }, 60)
         if (animateTimerRef.current) clearTimeout(animateTimerRef.current)
         animateTimerRef.current = setTimeout(() => {
@@ -684,10 +738,11 @@ export function Diagram({
     setNodes((all) => (all.some((n) => n.selected) ? all.map((n) => (n.selected ? { ...n, selected: false } : n)) : all))
     focusRef.current = focus
     if (!layoutPending.current) {
-      applyFocus(focus)
+      if (focus.zoomToReadable) focusAfterResize(focus)
+      else applyFocus(focus)
       focusRef.current = null
     }
-  }, [focus, applyFocus, setNodes])
+  }, [focus, applyFocus, focusAfterResize, setNodes])
 
   const selectedIds = useMemo(() => {
     if (!selection) return new Set<string>()

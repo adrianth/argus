@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   attachViewportGestures,
+  computeReadableFocusViewport,
   edgeLinkDirection,
   isMacPlatform,
   isZoomWheelModifier,
@@ -282,5 +283,41 @@ describe('attachViewportGestures', () => {
     const afterDetach = h.dispatch('wheel', { deltaY: -120, deltaMode: 0, metaKey: false, ctrlKey: true, clientX: 100, clientY: 100, target: canvasTarget })
     expect(afterDetach.preventDefault).not.toHaveBeenCalled()
     expect(h.setViewport).not.toHaveBeenCalled()
+  })
+})
+
+describe('computeReadableFocusViewport', () => {
+  const viewport = { width: 1000, height: 700 }
+
+  it('zooms in to readableMaxZoom and centers a small component when zoomed out', () => {
+    const bounds = { x: 400, y: 200, width: 220, height: 80 }
+    const next = computeReadableFocusViewport(bounds, viewport, 0.25)
+    expect(next.zoom).toBeCloseTo(0.9, 6)
+    expect((bounds.x + bounds.width / 2) * next.zoom + next.x).toBeCloseTo(viewport.width / 2, 6)
+    expect((bounds.y + bounds.height / 2) * next.zoom + next.y).toBeCloseTo(viewport.height / 2, 6)
+  })
+
+  it('keeps the current zoom and centers when already zoomed in closer and the target fits', () => {
+    const bounds = { x: 100, y: 50, width: 220, height: 80 }
+    const next = computeReadableFocusViewport(bounds, viewport, 1.5)
+    expect(next.zoom).toBeCloseTo(1.5, 6)
+    expect((bounds.x + bounds.width / 2) * next.zoom + next.x).toBeCloseTo(viewport.width / 2, 6)
+    expect((bounds.y + bounds.height / 2) * next.zoom + next.y).toBeCloseTo(viewport.height / 2, 6)
+  })
+
+  it('zooms out just enough to fit a large group or wide connection with padding', () => {
+    const bounds = { x: 0, y: 0, width: 1840, height: 400 }
+    const fromZoomedIn = computeReadableFocusViewport(bounds, viewport, 1.5)
+    const fromZoomedOut = computeReadableFocusViewport(bounds, viewport, 0.2)
+    // Available width = 1000 - 80 = 920 -> fitZoom = 920 / 1840 = 0.5
+    expect(fromZoomedIn.zoom).toBeCloseTo(0.5, 6)
+    expect(fromZoomedOut.zoom).toBeCloseTo(0.5, 6)
+    expect((bounds.x + bounds.width / 2) * fromZoomedOut.zoom + fromZoomedOut.x).toBeCloseTo(viewport.width / 2, 6)
+  })
+
+  it('clamps zoom to minZoom for huge bounds', () => {
+    const bounds = { x: 0, y: 0, width: 20000, height: 10000 }
+    const next = computeReadableFocusViewport(bounds, viewport, 0.5)
+    expect(next.zoom).toBe(0.1)
   })
 })

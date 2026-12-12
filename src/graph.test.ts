@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseArchitecture } from './parse'
-import { filterByFlow, projectGraph } from './graph'
+import { filterByFlow, projectGraph, resolveNavigationTarget } from './graph'
 
 const arch = parseArchitecture(`schemaVersion: "1.0"
 document: {id: d, name: D}
@@ -203,5 +203,192 @@ connections:
     const collapsed = projectGraph(arch, new Set(['g']))
     expect(collapsed.edges.find((e) => e.source === 'a' && e.target === 'g')?.lifecycle).toBe('deprecated')
     expect(collapsed.edges.find((e) => e.source === 'g' && e.target === 'a')?.lifecycle).toBeUndefined()
+  })
+})
+
+describe('resolveNavigationTarget', () => {
+  const navArch = parseArchitecture(`schemaVersion: "2.0"
+document: {id: nav, name: Nav}
+components:
+  - id: svc
+  - id: db
+  - id: cache
+  - id: other
+  - id: ops-only
+    perspectives: [ops]
+  - id: ungrouped-comp
+perspectives:
+  - id: logical
+    default: true
+    allowMultiple: true
+    includeUngrouped: false
+    groups:
+      - id: outer
+        groups:
+          - id: inner
+            members: [svc]
+      - id: replica
+        members: [svc]
+      - id: data
+        members: [db, cache]
+  - id: ops
+    includeUngrouped: false
+    groups:
+      - id: prod
+        members: [other, ops-only]
+connections:
+  - id: svc-db
+    from: svc
+    to: db
+    fromGroup: inner
+  - id: prod-conn
+    from: other
+    to: db
+    fromGroup: prod
+  - id: ops-only-conn
+    from: ops-only
+    to: other
+  - id: group-endpoint-conn
+    from: prod
+    to: other
+flows:
+  - id: main-flow
+    steps:
+      - connection: svc-db
+`).architecture!
+
+  it('zooms to the first occurrence of a multi-group component from search, while non-search frames all', () => {
+    const searchPlan = resolveNavigationTarget(navArch, 'svc', {
+      perspectiveId: 'logical',
+      collapsed: new Set(['outer', 'inner', 'replica']),
+      zoomToReadable: true,
+    })
+    expect(searchPlan.ids).toEqual(['svc::inner'])
+    expect(searchPlan.expandGroups.sort()).toEqual(['inner', 'outer'])
+
+    const panelPlan = resolveNavigationTarget(navArch, 'svc', {
+      perspectiveId: 'logical',
+      collapsed: new Set(['outer', 'inner', 'replica']),
+      zoomToReadable: false,
+    })
+    expect(panelPlan.ids).toEqual(['svc::inner', 'svc::replica'])
+    expect(panelPlan.expandGroups.sort()).toEqual(['inner', 'outer', 'replica'])
+  })
+
+  it('keeps a searched collapsed group collapsed while expanding its collapsed ancestors', () => {
+    const plan = resolveNavigationTarget(navArch, 'inner', {
+      perspectiveId: 'logical',
+      collapsed: new Set(['outer', 'inner']),
+      zoomToReadable: true,
+    })
+    expect(plan.ids).toEqual(['inner'])
+    expect(plan.expandGroups).toEqual(['outer'])
+  })
+
+  it('expands collapsed ancestors of connection endpoints when searching for a connection', () => {
+    const searchPlan = resolveNavigationTarget(navArch, 'svc-db', {
+      perspectiveId: 'logical',
+      collapsed: new Set(['outer', 'data']),
+      zoomToReadable: true,
+    })
+    expect(searchPlan.ids).toEqual(['svc::inner', 'db'])
+    expect(searchPlan.expandGroups.sort()).toEqual(['data', 'outer'])
+
+    const panelPlan = resolveNavigationTarget(navArch, 'svc-db', {
+      perspectiveId: 'logical',
+      collapsed: new Set(['outer', 'data']),
+      zoomToReadable: false,
+    })
+    expect(panelPlan.ids).toEqual(['outer', 'data'])
+    expect(panelPlan.expandGroups).toEqual([])
+  })
+
+  it('switches perspective for groups and scoped connections in another perspective', () => {
+    const groupPlan = resolveNavigationTarget(navArch, 'prod', {
+      perspectiveId: 'logical',
+      collapsed: new Set(),
+      zoomToReadable: true,
+    })
+    expect(groupPlan.perspectiveId).toBe('ops')
+    expect(groupPlan.ids).toEqual(['prod'])
+
+    const connPlan = resolveNavigationTarget(navArch, 'prod-conn', {
+      perspectiveId: 'logical',
+      collapsed: new Set(['prod']),
+      zoomToReadable: true,
+    })
+    expect(connPlan.perspectiveId).toBe('ops')
+    expect(connPlan.expandGroups).toEqual(['prod'])
+    expect(connPlan.ids).toEqual(['other', 'db'])
+  })
+
+  it('exits an active flow when searching for an entity outside the flow, and stays when inside', () => {
+    const flowArch = filterByFlow(navArch, navArch.flows['main-flow'])
+
+    const outsidePlan = resolveNavigationTarget(navArch, 'cache', {
+      perspectiveId: 'logical',
+      collapsed: new Set(),
+      viewArch: flowArch,
+      hasActiveFlow: true,
+      zoomToReadable: true,
+    })
+    expect(outsidePlan.exitFlow).toBe(true)
+    expect(outsidePlan.ids).toEqual(['cache'])
+
+    const insidePlan = resolveNavigationTarget(navArch, 'db', {
+      perspectiveId: 'logical',
+      collapsed: new Set(),
+      viewArch: flowArch,
+      hasActiveFlow: true,
+      zoomToReadable: true,
+    })
+    expect(insidePlan.exitFlow).toBe(false)
+    expect(insidePlan.ids).toEqual(['db'])
+  })
+
+  it('switches perspective for components hidden by component.perspectives or includeUngrouped: false', () => {
+    const opsOnlyPlan = resolveNavigationTarget(navArch, 'ops-only', {
+      perspectiveId: 'logical',
+      collapsed: new Set(['prod']),
+      zoomToReadable: true,
+    })
+    expect(opsOnlyPlan.perspectiveId).toBe('ops')
+    expect(opsOnlyPlan.expandGroups).toEqual(['prod'])
+    expect(opsOnlyPlan.ids).toEqual(['ops-only'])
+
+    const otherPlan = resolveNavigationTarget(navArch, 'other', {
+      perspectiveId: 'logical',
+      collapsed: new Set(),
+      zoomToReadable: true,
+    })
+    expect(otherPlan.perspectiveId).toBe('ops')
+    expect(otherPlan.ids).toEqual(['other'])
+
+    const ungroupedPlan = resolveNavigationTarget(navArch, 'ungrouped-comp', {
+      perspectiveId: 'logical',
+      collapsed: new Set(),
+      zoomToReadable: true,
+    })
+    expect(ungroupedPlan.perspectiveId).toBe('')
+    expect(ungroupedPlan.ids).toEqual(['ungrouped-comp'])
+  })
+
+  it('switches perspective for connections whose endpoints are hidden or groups in another perspective', () => {
+    const hiddenCompConn = resolveNavigationTarget(navArch, 'ops-only-conn', {
+      perspectiveId: 'logical',
+      collapsed: new Set(['prod']),
+      zoomToReadable: true,
+    })
+    expect(hiddenCompConn.perspectiveId).toBe('ops')
+    expect(hiddenCompConn.expandGroups).toEqual(['prod'])
+    expect(hiddenCompConn.ids).toEqual(['ops-only', 'other'])
+
+    const groupEndpointConn = resolveNavigationTarget(navArch, 'group-endpoint-conn', {
+      perspectiveId: 'logical',
+      collapsed: new Set(),
+      zoomToReadable: true,
+    })
+    expect(groupEndpointConn.perspectiveId).toBe('ops')
+    expect(groupEndpointConn.ids).toEqual(['prod', 'other'])
   })
 })
