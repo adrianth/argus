@@ -91,6 +91,23 @@ export function computeReadableFocusViewport(
   }
 }
 
+/** Returns the point in diagram coordinates that is at the center of the visible area. */
+export function viewportCenterInFlow(viewport: Viewport, size: { width: number; height: number }): { x: number; y: number } {
+  return {
+    x: (size.width / 2 - viewport.x) / viewport.zoom,
+    y: (size.height / 2 - viewport.y) / viewport.zoom,
+  }
+}
+
+/** Returns the viewport that puts `center` (in diagram coordinates) in the middle of the visible area. */
+export function viewportKeepingCenter(center: { x: number; y: number }, size: { width: number; height: number }, zoom: number): Viewport {
+  return {
+    x: size.width / 2 - center.x * zoom,
+    y: size.height / 2 - center.y * zoom,
+    zoom,
+  }
+}
+
 export function isMacPlatform(
   platform = typeof navigator !== 'undefined' ? navigator.platform : '',
   userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '',
@@ -833,12 +850,33 @@ export function Diagram({
   }, [edges, nodes, selection, selectedIds, selectedNodeIds, activeContainers, flow, stepIndex, showLifecycleBadges])
 
   const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement)
+  // The diagram point at the screen center. Saved on every move so it is still correct if full screen is exited with Esc.
+  const viewCenterRef = useRef<{ x: number; y: number } | null>(null)
+  const captureViewCenter = useCallback(
+    (viewport: Viewport = getViewport()) => {
+      const { width, height } = store.viewportStore.getState()
+      return width > 0 && height > 0 ? viewportCenterInFlow(viewport, { width, height }) : null
+    },
+    [getViewport, store],
+  )
   useEffect(() => {
-    const onChange = () => setIsFullscreen(!!document.fullscreenElement)
+    const onChange = () => {
+      setIsFullscreen(!!document.fullscreenElement)
+      const center = viewCenterRef.current
+      if (!center) return
+      // Wait two frames so React Flow has measured the new size before re-centering.
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const { width, height } = store.viewportStore.getState()
+          if (width > 0 && height > 0) void setViewport(viewportKeepingCenter(center, { width, height }, getViewport().zoom))
+        }),
+      )
+    }
     document.addEventListener('fullscreenchange', onChange)
     return () => document.removeEventListener('fullscreenchange', onChange)
-  }, [])
+  }, [getViewport, setViewport, store])
   const toggleFullscreen = () => {
+    viewCenterRef.current = captureViewCenter()
     if (document.fullscreenElement) void document.exitFullscreen()
     else void document.documentElement.requestFullscreen()
   }
@@ -973,6 +1011,9 @@ export function Diagram({
             if (selection === null) focusAfterResize(req)
             else applyFocus(req)
           }
+        }}
+        onMove={(_, viewport) => {
+          viewCenterRef.current = captureViewCenter(viewport)
         }}
         panOnScroll
         panOnScrollSpeed={1}

@@ -32,7 +32,7 @@ export function LifecycleBadge({ lifecycle, className }: { lifecycle?: Lifecycle
       title={`Lifecycle: ${lifecycle}`}
       aria-label={`Lifecycle: ${badge.label}`}
     >
-      {badge.letter}
+      <span className="lifecycle-letter">{badge.letter}</span>
     </span>
   )
 }

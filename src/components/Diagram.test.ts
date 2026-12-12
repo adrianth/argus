@@ -8,9 +8,26 @@ import {
   nodesAfterNodeClick,
   pinchViewport,
   selectionAfterNodeClick,
+  viewportCenterInFlow,
+  viewportKeepingCenter,
   zoomViewportAtPoint,
   type GestureElement,
 } from './Diagram'
+
+describe('full screen viewport centering', () => {
+  it('keeps the same flow-space point at the center after the viewport resizes', () => {
+    const before = { x: -120, y: 40, zoom: 0.5 }
+    const center = viewportCenterInFlow(before, { width: 800, height: 600 })
+    const after = viewportKeepingCenter(center, { width: 1920, height: 1080 }, before.zoom)
+
+    expect(viewportCenterInFlow(after, { width: 1920, height: 1080 })).toEqual(center)
+    expect(after.zoom).toBe(0.5)
+  })
+
+  it('maps the viewport center to flow coordinates at the current zoom', () => {
+    expect(viewportCenterInFlow({ x: 100, y: 50, zoom: 2 }, { width: 400, height: 300 })).toEqual({ x: 50, y: 50 })
+  })
+})
 
 describe('Diagram node click selection', () => {
   it('unselects only the last clicked entity when multiple entities or containers are selected', () => {
