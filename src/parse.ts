@@ -7,17 +7,19 @@ import type {
   Confidence,
   Connection,
   Diagnostic,
+  DocumentDefaults,
   EntityKind,
   Flow,
   Group,
   Interaction,
+  LayoutKind,
   Lifecycle,
   Perspective,
   Severity,
   Source,
   Style,
 } from './model'
-import { CONFIDENCES, INTERACTIONS, LIFECYCLES, STYLES, kindOf } from './model'
+import { CONFIDENCES, INTERACTIONS, LAYOUT_KINDS, LIFECYCLES, STYLES, kindOf } from './model'
 
 const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const SUPPORTED_VERSIONS = new Set(['1.0', '2.0'])
@@ -229,8 +231,13 @@ export function parseArchitecture(text: string): ParseResult {
 
   const arch = emptyArchitecture()
   const parsedDoc = documentSchema.safeParse(data.document)
-  if (parsedDoc.success) arch.document = clean(parsedDoc.data) as Architecture['document']
-  else add('error', 'document must have an id and a name.')
+  let rawDefaults: unknown
+  if (parsedDoc.success) {
+    arch.document = clean(parsedDoc.data) as Architecture['document']
+    rawDefaults = (data.document as Record<string, unknown>).defaults
+  } else {
+    add('error', 'document must have an id and a name.')
+  }
 
   parsePerspectives(data.perspectives, arch, add)
   parseLegacyContainers(data.containers, version, arch, add)
@@ -265,6 +272,7 @@ export function parseArchitecture(text: string): ParseResult {
 
   resolveReferences(arch, add)
   parseFlows(data.flows, arch, add)
+  resolveDocumentDefaults(arch, rawDefaults, add)
   return { architecture: arch, diagnostics }
 }
 
@@ -671,6 +679,174 @@ function resolveReferences(arch: Architecture, add: Add) {
       add('warning', `Artifact "${a.id}" has neither a uri nor content.`, { entityId: a.id })
     }
   }
+}
+
+const DOCUMENT_DEFAULTS_KEYS = new Set(['layout', 'perspective', 'flow', 'focus'])
+
+function resolveDocumentDefaults(arch: Architecture, raw: unknown, add: Add) {
+  if (!arch.document || raw === undefined || raw === null) return
+  if (!isObject(raw)) {
+    add('warning', 'document.defaults must be a mapping; it is ignored.')
+    return
+  }
+
+  for (const key of Object.keys(raw)) {
+    if (!DOCUMENT_DEFAULTS_KEYS.has(key)) {
+      add(
+        'warning',
+        `document.defaults has unknown property "${key}" (expected one of: layout, perspective, flow, focus).`,
+      )
+    }
+  }
+
+  const defaults: DocumentDefaults = {}
+
+  if (raw.layout !== undefined && raw.layout !== null) {
+    if (typeof raw.layout !== 'string') {
+      add('warning', 'document.defaults.layout must be a string; it is ignored.')
+    } else if (LAYOUT_KINDS.includes(raw.layout as LayoutKind)) {
+      defaults.layout = raw.layout as LayoutKind
+    } else {
+      add(
+        'warning',
+        `document.defaults has unknown layout "${raw.layout}" (expected one of: ${LAYOUT_KINDS.join(', ')}).`,
+      )
+    }
+  }
+
+  if (raw.perspective !== undefined && raw.perspective !== null) {
+    if (typeof raw.perspective !== 'string') {
+      add('warning', 'document.defaults.perspective must be a string; it is ignored.')
+    } else if (raw.perspective in arch.perspectives) {
+      defaults.perspective = raw.perspective
+    } else {
+      add('warning', `document.defaults: perspective "${raw.perspective}" does not exist.`)
+    }
+  }
+
+  if (raw.flow !== undefined && raw.flow !== null) {
+    if (typeof raw.flow !== 'string') {
+      add('warning', 'document.defaults.flow must be a string; it is ignored.')
+    } else if (raw.flow in arch.flows) {
+      defaults.flow = raw.flow
+    } else {
+      add('warning', `document.defaults: flow "${raw.flow}" does not exist.`)
+    }
+  }
+
+  const defaultFlow = defaults.flow ? arch.flows[defaults.flow] : undefined
+  if (
+    defaults.perspective &&
+    defaultFlow?.perspectives?.length &&
+    !defaultFlow.perspectives.includes(defaults.perspective)
+  ) {
+    add(
+      'warning',
+      `document.defaults: flow "${defaultFlow.id}" is restricted to perspectives [${defaultFlow.perspectives.join(', ')}], which does not include default perspective "${defaults.perspective}".`,
+    )
+  }
+
+  const basePerspectiveId =
+    Object.values(arch.perspectives).find((p) => p.default)?.id ?? Object.keys(arch.perspectives)[0]
+  const effectivePerspectiveId =
+    defaults.perspective ??
+    (defaultFlow?.perspectives?.length && (!basePerspectiveId || !defaultFlow.perspectives.includes(basePerspectiveId))
+      ? defaultFlow.perspectives[0]
+      : basePerspectiveId)
+  const effectivePerspective = effectivePerspectiveId ? arch.perspectives[effectivePerspectiveId] : undefined
+
+  let flowEntities: Set<string> | undefined
+  if (defaultFlow) {
+    const used = new Set<string>()
+    for (const step of defaultFlow.steps) {
+      const conn = arch.connections[step.connection]
+      if (!conn || !hasEndpoints(conn)) continue
+      used.add(conn.from)
+      used.add(conn.to)
+      if (conn.fromGroup) used.add(conn.fromGroup)
+      if (conn.toGroup) used.add(conn.toGroup)
+    }
+    flowEntities = new Set<string>()
+    for (const c of Object.values(arch.components)) {
+      if (used.has(c.id)) flowEntities.add(c.id)
+    }
+    const addAncestors = (groupId: string) => {
+      for (let cur: string | undefined = groupId; cur; cur = arch.groups[cur]?.parentId) flowEntities!.add(cur)
+    }
+    for (const g of Object.values(arch.groups)) {
+      if (used.has(g.id) || g.members.some((m) => flowEntities!.has(m))) addAncestors(g.id)
+    }
+  }
+
+  const groupedInEffective = new Set<string>()
+  if (effectivePerspective) {
+    for (const g of Object.values(arch.groups)) {
+      if (g.perspectiveId === effectivePerspective.id) {
+        for (const m of g.members) groupedInEffective.add(m)
+      }
+    }
+  }
+
+  if (raw.focus !== undefined && raw.focus !== null) {
+    if (!Array.isArray(raw.focus)) {
+      add('warning', 'document.defaults.focus must be a list of component or group IDs; it is ignored.')
+    } else {
+      const seen = new Set<string>()
+      const focus: string[] = []
+      for (const item of raw.focus) {
+        if (typeof item !== 'string' || !item) {
+          add('warning', 'document.defaults.focus entries must be non-empty strings; invalid entry ignored.')
+          continue
+        }
+        const kind = kindOf(arch, item)
+        if (!kind) {
+          add('warning', `document.defaults: focus "${item}" does not exist.`)
+          continue
+        }
+        if (kind !== 'component' && kind !== 'group') {
+          add('warning', `document.defaults: focus "${item}" is a ${kind}, expected component or group.`)
+          continue
+        }
+        if (seen.has(item)) continue
+        seen.add(item)
+
+        if (effectivePerspective) {
+          if (kind === 'group' && arch.groups[item].perspectiveId !== effectivePerspective.id) {
+            add(
+              'warning',
+              `document.defaults: focus group "${item}" belongs to perspective "${arch.groups[item].perspectiveId}", not the initial perspective "${effectivePerspective.id}".`,
+            )
+            continue
+          }
+          if (kind === 'component') {
+            const comp = arch.components[item]
+            if (comp.perspectives && !comp.perspectives.includes(effectivePerspective.id)) {
+              add(
+                'warning',
+                `document.defaults: focus component "${item}" is hidden in the initial perspective "${effectivePerspective.id}".`,
+              )
+              continue
+            }
+            if (effectivePerspective.includeUngrouped === false && !groupedInEffective.has(item)) {
+              add(
+                'warning',
+                `document.defaults: focus component "${item}" is ungrouped and hidden in the initial perspective "${effectivePerspective.id}".`,
+              )
+              continue
+            }
+          }
+        }
+        if (flowEntities && !flowEntities.has(item)) {
+          add('warning', `document.defaults: focus "${item}" is not part of the default flow "${defaultFlow!.id}".`)
+          continue
+        }
+        focus.push(item)
+      }
+      if (focus.length > 0) defaults.focus = focus
+    }
+  }
+
+  if (Object.keys(defaults).length > 0) arch.document.defaults = defaults
 }
 
 export function hasEndpoints(c: Connection): c is Connection & { from: string; to: string } {

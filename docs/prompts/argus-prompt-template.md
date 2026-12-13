@@ -9,6 +9,11 @@ document:
   name: Human readable name
   description: ... # optional; single paragraph description of the solution
   lastReviewed: ... # YYYY-MM-DD
+  defaults: # optional; initial viewer defaults when loading the diagram
+    layout: stress | mrtree | layered-down | layered-right | force | radial # optional
+    perspective: <perspective id> # optional; overrides perspective default: true
+    flow: <flow id> # optional; opens this flow initially
+    focus: [<component or group id>] # optional; frames these entities in the viewport on initial load
 components:
   - id: ...
     name: ...

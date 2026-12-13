@@ -5,13 +5,14 @@ Interactive architecture diagram viewer (YAML → React Flow / ELKjs) that expor
 ## Context pointers
 
 - **Domain vocabulary** — Read [GLOSSARY.md](./GLOSSARY.md) before naming types, UI copy, or docs; use its canonical terms and follow its `_Avoid_` list.
+- **YAML schema specification** — Read [docs/schema.md](./docs/schema.md) for the complete `2.0` (and legacy `1.0`) YAML format, field tables, validation rules, and multi-perspective routing semantics.
 - **Authoring Argus YAML diagrams** — Read [docs/prompts/argus-prompt-template.md](./docs/prompts/argus-prompt-template.md) whenever creating, editing, or reviewing architecture YAML files.
 
 ## Invariants
 
 - **Single-file offline HTML export**: HTML export works by cloning the built page itself — `vite-plugin-singlefile` inlines the production build into one HTML file so [src/exporter.ts](./src/exporter.ts) can snapshot the pristine DOM before React mounts and embed YAML and view state. Keep all runtime assets bundled locally, preserve the pre-mount snapshot ordering, and keep runtime npm dependencies minimal so exported HTML stays small.
 - **Schema `1.0` backwards compatibility**: [src/parse.ts](./src/parse.ts) accepts both `1.0` (`containers`, component `container`, retired connection `type` values) and `2.0` (`perspectives`, nested `groups`, `fromGroup`/`toGroup`). Preserve `1.0` support; warn and drop or normalize unknown enum values so diagrams still load.
-- **Schema & domain sync**: Whenever the YAML schema or domain concepts change, update [GLOSSARY.md](./GLOSSARY.md) and [docs/prompts/argus-prompt-template.md](./docs/prompts/argus-prompt-template.md) (which is bundled raw into [src/App.tsx](./src/App.tsx)).
+- **Schema & domain sync**: Whenever the YAML schema or domain concepts change, update [GLOSSARY.md](./GLOSSARY.md), [docs/schema.md](./docs/schema.md), and [docs/prompts/argus-prompt-template.md](./docs/prompts/argus-prompt-template.md) (which is bundled raw into [src/App.tsx](./src/App.tsx)).
 - **Data vs. view separation**: Keep parsed architecture data separate from interactive view state (layout algorithm, active perspective, collapse state, active flow).
 - **Node-compatible tests & non-DOM fallbacks**: Vitest runs in `node` (not `jsdom`). Provide non-DOM fallbacks for browser-only APIs (such as canvas text measurement in [src/layout.ts](./src/layout.ts)) and keep tests Node-compatible.
 

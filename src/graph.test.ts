@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseArchitecture } from './parse'
-import { filterByFlow, projectGraph, resolveNavigationTarget } from './graph'
+import { filterByFlow, projectGraph, resolveFocusNodeIds, resolveNavigationTarget } from './graph'
 
 const arch = parseArchitecture(`schemaVersion: "1.0"
 document: {id: d, name: D}
@@ -390,5 +390,52 @@ flows:
     })
     expect(groupEndpointConn.perspectiveId).toBe('ops')
     expect(groupEndpointConn.ids).toEqual(['prod', 'other'])
+  })
+})
+
+describe('resolveFocusNodeIds', () => {
+  const focusArch = parseArchitecture(`schemaVersion: "2.0"
+document: { id: d, name: D }
+components:
+  - { id: api, name: API }
+  - { id: db, name: DB }
+  - { id: hidden, name: Hidden, perspectives: [ops] }
+perspectives:
+  - id: logical
+    name: Logical
+    default: true
+    groups:
+      - { id: core, name: Core, members: [api, db] }
+  - id: ops
+    name: Ops
+    allowMultiple: true
+    includeUngrouped: false
+    groups:
+      - { id: us, name: US, members: [api, hidden] }
+      - { id: eu, name: EU, members: [api] }
+connections:
+  - { id: api-db, from: api, to: db }
+flows:
+  - id: f1
+    name: F1
+    steps:
+      - { connection: api-db }
+`).architecture!
+
+  it('resolves components and groups in the active perspective and skips hidden IDs', () => {
+    expect(resolveFocusNodeIds(focusArch, ['api', 'core', 'hidden', 'us'], { perspectiveId: 'logical' })).toEqual([
+      'core',
+      'api',
+    ])
+  })
+
+  it('expands multi-instance components to all visible placements', () => {
+    expect(resolveFocusNodeIds(focusArch, ['api', 'db'], { perspectiveId: 'ops' })).toEqual(['api::us', 'api::eu'])
+  })
+
+  it('filters focus IDs by active flow and returns empty when none are visible', () => {
+    const flow = focusArch.flows.f1
+    expect(resolveFocusNodeIds(focusArch, ['api', 'hidden'], { perspectiveId: 'logical', flow })).toEqual(['api'])
+    expect(resolveFocusNodeIds(focusArch, ['hidden'], { perspectiveId: 'logical', flow })).toEqual([])
   })
 })

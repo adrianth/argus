@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
-import { parseArchitecture } from './parse'
-import { defaultPerspectiveId, displayName, type Flow } from './model'
-import { collapsibleGroups, filterByFlow, resolveNavigationTarget } from './graph'
+import { parseArchitecture, type ParseResult } from './parse'
+import { defaultPerspectiveId, displayName, type Architecture, type Flow } from './model'
+import { collapsibleGroups, filterByFlow, resolveFocusNodeIds, resolveNavigationTarget } from './graph'
 import { LAYOUTS, type LayoutKind } from './layout'
 import { ActionsContext, type Actions, type Selection } from './context'
 import { canExport, downloadExport, readEmbeddedPayload, type ExportPayload } from './exporter'
@@ -60,21 +60,72 @@ function saveLayout(key: string, kind: LayoutKind) {
 interface Loaded {
   fileName: string
   yaml: string
+  result: ParseResult
 }
 
+interface InitialDefaults {
+  flowId: string
+  perspectiveId: string | undefined
+  layout?: LayoutKind
+  focusIds: string[]
+}
+
+function computeInitialDefaults(arch: Architecture | null): InitialDefaults {
+  const defaults = arch?.document?.defaults
+  const flowId = defaults?.flow && arch?.flows[defaults.flow] ? defaults.flow : ''
+  const flow = flowId && arch ? arch.flows[flowId] : undefined
+  const basePerspective = arch ? defaultPerspectiveId(arch) ?? '' : ''
+  let perspectiveId: string | undefined
+  if (defaults?.perspective && arch?.perspectives[defaults.perspective]) {
+    perspectiveId = defaults.perspective
+  } else if (flow?.perspectives?.length && !flow.perspectives.includes(basePerspective)) {
+    perspectiveId = flow.perspectives[0]
+  }
+  const effectivePerspective = perspectiveId ?? basePerspective
+  const focusIds =
+    arch && defaults?.focus?.length
+      ? resolveFocusNodeIds(arch, defaults.focus, { perspectiveId: effectivePerspective, flow })
+      : []
+  return { flowId, perspectiveId, layout: defaults?.layout, focusIds }
+}
+
+const embeddedResult: ParseResult | null = embedded ? parseArchitecture(embedded.yaml) : null
+const embeddedArch: Architecture | null = embeddedResult?.architecture ?? null
+const embeddedDefaults = computeInitialDefaults(embeddedArch)
+const embeddedFlowId =
+  embedded?.view.flow !== undefined ? embedded.view.flow : embeddedDefaults.flowId
+const embeddedFlow = embeddedFlowId && embeddedArch ? embeddedArch.flows[embeddedFlowId] : undefined
+const embeddedPerspectiveId =
+  embedded?.view.perspective !== undefined ? embedded.view.perspective : embeddedDefaults.perspectiveId
+const embeddedCollapsed = new Set(embedded?.view.collapsed ?? [])
+const embeddedFocusIds =
+  embedded && embeddedArch?.document?.defaults?.focus?.length
+    ? resolveFocusNodeIds(embeddedArch, embeddedArch.document.defaults.focus, {
+        perspectiveId: embeddedPerspectiveId ?? (defaultPerspectiveId(embeddedArch) ?? ''),
+        collapsed: embeddedCollapsed,
+        flow: embeddedFlow,
+      })
+    : []
+
 export default function App() {
-  const [loaded, setLoaded] = useState<Loaded | null>(embedded ? { fileName: embedded.fileName, yaml: embedded.yaml } : null)
-  const [regularLayout, setRegularLayout] = useState<LayoutKind>(
-    () => embedded?.view.layout ?? loadLayout(REGULAR_LAYOUT_KEY, 'stress'),
+  const [loaded, setLoaded] = useState<Loaded | null>(
+    embedded && embeddedResult ? { fileName: embedded.fileName, yaml: embedded.yaml, result: embeddedResult } : null,
   )
-  const [flowLayout, setFlowLayout] = useState<LayoutKind>(() => loadLayout(FLOW_LAYOUT_KEY, 'layered-down'))
-  const [perspectiveId, setPerspectiveId] = useState<string | undefined>(() => embedded?.view.perspective)
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set(embedded?.view.collapsed ?? []))
+  const [regularLayout, setRegularLayout] = useState<LayoutKind>(
+    () => (embedded && !embeddedFlow ? embedded.view.layout : loadLayout(REGULAR_LAYOUT_KEY, 'stress')),
+  )
+  const [flowLayout, setFlowLayout] = useState<LayoutKind>(
+    () => (embedded && embeddedFlow ? embedded.view.layout : loadLayout(FLOW_LAYOUT_KEY, 'layered-down')),
+  )
+  const [perspectiveId, setPerspectiveId] = useState<string | undefined>(() => (embedded ? embeddedPerspectiveId : undefined))
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => embeddedCollapsed)
   const [selection, setSelection] = useState<Selection | null>(null)
   const [history, setHistory] = useState<{ items: Selection[]; index: number }>({ items: [], index: -1 })
-  const [flowId, setFlowId] = useState('')
+  const [flowId, setFlowId] = useState(() => (embedded ? embeddedFlowId : ''))
   const [stepIndex, setStepIndex] = useState(0)
-  const [focus, setFocus] = useState<FocusRequest | null>(null)
+  const [focus, setFocus] = useState<FocusRequest | null>(() =>
+    embeddedFocusIds.length > 0 ? { ids: embeddedFocusIds, nonce: 1, zoomToReadable: true } : null,
+  )
   const [dragging, setDragging] = useState(false)
   const [promptCopied, setPromptCopied] = useState(false)
   const [downloadOpen, setDownloadOpen] = useState(false)
@@ -88,7 +139,7 @@ export default function App() {
   const diagramHistoryRef = useRef<DiagramHistoryHandle | null>(null)
   const [themeMode, setThemeMode] = useThemeMode()
 
-  const result = useMemo(() => (loaded ? parseArchitecture(loaded.yaml) : null), [loaded])
+  const result = loaded?.result ?? null
   const arch = result?.architecture ?? null
 
   const perspectives = useMemo(() => Object.values(arch?.perspectives ?? {}), [arch])
@@ -118,16 +169,32 @@ export default function App() {
   }
 
   const applyLoaded = useCallback((fileName: string, yaml: string) => {
-    setLoaded({ fileName, yaml })
+    const parsed = parseArchitecture(yaml)
+    const init = computeInitialDefaults(parsed.architecture)
+    setLoaded({ fileName, yaml, result: parsed })
     setUrlError(null)
     setUrlLoading(false)
     setSelection(null)
     setHistory({ items: [], index: -1 })
     commandHistoryRef.current = clearHistory(commandHistoryRef.current)
-    setPerspectiveId(undefined)
+    setPerspectiveId(init.perspectiveId)
     setCollapsed(new Set())
-    setFlowId('')
-    setFocus(null)
+    setFlowId(init.flowId)
+    setStepIndex(0)
+    if (init.layout) {
+      if (init.flowId) {
+        setFlowLayout(init.layout)
+        saveLayout(FLOW_LAYOUT_KEY, init.layout)
+      } else {
+        setRegularLayout(init.layout)
+        saveLayout(REGULAR_LAYOUT_KEY, init.layout)
+      }
+    }
+    setFocus(
+      init.focusIds.length > 0
+        ? (f) => ({ ids: init.focusIds, nonce: (f?.nonce ?? 0) + 1, zoomToReadable: true })
+        : null,
+    )
   }, [])
 
   const recordCommand = useCallback((command: HistoryCommand) => {
@@ -514,7 +581,12 @@ export default function App() {
       {
         fileName: loaded.fileName,
         yaml: loaded.yaml,
-        view: { layout: regularLayout, collapsed: [...collapsed], perspective: effectivePerspectiveId },
+        view: {
+          layout,
+          collapsed: [...collapsed],
+          perspective: effectivePerspectiveId,
+          flow: activeFlow ? flowId : '',
+        },
       },
       title,
       base,

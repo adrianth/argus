@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { defaultPerspectiveId } from './model'
 import { parseArchitecture } from './parse'
 import sample from './sample.yaml?raw'
 
@@ -214,5 +215,171 @@ connections:
     expect(architecture!.groups.us.members).toEqual(['svc', 'db', 'nat'])
     expect(architecture!.groups.eu.members).toEqual(['svc', 'db'])
     expect(architecture!.connections.failover).toMatchObject({ fromGroup: 'us', toGroup: 'eu' })
+  })
+
+  it('parses document.defaults and prefers defaults.perspective over perspective.default', () => {
+    const { architecture, diagnostics } = parseArchitecture(`schemaVersion: "2.0"
+document:
+  id: d
+  name: D
+  defaults:
+    layout: layered-down
+    perspective: deployment
+    flow: main-flow
+    focus: [svc, prod, svc]
+components:
+  - id: svc
+    name: Service
+  - id: db
+    name: DB
+perspectives:
+  - id: logical
+    name: Logical
+    default: true
+    groups:
+      - id: core
+        name: Core
+        members: [svc, db]
+  - id: deployment
+    name: Deployment
+    groups:
+      - id: prod
+        name: Prod
+        members: [svc, db]
+connections:
+  - id: svc-db
+    from: svc
+    to: db
+flows:
+  - id: main-flow
+    name: Main
+    steps:
+      - connection: svc-db
+`)
+    expect(diagnostics).toEqual([])
+    expect(architecture!.document?.defaults).toEqual({
+      layout: 'layered-down',
+      perspective: 'deployment',
+      flow: 'main-flow',
+      focus: ['svc', 'prod'],
+    })
+    expect(defaultPerspectiveId(architecture!)).toBe('deployment')
+  })
+
+  it('warns and drops invalid defaults values, unknown keys, bad types, and wrong-kind focus IDs', () => {
+    const { architecture, diagnostics } = parseArchitecture(`schemaVersion: "2.0"
+document:
+  id: d
+  name: D
+  defaults:
+    layouts: stress
+    layout: bogus-layout
+    perspective: missing-p
+    flow: missing-f
+    focus: [svc, missing-id, svc-db, src-1, 42]
+components:
+  - id: svc
+    name: Service
+  - id: db
+    name: DB
+connections:
+  - id: svc-db
+    from: svc
+    to: db
+sources:
+  - id: src-1
+    title: Repo
+`)
+    expect(architecture!.document?.defaults).toEqual({ focus: ['svc'] })
+    expect(diagnostics.every((d) => d.severity === 'warning')).toBe(true)
+    expect(diagnostics.some((d) => /unknown property "layouts"/.test(d.message))).toBe(true)
+    expect(diagnostics.some((d) => /unknown layout "bogus-layout"/.test(d.message))).toBe(true)
+    expect(diagnostics.some((d) => /perspective "missing-p"/.test(d.message))).toBe(true)
+    expect(diagnostics.some((d) => /flow "missing-f"/.test(d.message))).toBe(true)
+    expect(diagnostics.some((d) => /focus "missing-id"/.test(d.message))).toBe(true)
+    expect(diagnostics.some((d) => /focus "svc-db" is a connection/.test(d.message))).toBe(true)
+    expect(diagnostics.some((d) => /focus "src-1" is a source/.test(d.message))).toBe(true)
+    expect(diagnostics.some((d) => /non-empty strings/.test(d.message))).toBe(true)
+  })
+
+  it('keeps valid sibling defaults when one defaults field has the wrong type', () => {
+    const { architecture, diagnostics } = parseArchitecture(`schemaVersion: "2.0"
+document:
+  id: d
+  name: D
+  defaults:
+    layout: force
+    focus: svc
+components:
+  - id: svc
+    name: Service
+`)
+    expect(architecture!.document?.defaults).toEqual({ layout: 'force' })
+    expect(diagnostics).toEqual([
+      expect.objectContaining({
+        severity: 'warning',
+        message: expect.stringContaining('document.defaults.focus must be a list'),
+      }),
+    ])
+  })
+
+  it('warns on cross-field defaults mismatches (perspective/flow conflict and hidden focus IDs)', () => {
+    const { architecture, diagnostics } = parseArchitecture(`schemaVersion: "2.0"
+document:
+  id: d
+  name: D
+  defaults:
+    perspective: deployment
+    flow: main-flow
+    focus: [svc, core, logical-only, ungrouped, unused-comp]
+components:
+  - id: svc
+    name: Service
+  - id: db
+    name: DB
+  - id: logical-only
+    name: Logical Only
+    perspectives: [logical]
+  - id: ungrouped
+    name: Ungrouped
+  - id: unused-comp
+    name: Unused
+perspectives:
+  - id: logical
+    name: Logical
+    default: true
+    groups:
+      - id: core
+        name: Core
+        members: [svc, db, logical-only]
+  - id: deployment
+    name: Deployment
+    includeUngrouped: false
+    groups:
+      - id: prod
+        name: Prod
+        members: [svc, db, unused-comp]
+connections:
+  - id: svc-db
+    from: svc
+    to: db
+flows:
+  - id: main-flow
+    name: Main
+    perspectives: [logical]
+    steps:
+      - connection: svc-db
+`)
+    expect(architecture!.document?.defaults).toEqual({
+      perspective: 'deployment',
+      flow: 'main-flow',
+      focus: ['svc'],
+    })
+    expect(diagnostics.every((d) => d.severity === 'warning')).toBe(true)
+    expect(diagnostics.some((d) => /restricted to perspectives \[logical\]/.test(d.message))).toBe(true)
+    expect(diagnostics.some((d) => /focus group "core" belongs to perspective "logical"/.test(d.message))).toBe(true)
+    expect(diagnostics.some((d) => /focus component "logical-only" is hidden/.test(d.message))).toBe(true)
+    expect(diagnostics.some((d) => /focus component "ungrouped" is ungrouped and hidden/.test(d.message))).toBe(true)
+    expect(diagnostics.some((d) => /focus "unused-comp" is not part of the default flow "main-flow"/.test(d.message))).toBe(true)
   })
 })

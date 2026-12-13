@@ -52,10 +52,13 @@ export type Confidence = 'verified' | 'documented' | 'inferred' | 'unknown'
 /** Where the entity is in its life: planned, in service, being phased out, or gone. */
 export type Lifecycle = 'proposed' | 'current' | 'deprecated' | 'historical'
 
+export type LayoutKind = 'layered-down' | 'layered-right' | 'force' | 'stress' | 'radial' | 'mrtree'
+
 export const LIFECYCLES: readonly Lifecycle[] = ['proposed', 'current', 'deprecated', 'historical']
 export const INTERACTIONS: readonly Interaction[] = ['sync', 'async']
 export const STYLES: readonly Style[] = ['request-response', 'event', 'command', 'batch', 'stream']
 export const CONFIDENCES: readonly Confidence[] = ['verified', 'documented', 'inferred', 'unknown']
+export const LAYOUT_KINDS: readonly LayoutKind[] = ['stress', 'mrtree', 'layered-down', 'layered-right', 'force', 'radial']
 
 export interface Connection extends Described {
   from?: string
@@ -107,12 +110,20 @@ export interface Artifact {
   metadata?: Record<string, unknown>
 }
 
+export interface DocumentDefaults {
+  layout?: LayoutKind
+  perspective?: string
+  flow?: string
+  focus?: string[]
+}
+
 export interface DocumentMeta {
   id: string
   name: string
   description?: string
   version?: string
   lastReviewed?: string
+  defaults?: DocumentDefaults
 }
 
 export interface Architecture {
@@ -150,6 +161,8 @@ export function displayName(e: { id: string; name?: string; title?: string }): s
 }
 
 export function defaultPerspectiveId(arch: Architecture): string | undefined {
+  const preferred = arch.document?.defaults?.perspective
+  if (preferred && preferred in arch.perspectives) return preferred
   const list = Object.values(arch.perspectives)
   return list.find((p) => p.default)?.id ?? list[0]?.id
 }

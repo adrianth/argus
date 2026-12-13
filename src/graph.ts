@@ -458,3 +458,28 @@ export function resolveNavigationTarget(
   }
 }
 
+/**
+ * Resolves component and group IDs to all rendered node IDs visible in the given perspective and flow.
+ * Multi-instance components expand to every visible placement; hidden IDs are omitted.
+ */
+export function resolveFocusNodeIds(
+  arch: Architecture,
+  focusIds: readonly string[],
+  {
+    perspectiveId,
+    collapsed = new Set<string>(),
+    flow,
+  }: { perspectiveId?: string; collapsed?: ReadonlySet<string>; flow?: Flow } = {},
+): string[] {
+  if (focusIds.length === 0) return []
+  const targetArch = flow ? filterByFlow(arch, flow) : arch
+  const { nodes } = projectGraph(targetArch, collapsed, perspectiveId)
+  const wanted = new Set(focusIds)
+  const ids: string[] = []
+  for (const n of nodes) {
+    const entityId = n.kind === 'component' ? (n.componentId ?? n.id) : n.id
+    if (wanted.has(entityId)) ids.push(n.id)
+  }
+  return ids
+}
+

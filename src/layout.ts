@@ -1,8 +1,9 @@
 import ELK from 'elkjs/lib/elk.bundled.js'
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api'
 import type { GEdge, GNode } from './graph'
+import type { LayoutKind } from './model'
 
-export type LayoutKind = 'layered-down' | 'layered-right' | 'force' | 'stress' | 'radial' | 'mrtree'
+export type { LayoutKind }
 
 export const LAYOUTS: { id: LayoutKind; label: string }[] = [
   { id: 'stress', label: 'Stress' },
