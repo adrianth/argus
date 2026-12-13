@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   attachViewportGestures,
   computeReadableFocusViewport,
+  createFullscreenRecenterController,
   edgeLinkDirection,
   isMacPlatform,
   isZoomWheelModifier,
@@ -11,6 +12,7 @@ import {
   viewportCenterInFlow,
   viewportKeepingCenter,
   zoomViewportAtPoint,
+  type FullscreenViewportStore,
   type GestureElement,
 } from './Diagram'
 
@@ -26,6 +28,107 @@ describe('full screen viewport centering', () => {
 
   it('maps the viewport center to flow coordinates at the current zoom', () => {
     expect(viewportCenterInFlow({ x: 100, y: 50, zoom: 2 }, { width: 400, height: 300 })).toEqual({ x: 50, y: 50 })
+  })
+
+  it('re-centers across delayed and multi-step iframe resizes after returning from full screen', () => {
+    vi.useFakeTimers()
+    try {
+      let size = { width: 1440, height: 900 }
+      let viewport = { x: 220, y: 50, zoom: 1 }
+      const listeners = new Set<(s: typeof size, prev: typeof size) => void>()
+      const viewportStore: FullscreenViewportStore = {
+        getState: () => size,
+        subscribe: (fn) => {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        },
+      }
+      const resizeTo = (next: typeof size) => {
+        const prev = size
+        size = next
+        listeners.forEach((fn) => fn(size, prev))
+      }
+
+      const center = viewportCenterInFlow(viewport, size) // { x: 500, y: 400 }
+      let applyingDuringSet = false
+      const controller = createFullscreenRecenterController({
+        viewportStore,
+        getViewport: () => viewport,
+        setViewport: (next) => {
+          applyingDuringSet = controller.isApplying()
+          viewport = next
+        },
+        settleMs: 1000,
+      })
+
+      // Fullscreenchange fires before the parent page reflows the iframe back to its narrower width.
+      controller.onFullscreenChange(center)
+      expect(viewportCenterInFlow(viewport, size)).toEqual(center)
+
+      // First resize arrives >2 frames later (e.g. 80ms) with height adjusted.
+      vi.advanceTimersByTime(80)
+      resizeTo({ width: 1440, height: 860 })
+      expect(applyingDuringSet).toBe(true)
+      expect(controller.isApplying()).toBe(false)
+      expect(viewportCenterInFlow(viewport, size)).toEqual(center)
+
+      // Second resize narrows the iframe horizontally to its embedded column width.
+      vi.advanceTimersByTime(120)
+      resizeTo({ width: 640, height: 860 })
+      expect(viewportCenterInFlow(viewport, size)).toEqual(center)
+
+      // After the settle window ends, later resizes are left alone.
+      vi.advanceTimersByTime(1000)
+      const settledViewport = viewport
+      resizeTo({ width: 800, height: 860 })
+      expect(viewport).toEqual(settledViewport)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('re-centers immediately when the store already reflects the post-fullscreen size and stops when cancelled', () => {
+    vi.useFakeTimers()
+    try {
+      let size = { width: 1440, height: 900 }
+      let viewport = { x: 220, y: 50, zoom: 1 }
+      const center = viewportCenterInFlow(viewport, size)
+      const listeners = new Set<(s: typeof size, prev: typeof size) => void>()
+      const viewportStore: FullscreenViewportStore = {
+        getState: () => size,
+        subscribe: (fn) => {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        },
+      }
+      const resizeTo = (next: typeof size) => {
+        const prev = size
+        size = next
+        listeners.forEach((fn) => fn(size, prev))
+      }
+
+      const controller = createFullscreenRecenterController({
+        viewportStore,
+        getViewport: () => viewport,
+        setViewport: (next) => {
+          viewport = next
+        },
+      })
+
+      // Resize happens before fullscreenchange fires.
+      size = { width: 600, height: 900 }
+      controller.onFullscreenChange(center)
+      expect(viewportCenterInFlow(viewport, size)).toEqual(center)
+
+      // Cancelling (e.g. user pans) stops tracking further resizes.
+      controller.cancel()
+      const userViewport = { x: 10, y: 20, zoom: 1 }
+      viewport = userViewport
+      resizeTo({ width: 700, height: 900 })
+      expect(viewport).toEqual(userViewport)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

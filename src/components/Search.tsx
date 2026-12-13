@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Architecture } from '../model'
 import { displayName } from '../model'
 import { TypeIcon, typeClass } from '../icons'
@@ -67,7 +67,21 @@ export function Search({
 }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
+  const [shrunk, setShrunk] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const update = () => {
+      const next = el.getBoundingClientRect().width < 229.5
+      setShrunk((prev) => (prev === next ? prev : next))
+    }
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const hits = useMemo<SearchHit[]>(() => searchEntities(arch, query), [arch, query])
 
@@ -84,7 +98,7 @@ export function Search({
       <input
         ref={inputRef}
         type="search"
-        placeholder="Search by name, ID, or alias…"
+        placeholder={shrunk ? 'Search' : 'Search by name, ID, or alias…'}
         value={query}
         onChange={(e) => {
           setQuery(e.target.value)

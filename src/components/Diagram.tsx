@@ -108,6 +108,81 @@ export function viewportKeepingCenter(center: { x: number; y: number }, size: { 
   }
 }
 
+export interface FullscreenViewportStore {
+  getState(): { width: number; height: number }
+  subscribe(
+    listener: (state: { width: number; height: number }, prevState: { width: number; height: number }) => void,
+  ): () => void
+}
+
+const FULLSCREEN_SETTLE_MS = 1000
+
+/**
+ * Re-centers the viewport across a fullscreen transition, including delayed or multi-step resizes
+ * (e.g. an embedded iframe reflowing back to a narrower parent layout), until the size settles or the user moves.
+ */
+export function createFullscreenRecenterController({
+  viewportStore,
+  getViewport,
+  setViewport,
+  settleMs = FULLSCREEN_SETTLE_MS,
+}: {
+  viewportStore: FullscreenViewportStore
+  getViewport: () => Viewport
+  setViewport: (viewport: Viewport) => unknown
+  settleMs?: number
+}) {
+  let activeCenter: { x: number; y: number } | null = null
+  let unsubscribe: (() => void) | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let applying = false
+
+  const apply = (center: { x: number; y: number }, size: { width: number; height: number }) => {
+    if (size.width <= 0 || size.height <= 0) return
+    const current = getViewport()
+    const next = viewportKeepingCenter(center, size, current.zoom)
+    if (Math.abs(current.x - next.x) < 1e-6 && Math.abs(current.y - next.y) < 1e-6) return
+    applying = true
+    try {
+      void setViewport(next)
+    } finally {
+      applying = false
+    }
+  }
+
+  const cancel = () => {
+    activeCenter = null
+    if (unsubscribe) {
+      unsubscribe()
+      unsubscribe = null
+    }
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+
+  const onFullscreenChange = (center: { x: number; y: number } | null) => {
+    cancel()
+    if (!center) return
+    activeCenter = center
+    apply(center, viewportStore.getState())
+    unsubscribe = viewportStore.subscribe((state, prevState) => {
+      if (!activeCenter) return
+      if (state.width !== prevState.width || state.height !== prevState.height) {
+        apply(activeCenter, state)
+      }
+    })
+    timer = setTimeout(cancel, settleMs)
+  }
+
+  return {
+    onFullscreenChange,
+    cancel,
+    isApplying: () => applying,
+  }
+}
+
 export function isMacPlatform(
   platform = typeof navigator !== 'undefined' ? navigator.platform : '',
   userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '',
@@ -549,6 +624,7 @@ export function Diagram({
 
   const applyFocus = useCallback(
     (req: FocusRequest) => {
+      fullscreenRecenterRef.current?.cancel()
       focusFrameIdRef.current++
       if (req.onlyIfHidden && req.ids.every(isFullyVisible)) return
       const targetNodes = req.ids.map((id) => getInternalNode(id)).filter((n): n is NonNullable<typeof n> => n != null)
@@ -852,6 +928,7 @@ export function Diagram({
   const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement)
   // The diagram point at the screen center. Saved on every move so it is still correct if full screen is exited with Esc.
   const viewCenterRef = useRef<{ x: number; y: number } | null>(null)
+  const fullscreenRecenterRef = useRef<ReturnType<typeof createFullscreenRecenterController> | null>(null)
   const captureViewCenter = useCallback(
     (viewport: Viewport = getViewport()) => {
       const { width, height } = store.viewportStore.getState()
@@ -860,20 +937,22 @@ export function Diagram({
     [getViewport, store],
   )
   useEffect(() => {
+    const controller = createFullscreenRecenterController({
+      viewportStore: store.viewportStore,
+      getViewport,
+      setViewport,
+    })
+    fullscreenRecenterRef.current = controller
     const onChange = () => {
       setIsFullscreen(!!document.fullscreenElement)
-      const center = viewCenterRef.current
-      if (!center) return
-      // Wait two frames so React Flow has measured the new size before re-centering.
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          const { width, height } = store.viewportStore.getState()
-          if (width > 0 && height > 0) void setViewport(viewportKeepingCenter(center, { width, height }, getViewport().zoom))
-        }),
-      )
+      controller.onFullscreenChange(viewCenterRef.current)
     }
     document.addEventListener('fullscreenchange', onChange)
-    return () => document.removeEventListener('fullscreenchange', onChange)
+    return () => {
+      document.removeEventListener('fullscreenchange', onChange)
+      controller.cancel()
+      fullscreenRecenterRef.current = null
+    }
   }, [getViewport, setViewport, store])
   const toggleFullscreen = () => {
     viewCenterRef.current = captureViewCenter()
@@ -989,6 +1068,7 @@ export function Diagram({
         }}
         onNodeDoubleClick={(_, n) => n.type === 'container' && fitContainer(n.id)}
         onNodeClick={(ev, n) => {
+          fullscreenRecenterRef.current?.cancel()
           // The second click of a double-click must not toggle again, or it would undo the first and interfere with the double-click action.
           if (ev.detail > 1) return
           const multiSelect = ev.metaKey || ev.ctrlKey || ev.shiftKey
@@ -1002,6 +1082,7 @@ export function Diagram({
           setNodes((all) => nodesAfterNodeClick(all, n, selection, multiSelect))
         }}
         onEdgeClick={(_, e) => {
+          fullscreenRecenterRef.current?.cancel()
           const ids = (e.data as FloatingEdgeData).connectionIds
           const next: Selection = ids.length === 1 ? { type: 'entity', id: ids[0] } : { type: 'bundle', edgeId: e.id, connectionIds: ids, source: e.source, target: e.target }
           const isSelected = selection?.type === 'bundle' ? selection.edgeId === e.id && next.type === 'bundle' : selection?.type === 'entity' && next.type === 'entity' && selection.id === next.id
@@ -1012,7 +1093,18 @@ export function Diagram({
             else applyFocus(req)
           }
         }}
-        onMove={(_, viewport) => {
+        onMoveStart={(event) => {
+          if (event || !fullscreenRecenterRef.current?.isApplying()) {
+            fullscreenRecenterRef.current?.cancel()
+          }
+        }}
+        onMove={(event, viewport) => {
+          if (event || !fullscreenRecenterRef.current?.isApplying()) {
+            fullscreenRecenterRef.current?.cancel()
+          }
+          viewCenterRef.current = captureViewCenter(viewport)
+        }}
+        onMoveEnd={(_, viewport) => {
           viewCenterRef.current = captureViewCenter(viewport)
         }}
         panOnScroll
@@ -1021,8 +1113,12 @@ export function Diagram({
         zoomOnPinch
         zoomActivationKeyCode={null}
         zoomOnDoubleClick={false}
-        onSelectionStart={() => onSelect(null)}
+        onSelectionStart={() => {
+          fullscreenRecenterRef.current?.cancel()
+          onSelect(null)
+        }}
         onPaneClick={(ev) => {
+          fullscreenRecenterRef.current?.cancel()
           onSelect(null)
           // A double-click on the background re-runs the current layout to rearrange entities.
           if (ev.detail > 1) setRerunKey((k) => k + 1)
@@ -1059,7 +1155,14 @@ export function Diagram({
           </button>
         )}
         <Controls showInteractive={false} showFitView={false} showZoom={false}>
-          <ControlButton onClick={() => void fitView({ duration: 300, padding: FIT_PADDING })} title="Fit view" aria-label="Fit view">
+          <ControlButton
+            onClick={() => {
+              fullscreenRecenterRef.current?.cancel()
+              void fitView({ duration: 300, padding: FIT_PADDING })
+            }}
+            title="Fit view"
+            aria-label="Fit view"
+          >
             <UiIcon name="scan" size={19} />
           </ControlButton>
           <ControlButton
