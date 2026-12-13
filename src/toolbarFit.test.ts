@@ -33,4 +33,14 @@ describe('computeToolbarFit', () => {
     expect(computeToolbarFit(1106, fractional)).toBe('no-brand')
     expect(computeToolbarFit(1107, fractional)).toBe('full')
   })
+
+  it('skips "no-brand" and keeps "full" until compact is needed when brand is hidden', () => {
+    const noBrand: ToolbarMetrics = {
+      brandWidth: 0,
+      restWidth: 800,
+      gap: 10,
+    }
+    expect(computeToolbarFit(800, noBrand)).toBe('full')
+    expect(computeToolbarFit(799, noBrand)).toBe('compact')
+  })
 })

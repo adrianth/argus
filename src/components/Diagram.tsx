@@ -377,6 +377,7 @@ interface Props {
   onCloseFlow?: () => void
   onRecordCommand?: (command: HistoryCommand) => void
   historyHandleRef?: RefObject<DiagramHistoryHandle | null>
+  showControls?: boolean
 }
 
 // React Flow 13 reads a numeric padding as pixels, so use a string for a screen-relative margin.
@@ -452,6 +453,7 @@ export function Diagram({
   onCloseFlow,
   onRecordCommand,
   historyHandleRef,
+  showControls = true,
 }: Props) {
   const { fitView, setViewport, getViewport, getInternalNode, getNodes, getNodesBounds } = useReactFlow()
   const store = useReactFlowStoreApi()
@@ -488,7 +490,10 @@ export function Diagram({
     setShowConfidenceBadges(next)
   }
   useEffect(() => {
-    if (!badgesMenuOpen) return
+    if (!showControls) setBadgesMenuOpen(false)
+  }, [showControls])
+  useEffect(() => {
+    if (!badgesMenuOpen || !showControls) return
     const onPointerDown = (e: PointerEvent) => {
       if (badgesMenuRef.current && !badgesMenuRef.current.contains(e.target as HTMLElement)) {
         setBadgesMenuOpen(false)
@@ -1154,67 +1159,69 @@ export function Diagram({
             Close flow
           </button>
         )}
-        <Controls showInteractive={false} showFitView={false} showZoom={false}>
-          <ControlButton
-            onClick={() => {
-              fullscreenRecenterRef.current?.cancel()
-              void fitView({ duration: 300, padding: FIT_PADDING })
-            }}
-            title="Fit view"
-            aria-label="Fit view"
-          >
-            <UiIcon name="scan" size={19} />
-          </ControlButton>
-          <ControlButton
-            onClick={toggleGrid}
-            title={showGrid ? 'Hide grid' : 'Show grid'}
-            aria-label={showGrid ? 'Hide grid' : 'Show grid'}
-            aria-pressed={showGrid}
-            className={showGrid ? 'is-active' : undefined}
-          >
-            <UiIcon name="grid" size={19} />
-          </ControlButton>
-          <div className="controls-menu" ref={badgesMenuRef}>
+        {showControls && (
+          <Controls showInteractive={false} showFitView={false} showZoom={false}>
             <ControlButton
-              onClick={() => setBadgesMenuOpen((o) => !o)}
-              title="Badges"
-              aria-label="Badges"
-              aria-haspopup="dialog"
-              aria-expanded={badgesMenuOpen}
-              className={showLifecycleBadges || showConfidenceBadges ? 'is-active' : undefined}
+              onClick={() => {
+                fullscreenRecenterRef.current?.cancel()
+                void fitView({ duration: 300, padding: FIT_PADDING })
+              }}
+              title="Fit view"
+              aria-label="Fit view"
             >
-              <UiIcon name="info" size={19} />
+              <UiIcon name="scan" size={19} />
             </ControlButton>
-            {badgesMenuOpen && (
-              <div className="controls-menu-panel" role="group" aria-label="Badge visibility">
-                <label className="controls-menu-option">
-                  <input type="checkbox" checked={showLifecycleBadges} onChange={toggleLifecycleBadges} />
-                  <span>Lifecycle</span>
-                </label>
-                <label className="controls-menu-option">
-                  <input type="checkbox" checked={showConfidenceBadges} onChange={toggleConfidenceBadges} />
-                  <span>Confidence</span>
-                </label>
-              </div>
-            )}
-          </div>
-          <ControlButton
-            onClick={() => void savePng()}
-            title="Copy view as PNG"
-            aria-label="Copy view as PNG"
-            className={pngCopied ? 'is-copied' : undefined}
-          >
-            <UiIcon name={pngCopied ? 'check' : 'camera'} size={19} />
-            {pngCopied && <span>Copied</span>}
-          </ControlButton>
-          <ControlButton
-            onClick={toggleFullscreen}
-            title={isFullscreen ? 'Exit full screen' : 'Full screen'}
-            aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
-          >
-            <UiIcon name={isFullscreen ? 'minimize' : 'maximize'} size={19} />
-          </ControlButton>
-        </Controls>
+            <ControlButton
+              onClick={toggleGrid}
+              title={showGrid ? 'Hide grid' : 'Show grid'}
+              aria-label={showGrid ? 'Hide grid' : 'Show grid'}
+              aria-pressed={showGrid}
+              className={showGrid ? 'is-active' : undefined}
+            >
+              <UiIcon name="grid" size={19} />
+            </ControlButton>
+            <div className="controls-menu" ref={badgesMenuRef}>
+              <ControlButton
+                onClick={() => setBadgesMenuOpen((o) => !o)}
+                title="Badges"
+                aria-label="Badges"
+                aria-haspopup="dialog"
+                aria-expanded={badgesMenuOpen}
+                className={showLifecycleBadges || showConfidenceBadges ? 'is-active' : undefined}
+              >
+                <UiIcon name="info" size={19} />
+              </ControlButton>
+              {badgesMenuOpen && (
+                <div className="controls-menu-panel" role="group" aria-label="Badge visibility">
+                  <label className="controls-menu-option">
+                    <input type="checkbox" checked={showLifecycleBadges} onChange={toggleLifecycleBadges} />
+                    <span>Lifecycle</span>
+                  </label>
+                  <label className="controls-menu-option">
+                    <input type="checkbox" checked={showConfidenceBadges} onChange={toggleConfidenceBadges} />
+                    <span>Confidence</span>
+                  </label>
+                </div>
+              )}
+            </div>
+            <ControlButton
+              onClick={() => void savePng()}
+              title="Copy view as PNG"
+              aria-label="Copy view as PNG"
+              className={pngCopied ? 'is-copied' : undefined}
+            >
+              <UiIcon name={pngCopied ? 'check' : 'camera'} size={19} />
+              {pngCopied && <span>Copied</span>}
+            </ControlButton>
+            <ControlButton
+              onClick={toggleFullscreen}
+              title={isFullscreen ? 'Exit full screen' : 'Full screen'}
+              aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
+            >
+              <UiIcon name={isFullscreen ? 'minimize' : 'maximize'} size={19} />
+            </ControlButton>
+          </Controls>
+        )}
       </ReactFlow>
     </div>
   )

@@ -18,7 +18,15 @@ import {
   type HistoryCommand,
 } from './history'
 import { fetchYamlFromUrl, getYamlUrlParam } from './urlLoader'
-import { parseYamlMessage } from './messageLoader'
+import {
+  DEFAULT_UI_CONFIG,
+  mergeUiConfig,
+  parseConfigureMessage,
+  parseYamlMessage,
+  resolveBorder,
+  resolveToolbarVisibility,
+  type UiConfig,
+} from './messageLoader'
 import { isCopyShortcut, isEditableTarget, isPasteShortcut } from './clipboard'
 import { Diagram, type DiagramHistoryHandle, type FocusRequest } from './components/Diagram'
 import { Sidebar } from './components/Sidebar'
@@ -148,6 +156,16 @@ export default function App() {
   const toolbarMetricsRef = useRef<ToolbarMetrics | null>(null)
   const [toolbarFit, setToolbarFit] = useState<ToolbarFit>('full')
   const [themeMode, setThemeMode] = useThemeMode()
+  const [uiConfig, setUiConfig] = useState<UiConfig>(DEFAULT_UI_CONFIG)
+  const [toolbarHovered, setToolbarHovered] = useState(false)
+  const [toolbarControlFocused, setToolbarControlFocused] = useState(false)
+
+  const toolbarVisibility = useMemo(() => resolveToolbarVisibility(uiConfig), [uiConfig])
+  const showBorder = resolveBorder(uiConfig)
+  const allowDropAndPaste = !embedded && (toolbarVisibility.open || toolbarVisibility.paste)
+  const isDownloadOpen = downloadOpen && toolbarVisibility.download
+  const toolbarAutoHide = !uiConfig.toolbarVisible
+  const toolbarRevealed = !toolbarAutoHide || toolbarHovered || toolbarControlFocused || isDownloadOpen
 
   const result = loaded?.result ?? null
   const arch = result?.architecture ?? null
@@ -466,7 +484,7 @@ export default function App() {
   }, [applyLoaded])
 
   useEffect(() => {
-    if (embedded) return
+    if (!allowDropAndPaste) return
     const prevent = (e: DragEvent) => e.preventDefault()
     window.addEventListener('dragover', prevent)
     window.addEventListener('drop', prevent)
@@ -474,19 +492,39 @@ export default function App() {
       window.removeEventListener('dragover', prevent)
       window.removeEventListener('drop', prevent)
     }
-  }, [])
+  }, [allowDropAndPaste])
 
-  // Lets another page or frame load YAML via window.postMessage({ type: 'argus:load-yaml', yaml, fileName? }).
+  // Lets another page or frame load YAML (`argus:load-yaml`) or configure the viewer UI (`argus:configure`).
   useEffect(() => {
-    if (embedded) return
     const onMessage = (e: MessageEvent) => {
+      const configPatch = parseConfigureMessage(e.data)
+      if (configPatch) {
+        setUiConfig((prev) => mergeUiConfig(prev, configPatch))
+        return
+      }
+      if (embedded) return
       const loadedYaml = parseYamlMessage(e.data)
       if (!loadedYaml) return
       loadText(loadedYaml.fileName, loadedYaml.yaml)
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [embedded, loadText])
+  }, [loadText])
+
+  useEffect(() => {
+    if (uiConfig.toolbarVisible) {
+      setToolbarHovered(false)
+      setToolbarControlFocused(false)
+    }
+  }, [uiConfig.toolbarVisible])
+
+  useEffect(() => {
+    if (!allowDropAndPaste) setDragging(false)
+  }, [allowDropAndPaste])
+
+  useEffect(() => {
+    if (!toolbarVisibility.download) setDownloadOpen(false)
+  }, [toolbarVisibility.download])
 
   // Lets the user paste YAML with Ctrl/Cmd+V as long as no form field is focused.
   // Browsers only dispatch `paste` to editable targets in some cases (e.g. Safari/Firefox on a plain page),
@@ -515,7 +553,7 @@ export default function App() {
   }, [applyLoaded])
 
   useEffect(() => {
-    if (embedded) return
+    if (!allowDropAndPaste) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (!isPasteShortcut(e)) return
       if (isEditableTarget(e.target as HTMLElement | null)) return
@@ -534,7 +572,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('paste', onPaste)
     }
-  }, [embedded, loadText])
+  }, [allowDropAndPaste, loadText])
 
   // Lets the user copy the current YAML with Ctrl/Cmd+C when no editable field or text is selected.
   useEffect(() => {
@@ -554,7 +592,7 @@ export default function App() {
   }, [loaded?.yaml])
 
   useEffect(() => {
-    if (!downloadOpen) return
+    if (!isDownloadOpen) return
     const onPointerDown = (e: PointerEvent) => {
       if (downloadMenuRef.current && !downloadMenuRef.current.contains(e.target as Node)) {
         setDownloadOpen(false)
@@ -615,7 +653,7 @@ export default function App() {
 
   useLayoutEffect(() => {
     syncToolbarFit(true)
-  }, [syncToolbarFit, arch, perspectives, flows, loaded])
+  }, [syncToolbarFit, arch, perspectives, flows, loaded, toolbarVisibility])
 
   useEffect(() => {
     const el = toolbarRef.current
@@ -629,84 +667,117 @@ export default function App() {
     <ThemeContext.Provider value={themeMode}>
     <ActionsContext.Provider value={actions}>
       <div
-        className={`app${dragging ? ' dragging' : ''}`}
-        onDragEnter={() => !embedded && setDragging(true)}
+        className={`app${dragging && allowDropAndPaste ? ' dragging' : ''}${showBorder ? ' app--bordered' : ''}`}
+        onDragEnter={() => allowDropAndPaste && setDragging(true)}
         onDragLeave={(e) => e.currentTarget === e.target && setDragging(false)}
         onDrop={(e) => {
-          if (embedded) return
+          if (!allowDropAndPaste) return
           e.preventDefault()
           setDragging(false)
           const file = e.dataTransfer.files[0]
           if (file) void loadFile(file)
         }}
       >
-        <header className="toolbar" ref={toolbarRef} data-fit={toolbarFit}>
-          <div className="app-title app-brand">
-            <a
-              href="https://adrianth.github.io/argus/"
-              rel="noopener noreferrer"
-              className="app-brand-link"
-              aria-label="Argus"
-              title="Argus"
-            >
-              <img src={logoUrl} alt="" className="app-logo" />
-              <strong>Argus</strong>
-            </a>
-          </div>
-          {arch && (
-            <>
-              <Search arch={arch} onPick={(id) => navigate(id, { zoomToReadable: true })} onPickFlow={chooseFlow} />
-              <label className="control" title="Layout">
-                <span className="control-label">Layout</span>
-                <select aria-label="Layout" value={layout} onChange={(e) => changeLayout(e.target.value as LayoutKind)}>
-                  {LAYOUTS.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {perspectives.length > 0 && (
-                <label className="control control-shrinkable" title="Perspective">
-                  <span className="control-label">Perspective</span>
-                  <select
-                    aria-label="Perspective"
-                    value={effectivePerspectiveId}
-                    onChange={(e) => setPerspectiveId(e.target.value)}
-                  >
-                    {perspectives.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {displayName(p)}
-                      </option>
-                    ))}
-                    <option value="">Ungrouped</option>
-                  </select>
-                </label>
-              )}
-              {flows.length > 0 && (
-                <label className="control control-shrinkable" title="Flow">
-                  <span className="control-label">Flow</span>
-                  <select aria-label="Flow" value={activeFlow ? flowId : ''} onChange={(e) => chooseFlow(e.target.value)}>
-                    <option value="">All components</option>
-                    {flows.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name || f.id}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </>
-          )}
-          <div className="spacer" />
-            <button
-              className="toolbar-button"
-              title="Open YAML: choose an architecture file from your computer"
-              aria-label="Open YAML"
-              onClick={() => fileInput.current?.click()}
-            >
-              <UiIcon name="folder-open" />
-            </button>
+        <div
+          className={`toolbar-host${toolbarAutoHide ? ' toolbar-host--autohide' : ''}${toolbarRevealed ? ' is-revealed' : ''}`}
+          onMouseEnter={() => {
+            if (toolbarAutoHide) setToolbarHovered(true)
+          }}
+          onMouseLeave={() => {
+            if (toolbarAutoHide) setToolbarHovered(false)
+          }}
+          onFocusCapture={(e) => {
+            if (!toolbarAutoHide) return
+            const el = e.target as HTMLElement | null
+            if (el && (el.tagName === 'INPUT' || el.tagName === 'SELECT')) {
+              setToolbarControlFocused(true)
+            }
+          }}
+          onBlurCapture={(e) => {
+            if (!toolbarAutoHide) return
+            const next = e.relatedTarget as HTMLElement | null
+            if (next && e.currentTarget.contains(next) && (next.tagName === 'INPUT' || next.tagName === 'SELECT')) {
+              return
+            }
+            setToolbarControlFocused(false)
+          }}
+        >
+          {toolbarAutoHide && <div className="toolbar-hover-trigger" aria-hidden="true" />}
+          <header className="toolbar" ref={toolbarRef} data-fit={toolbarFit}>
+            {toolbarVisibility.brand && (
+              <div className="app-title app-brand">
+                <a
+                  href="https://adrianth.github.io/argus/"
+                  rel="noopener noreferrer"
+                  className="app-brand-link"
+                  aria-label="Argus"
+                  title="Argus"
+                >
+                  <img src={logoUrl} alt="" className="app-logo" />
+                  <strong>Argus</strong>
+                </a>
+              </div>
+            )}
+            {arch && (
+              <>
+                {toolbarVisibility.search && (
+                  <Search arch={arch} onPick={(id) => navigate(id, { zoomToReadable: true })} onPickFlow={chooseFlow} />
+                )}
+                {toolbarVisibility.layout && (
+                  <label className="control" title="Layout">
+                    <span className="control-label">Layout</span>
+                    <select aria-label="Layout" value={layout} onChange={(e) => changeLayout(e.target.value as LayoutKind)}>
+                      {LAYOUTS.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {perspectives.length > 0 && toolbarVisibility.perspective && (
+                  <label className="control control-shrinkable" title="Perspective">
+                    <span className="control-label">Perspective</span>
+                    <select
+                      aria-label="Perspective"
+                      value={effectivePerspectiveId}
+                      onChange={(e) => setPerspectiveId(e.target.value)}
+                    >
+                      {perspectives.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {displayName(p)}
+                        </option>
+                      ))}
+                      <option value="">Ungrouped</option>
+                    </select>
+                  </label>
+                )}
+                {flows.length > 0 && toolbarVisibility.flow && (
+                  <label className="control control-shrinkable" title="Flow">
+                    <span className="control-label">Flow</span>
+                    <select aria-label="Flow" value={activeFlow ? flowId : ''} onChange={(e) => chooseFlow(e.target.value)}>
+                      <option value="">All components</option>
+                      {flows.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name || f.id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </>
+            )}
+            <div className="spacer" />
+            {toolbarVisibility.open && (
+              <button
+                className="toolbar-button"
+                title="Open YAML: choose an architecture file from your computer"
+                aria-label="Open YAML"
+                onClick={() => fileInput.current?.click()}
+              >
+                <UiIcon name="folder-open" />
+              </button>
+            )}
             <input
               ref={fileInput}
               type="file"
@@ -718,7 +789,7 @@ export default function App() {
                 e.target.value = ''
               }}
             />
-            {!embedded && (
+            {!embedded && toolbarVisibility.paste && (
               <button
                 className="toolbar-button"
                 title="Paste YAML: load an architecture YAML from your clipboard"
@@ -728,19 +799,19 @@ export default function App() {
                 <UiIcon name="clipboard-paste" />
               </button>
             )}
-            {loaded && (
+            {loaded && toolbarVisibility.download && (
               <div className="toolbar-menu" ref={downloadMenuRef}>
                 <button
                   className="toolbar-button"
                   title="Download"
                   aria-label="Download"
                   aria-haspopup="menu"
-                  aria-expanded={downloadOpen}
+                  aria-expanded={isDownloadOpen}
                   onClick={() => setDownloadOpen((open) => !open)}
                 >
                   <UiIcon name="download" />
                 </button>
-                {downloadOpen && (
+                {isDownloadOpen && (
                   <div className="toolbar-menu-panel" role="menu" aria-label="Download options">
                     <button
                       className="toolbar-menu-item"
@@ -776,25 +847,30 @@ export default function App() {
                 )}
               </div>
             )}
-            <button
-              className="toolbar-button"
-              title={`Theme: ${themeMode} (click to change)`}
-              aria-label="Toggle color theme"
-              onClick={() => setThemeMode(NEXT_THEME[themeMode])}
-            >
-              <UiIcon name={THEME_ICON[themeMode]} />
-            </button>
-            <a
-              className="toolbar-button"
-              href="https://github.com/adrianth/argus"
-              target="_blank"
-              rel="noopener noreferrer"
-              title="GitHub repository"
-              aria-label="GitHub repository"
-            >
-              <UiIcon name="github" />
-            </a>
-        </header>
+            {toolbarVisibility.theme && (
+              <button
+                className="toolbar-button"
+                title={`Theme: ${themeMode} (click to change)`}
+                aria-label="Toggle color theme"
+                onClick={() => setThemeMode(NEXT_THEME[themeMode])}
+              >
+                <UiIcon name={THEME_ICON[themeMode]} />
+              </button>
+            )}
+            {toolbarVisibility.github && (
+              <a
+                className="toolbar-button"
+                href="https://github.com/adrianth/argus"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="GitHub repository"
+                aria-label="GitHub repository"
+              >
+                <UiIcon name="github" />
+              </a>
+            )}
+          </header>
+        </div>
 
         <main className="main">
           {arch && viewArch ? (
@@ -813,6 +889,7 @@ export default function App() {
                   onCloseFlow={() => chooseFlow('')}
                   onRecordCommand={recordCommand}
                   historyHandleRef={diagramHistoryRef}
+                  showControls={uiConfig.controls}
                 />
               </ReactFlowProvider>
               {selection && (
@@ -871,8 +948,8 @@ export default function App() {
         </main>
 
         {result && arch && <DiagnosticsPanel diagnostics={result.diagnostics} arch={arch} onNavigate={navigate} />}
-        {!embedded && <div ref={pasteSink} className="paste-sink" contentEditable suppressContentEditableWarning tabIndex={-1} aria-hidden="true" />}
-        {dragging && <div className="drop-overlay">Drop YAML file to open</div>}
+        {allowDropAndPaste && <div ref={pasteSink} className="paste-sink" contentEditable suppressContentEditableWarning tabIndex={-1} aria-hidden="true" />}
+        {dragging && allowDropAndPaste && <div className="drop-overlay">Drop YAML file to open</div>}
       </div>
     </ActionsContext.Provider>
     </ThemeContext.Provider>

@@ -21,8 +21,8 @@ export interface ToolbarMetrics {
  */
 export function computeToolbarFit(availableWidth: number, metrics: ToolbarMetrics): ToolbarFit {
   const { brandWidth, restWidth, gap } = metrics
-  if (availableWidth >= Math.ceil(restWidth + brandWidth + gap)) return 'full'
-  if (availableWidth >= Math.ceil(restWidth)) return 'no-brand'
+  if (brandWidth > 0 && availableWidth >= Math.ceil(restWidth + brandWidth + gap)) return 'full'
+  if (availableWidth >= Math.ceil(restWidth)) return brandWidth > 0 ? 'no-brand' : 'full'
   return 'compact'
 }
 
@@ -42,12 +42,13 @@ export function measureToolbarMetrics(toolbar: HTMLElement): ToolbarMetrics | nu
   const prevFit = toolbar.dataset.fit
   toolbar.dataset.fit = 'full'
   try {
+    const brandEl = toolbar.querySelector<HTMLElement>('.app-brand')
     const brandLink = toolbar.querySelector<HTMLElement>('.app-brand-link')
-    if (!brandLink) return null
+    const brandVisible = !!brandEl && !!brandLink && getComputedStyle(brandEl).display !== 'none'
 
     const style = getComputedStyle(toolbar)
     const gap = parseFloat(style.columnGap || style.gap) || 0
-    const brandWidth = brandLink.getBoundingClientRect().width
+    const brandWidth = brandVisible ? brandLink.getBoundingClientRect().width : 0
 
     let restItemsWidth = 0
     let restItemCount = 0

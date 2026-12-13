@@ -106,9 +106,35 @@ button.primary {
 }
 
 .app {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
+}
+.app--bordered {
+  border: 1px solid var(--border);
+}
+.toolbar-host {
+  flex: none;
+}
+.toolbar-host--autohide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  pointer-events: none;
+}
+.toolbar-hover-trigger {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 16px;
+  pointer-events: auto;
+}
+.toolbar-host--autohide.is-revealed .toolbar-hover-trigger {
+  pointer-events: none;
 }
 .toolbar {
   position: relative;
@@ -116,11 +142,26 @@ button.primary {
   z-index: 50;
   display: flex;
   align-items: center;
+  min-height: 49px;
   overflow-x: clip;
   gap: 10px;
   padding: 8px 14px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
+}
+.toolbar-host--autohide .toolbar {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-100%);
+  pointer-events: none;
+  transition: transform 0.16s ease, opacity 0.16s ease, visibility 0.16s;
+}
+.toolbar-host--autohide.is-revealed .toolbar {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+  pointer-events: auto;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
 }
 .app-title {
   flex: 1 0 auto;

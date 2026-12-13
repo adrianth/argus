@@ -3,7 +3,60 @@ import type { LoadedYaml } from './urlLoader'
 /** `type` value a `window.postMessage()` payload must carry to load a diagram. */
 export const YAML_MESSAGE_TYPE = 'argus:load-yaml'
 
+/** `type` value a `window.postMessage()` payload must carry to configure the viewer UI. */
+export const CONFIGURE_MESSAGE_TYPE = 'argus:configure'
+
 const DEFAULT_FILE_NAME = 'message.yaml'
+
+/** Individual items inside the top toolbar that can be toggled via `argus:configure`. */
+export const TOOLBAR_ITEM_KEYS = [
+  'brand',
+  'search',
+  'layout',
+  'perspective',
+  'flow',
+  'open',
+  'paste',
+  'download',
+  'theme',
+  'github',
+] as const
+
+export type ToolbarItemKey = (typeof TOOLBAR_ITEM_KEYS)[number]
+
+/** Toolbar action buttons hidden by default when `embed: true` is configured. */
+export const EMBED_HIDDEN_TOOLBAR_ITEMS: readonly ToolbarItemKey[] = [
+  'open',
+  'paste',
+  'download',
+  'theme',
+  'github',
+]
+
+const EMBED_HIDDEN_SET = new Set<ToolbarItemKey>(EMBED_HIDDEN_TOOLBAR_ITEMS)
+
+export interface UiConfig {
+  embed: boolean
+  border?: boolean
+  controls: boolean
+  toolbarVisible: boolean
+  toolbarItems: Partial<Record<ToolbarItemKey, boolean>>
+}
+
+export const DEFAULT_UI_CONFIG: UiConfig = {
+  embed: false,
+  controls: true,
+  toolbarVisible: true,
+  toolbarItems: {},
+}
+
+export interface ConfigureMessagePatch {
+  embed?: boolean
+  border?: boolean
+  controls?: boolean
+  toolbarVisible?: boolean
+  toolbarItems?: Partial<Record<ToolbarItemKey, boolean>>
+}
 
 /** Extracts YAML content from a `postMessage` payload shaped as `{ type, yaml, fileName? }`, or returns null if it does not match. */
 export function parseYamlMessage(data: unknown): LoadedYaml | null {
@@ -13,4 +66,69 @@ export function parseYamlMessage(data: unknown): LoadedYaml | null {
   if (typeof message.yaml !== 'string' || !message.yaml.trim()) return null
   const fileName = typeof message.fileName === 'string' && message.fileName.trim() ? message.fileName.trim() : DEFAULT_FILE_NAME
   return { fileName, yaml: message.yaml }
+}
+
+/**
+ * Extracts UI configuration options from a `postMessage` payload shaped as
+ * `{ type: 'argus:configure', embed?, border?, controls?, toolbar? }`, or returns null if it does not match.
+ */
+export function parseConfigureMessage(data: unknown): ConfigureMessagePatch | null {
+  if (!data || typeof data !== 'object') return null
+  const message = data as { type?: unknown; embed?: unknown; border?: unknown; controls?: unknown; toolbar?: unknown }
+  if (message.type !== CONFIGURE_MESSAGE_TYPE) return null
+
+  const patch: ConfigureMessagePatch = {}
+  if (typeof message.embed === 'boolean') patch.embed = message.embed
+  if (typeof message.border === 'boolean') patch.border = message.border
+  if (typeof message.controls === 'boolean') patch.controls = message.controls
+
+  if (typeof message.toolbar === 'boolean') {
+    patch.toolbarVisible = message.toolbar
+  } else if (message.toolbar && typeof message.toolbar === 'object' && !Array.isArray(message.toolbar)) {
+    const toolbar = message.toolbar as Record<string, unknown>
+    if (typeof toolbar.visible === 'boolean') patch.toolbarVisible = toolbar.visible
+    const items: Partial<Record<ToolbarItemKey, boolean>> = {}
+    let hasItems = false
+    for (const key of TOOLBAR_ITEM_KEYS) {
+      if (typeof toolbar[key] === 'boolean') {
+        items[key] = toolbar[key]
+        hasItems = true
+      }
+    }
+    if (hasItems) patch.toolbarItems = items
+  }
+
+  return patch
+}
+
+/** Merges a `ConfigureMessagePatch` into the current `UiConfig`, preserving unspecified fields. */
+export function mergeUiConfig(prev: UiConfig, patch: ConfigureMessagePatch): UiConfig {
+  return {
+    embed: patch.embed ?? prev.embed,
+    border: patch.border ?? prev.border,
+    controls: patch.controls ?? prev.controls,
+    toolbarVisible: patch.toolbarVisible ?? prev.toolbarVisible,
+    toolbarItems: patch.toolbarItems
+      ? { ...prev.toolbarItems, ...patch.toolbarItems }
+      : prev.toolbarItems,
+  }
+}
+
+/** Computes effective visibility for the 1px exterior border given the current `UiConfig`. */
+export function resolveBorder(config: UiConfig): boolean {
+  return config.border ?? config.embed
+}
+
+/** Computes effective visibility for every toolbar item given the current `UiConfig`. */
+export function resolveToolbarVisibility(config: UiConfig): Record<ToolbarItemKey, boolean> {
+  const result = {} as Record<ToolbarItemKey, boolean>
+  for (const key of TOOLBAR_ITEM_KEYS) {
+    const override = config.toolbarItems[key]
+    if (override !== undefined) {
+      result[key] = override
+    } else {
+      result[key] = !(config.embed && EMBED_HIDDEN_SET.has(key))
+    }
+  }
+  return result
 }
