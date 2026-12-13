@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
 import { parseArchitecture, type ParseResult } from './parse'
 import { defaultPerspectiveId, displayName, type Architecture, type Flow } from './model'
-import { collapsibleGroups, filterByFlow, resolveFocusNodeIds, resolveNavigationTarget } from './graph'
+import { filterByFlow, resolveFocusNodeIds, resolveNavigationTarget } from './graph'
 import { LAYOUTS, type LayoutKind } from './layout'
 import { ActionsContext, type Actions, type Selection } from './context'
 import { canExport, downloadExport, readEmbeddedPayload, type ExportPayload } from './exporter'
@@ -26,6 +26,13 @@ import { DiagnosticsPanel } from './components/DiagnosticsPanel'
 import { Search } from './components/Search'
 import { ThemeContext, useThemeMode, type ThemeMode } from './theme'
 import { UiIcon } from './icons'
+import {
+  computeToolbarFit,
+  getToolbarAvailableWidth,
+  measureToolbarMetrics,
+  type ToolbarFit,
+  type ToolbarMetrics,
+} from './toolbarFit'
 import sampleYaml from './sample.yaml?raw'
 import promptTemplate from '../docs/prompts/argus-prompt-template.md?raw'
 import logoUrl from '../docs/images/logo.svg'
@@ -137,6 +144,9 @@ export default function App() {
   const manualLoadRef = useRef(false)
   const commandHistoryRef = useRef<CommandHistory>(createHistory())
   const diagramHistoryRef = useRef<DiagramHistoryHandle | null>(null)
+  const toolbarRef = useRef<HTMLElement>(null)
+  const toolbarMetricsRef = useRef<ToolbarMetrics | null>(null)
+  const [toolbarFit, setToolbarFit] = useState<ToolbarFit>('full')
   const [themeMode, setThemeMode] = useThemeMode()
 
   const result = loaded?.result ?? null
@@ -593,7 +603,27 @@ export default function App() {
     )
   }
 
-  const containers = arch ? collapsibleGroups(arch, effectivePerspectiveId) : []
+  const syncToolbarFit = useCallback((remeasure: boolean) => {
+    const el = toolbarRef.current
+    if (!el) return
+    const metrics = remeasure ? measureToolbarMetrics(el) : (toolbarMetricsRef.current ?? measureToolbarMetrics(el))
+    toolbarMetricsRef.current = metrics
+    if (!metrics) return
+    const next = computeToolbarFit(getToolbarAvailableWidth(el), metrics)
+    setToolbarFit((prev) => (prev === next ? prev : next))
+  }, [])
+
+  useLayoutEffect(() => {
+    syncToolbarFit(true)
+  }, [syncToolbarFit, arch, perspectives, flows, loaded])
+
+  useEffect(() => {
+    const el = toolbarRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => syncToolbarFit(false))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [syncToolbarFit])
 
   return (
     <ThemeContext.Provider value={themeMode}>
@@ -610,9 +640,15 @@ export default function App() {
           if (file) void loadFile(file)
         }}
       >
-        <header className="toolbar">
+        <header className="toolbar" ref={toolbarRef} data-fit={toolbarFit}>
           <div className="app-title app-brand">
-            <a href="https://adrianth.github.io/argus/" rel="noopener noreferrer" className="app-brand-link">
+            <a
+              href="https://adrianth.github.io/argus/"
+              rel="noopener noreferrer"
+              className="app-brand-link"
+              aria-label="Argus"
+              title="Argus"
+            >
               <img src={logoUrl} alt="" className="app-logo" />
               <strong>Argus</strong>
             </a>
@@ -620,9 +656,9 @@ export default function App() {
           {arch && (
             <>
               <Search arch={arch} onPick={(id) => navigate(id, { zoomToReadable: true })} onPickFlow={chooseFlow} />
-              <label className="control">
-                Layout
-                <select value={layout} onChange={(e) => changeLayout(e.target.value as LayoutKind)}>
+              <label className="control" title="Layout">
+                <span className="control-label">Layout</span>
+                <select aria-label="Layout" value={layout} onChange={(e) => changeLayout(e.target.value as LayoutKind)}>
                   {LAYOUTS.map((l) => (
                     <option key={l.id} value={l.id}>
                       {l.label}
@@ -631,9 +667,13 @@ export default function App() {
                 </select>
               </label>
               {perspectives.length > 0 && (
-                <label className="control">
-                  Perspective
-                  <select value={effectivePerspectiveId} onChange={(e) => setPerspectiveId(e.target.value)}>
+                <label className="control control-shrinkable" title="Perspective">
+                  <span className="control-label">Perspective</span>
+                  <select
+                    aria-label="Perspective"
+                    value={effectivePerspectiveId}
+                    onChange={(e) => setPerspectiveId(e.target.value)}
+                  >
                     {perspectives.map((p) => (
                       <option key={p.id} value={p.id}>
                         {displayName(p)}
@@ -644,9 +684,9 @@ export default function App() {
                 </label>
               )}
               {flows.length > 0 && (
-                <label className="control">
-                  Flow
-                  <select value={activeFlow ? flowId : ''} onChange={(e) => chooseFlow(e.target.value)}>
+                <label className="control control-shrinkable" title="Flow">
+                  <span className="control-label">Flow</span>
+                  <select aria-label="Flow" value={activeFlow ? flowId : ''} onChange={(e) => chooseFlow(e.target.value)}>
                     <option value="">All components</option>
                     {flows.map((f) => (
                       <option key={f.id} value={f.id}>
@@ -667,28 +707,6 @@ export default function App() {
             >
               <UiIcon name="folder-open" />
             </button>
-            {arch && (
-              <>
-                <button
-                  className="toolbar-button"
-                  title="Expand all"
-                  aria-label="Expand all"
-                  disabled={containers.length === 0}
-                  onClick={() => setCollapsed(new Set())}
-                >
-                  <UiIcon name="copy-plus" />
-                </button>
-                <button
-                  className="toolbar-button"
-                  title="Collapse all"
-                  aria-label="Collapse all"
-                  disabled={containers.length === 0}
-                  onClick={() => setCollapsed(new Set(containers))}
-                >
-                  <UiIcon name="copy-minus" />
-                </button>
-              </>
-            )}
             <input
               ref={fileInput}
               type="file"

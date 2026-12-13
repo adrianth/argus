@@ -135,7 +135,7 @@ button.primary {
 }
 .app-logo {
   height: 30px;
-  width: auto;
+  width: 30px;
 }
 .app-brand strong {
   font-size: 20px;
@@ -153,11 +153,14 @@ button.primary {
   align-items: center;
   gap: 6px;
   color: var(--muted);
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .toolbar-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   padding: 6px;
   width: 32px;
   height: 32px;
@@ -173,6 +176,7 @@ button.primary {
 }
 .toolbar-menu {
   position: relative;
+  flex-shrink: 0;
 }
 .toolbar-menu-panel {
   position: absolute;
@@ -241,9 +245,36 @@ background-size: 14px 14px;
 /* Search */
 .search {
   position: relative;
+  flex: 0 0 230px;
 }
 .search input {
-  width: 230px;
+  width: 100%;
+  min-width: 0;
+}
+
+/* Responsive toolbar tiers */
+.toolbar[data-fit='no-brand'] .app-brand,
+.toolbar[data-fit='compact'] .app-brand {
+  display: none;
+}
+.toolbar[data-fit='compact'] .control-label {
+  display: none;
+}
+.toolbar[data-fit='compact'] .search {
+  flex: 0 1 230px;
+  min-width: 100px;
+}
+.toolbar[data-fit='compact'] .control-shrinkable {
+  flex: 0 1 auto;
+  min-width: 90px;
+  overflow: hidden;
+}
+.toolbar[data-fit='compact'] .control-shrinkable select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .search-results {
   position: absolute;
