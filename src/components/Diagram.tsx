@@ -190,6 +190,31 @@ export function isMacPlatform(
   return /mac|iphone|ipad|ipod/i.test(platform) || /mac os x/i.test(userAgent)
 }
 
+export function isIosPlatform(
+  platform = typeof navigator !== 'undefined' ? navigator.platform : '',
+  userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  maxTouchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0,
+): boolean {
+  if (/iphone|ipad|ipod/i.test(platform) || /iphone|ipad|ipod/i.test(userAgent)) return true
+  // iPadOS 13+ desktop-class browsers report a Mac platform/UA alongside touch support.
+  return (/mac/i.test(platform) || /macintosh/i.test(userAgent)) && maxTouchPoints > 1
+}
+
+/**
+ * Node CSS transform transitions are skipped on initial load, perspective switches, and iOS WebKit
+ * (where animating dozens of node layers during fitView can exhaust GPU compositor memory and crash the tab).
+ */
+export function shouldAnimateLayoutTransition(
+  prev: { arch: unknown; perspectiveId?: string } | null,
+  next: { arch: unknown; perspectiveId?: string },
+  ios = isIosPlatform(),
+): boolean {
+  if (ios) return false
+  if (!prev || prev.arch !== next.arch) return false
+  if (prev.perspectiveId !== next.perspectiveId) return false
+  return true
+}
+
 export function isZoomWheelModifier(event: Pick<WheelEvent, 'metaKey' | 'ctrlKey'>, isMac: boolean): boolean {
   return isMac ? event.metaKey : event.ctrlKey
 }
@@ -683,6 +708,7 @@ export function Diagram({
     const id = ++runId.current
     const prev = prevRun.current
     prevRun.current = { arch, perspectiveId, layout, collapsed, flow, rerunKey }
+    const animateTransition = shouldAnimateLayoutTransition(prev, { arch, perspectiveId })
     dragActiveRef.current = false
     dragBeforeRef.current = null
     const isRerun =
@@ -788,7 +814,11 @@ export function Diagram({
           },
           }
         })
-        setAnimate(true)
+        if (animateTimerRef.current) {
+          clearTimeout(animateTimerRef.current)
+          animateTimerRef.current = null
+        }
+        setAnimate(animateTransition)
         setNodes(fNodes)
         setEdges(fEdges)
         if (rerunBefore && onRecordCommand) {
@@ -818,11 +848,12 @@ export function Diagram({
             applyFocus(pendingFocus)
           }
         }, 60)
-        if (animateTimerRef.current) clearTimeout(animateTimerRef.current)
-        animateTimerRef.current = setTimeout(() => {
-          animateTimerRef.current = null
-          setAnimate(false)
-        }, 700)
+        if (animateTransition) {
+          animateTimerRef.current = setTimeout(() => {
+            animateTimerRef.current = null
+            setAnimate(false)
+          }, 700)
+        }
       })
       .catch((err) => {
         console.error('Layout failed', err)

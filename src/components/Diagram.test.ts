@@ -4,11 +4,13 @@ import {
   computeReadableFocusViewport,
   createFullscreenRecenterController,
   edgeLinkDirection,
+  isIosPlatform,
   isMacPlatform,
   isZoomWheelModifier,
   nodesAfterNodeClick,
   pinchViewport,
   selectionAfterNodeClick,
+  shouldAnimateLayoutTransition,
   viewportCenterInFlow,
   viewportKeepingCenter,
   zoomViewportAtPoint,
@@ -439,5 +441,30 @@ describe('computeReadableFocusViewport', () => {
     const bounds = { x: 0, y: 0, width: 20000, height: 10000 }
     const next = computeReadableFocusViewport(bounds, viewport, 0.5)
     expect(next.zoom).toBe(0.1)
+  })
+})
+
+describe('isIosPlatform', () => {
+  it('detects iPhone, iPad, and iPadOS desktop-mode user agents', () => {
+    expect(isIosPlatform('iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 5)).toBe(true)
+    expect(isIosPlatform('MacIntel', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 5)).toBe(true)
+    expect(isIosPlatform('MacIntel', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 0)).toBe(false)
+    expect(isIosPlatform('Win32', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 0)).toBe(false)
+  })
+})
+
+describe('shouldAnimateLayoutTransition', () => {
+  const arch = { id: 'a' }
+  const otherArch = { id: 'b' }
+
+  it('skips animation on initial load, architecture change, perspective switch, and iOS', () => {
+    expect(shouldAnimateLayoutTransition(null, { arch, perspectiveId: 'logical' }, false)).toBe(false)
+    expect(shouldAnimateLayoutTransition({ arch, perspectiveId: 'logical' }, { arch: otherArch, perspectiveId: 'logical' }, false)).toBe(false)
+    expect(shouldAnimateLayoutTransition({ arch, perspectiveId: 'logical' }, { arch, perspectiveId: '' }, false)).toBe(false)
+    expect(shouldAnimateLayoutTransition({ arch, perspectiveId: 'logical' }, { arch, perspectiveId: 'logical' }, true)).toBe(false)
+  })
+
+  it('animates same-arch same-perspective layout/collapse transitions on non-iOS', () => {
+    expect(shouldAnimateLayoutTransition({ arch, perspectiveId: 'logical' }, { arch, perspectiveId: 'logical' }, false)).toBe(true)
   })
 })
