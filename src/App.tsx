@@ -24,6 +24,7 @@ import {
   parseConfigureMessage,
   parseYamlMessage,
   resolveBorder,
+  resolveToolbarAutoHide,
   resolveToolbarVisibility,
   type UiConfig,
 } from './messageLoader'
@@ -162,9 +163,10 @@ export default function App() {
 
   const toolbarVisibility = useMemo(() => resolveToolbarVisibility(uiConfig), [uiConfig])
   const showBorder = resolveBorder(uiConfig)
-  const allowDropAndPaste = !embedded && (toolbarVisibility.open || toolbarVisibility.paste)
-  const isDownloadOpen = downloadOpen && toolbarVisibility.download
-  const toolbarAutoHide = !uiConfig.toolbarVisible
+  const showToolbar = uiConfig.toolbarVisible
+  const allowDropAndPaste = !embedded && showToolbar && (toolbarVisibility.open || toolbarVisibility.paste)
+  const isDownloadOpen = downloadOpen && showToolbar && toolbarVisibility.download
+  const toolbarAutoHide = showToolbar && resolveToolbarAutoHide(uiConfig)
   const toolbarRevealed = !toolbarAutoHide || toolbarHovered || toolbarControlFocused || isDownloadOpen
 
   const result = loaded?.result ?? null
@@ -512,19 +514,19 @@ export default function App() {
   }, [loadText])
 
   useEffect(() => {
-    if (uiConfig.toolbarVisible) {
+    if (!toolbarAutoHide) {
       setToolbarHovered(false)
       setToolbarControlFocused(false)
     }
-  }, [uiConfig.toolbarVisible])
+  }, [toolbarAutoHide])
 
   useEffect(() => {
     if (!allowDropAndPaste) setDragging(false)
   }, [allowDropAndPaste])
 
   useEffect(() => {
-    if (!toolbarVisibility.download) setDownloadOpen(false)
-  }, [toolbarVisibility.download])
+    if (!showToolbar || !toolbarVisibility.download) setDownloadOpen(false)
+  }, [showToolbar, toolbarVisibility.download])
 
   // Lets the user paste YAML with Ctrl/Cmd+V as long as no form field is focused.
   // Browsers only dispatch `paste` to editable targets in some cases (e.g. Safari/Firefox on a plain page),
@@ -652,16 +654,16 @@ export default function App() {
   }, [])
 
   useLayoutEffect(() => {
-    syncToolbarFit(true)
-  }, [syncToolbarFit, arch, perspectives, flows, loaded, toolbarVisibility])
+    if (showToolbar) syncToolbarFit(true)
+  }, [syncToolbarFit, arch, perspectives, flows, loaded, showToolbar, toolbarVisibility])
 
   useEffect(() => {
     const el = toolbarRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
+    if (!showToolbar || !el || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => syncToolbarFit(false))
     ro.observe(el)
     return () => ro.disconnect()
-  }, [syncToolbarFit])
+  }, [syncToolbarFit, showToolbar])
 
   return (
     <ThemeContext.Provider value={themeMode}>
@@ -678,8 +680,20 @@ export default function App() {
           if (file) void loadFile(file)
         }}
       >
-        <div
-          className={`toolbar-host${toolbarAutoHide ? ' toolbar-host--autohide' : ''}${toolbarRevealed ? ' is-revealed' : ''}`}
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".yaml,.yml,text/yaml"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            if (f) void loadFile(f)
+            e.target.value = ''
+          }}
+        />
+        {showToolbar && (
+          <div
+            className={`toolbar-host${toolbarAutoHide ? ' toolbar-host--autohide' : ''}${toolbarRevealed ? ' is-revealed' : ''}`}
           onMouseEnter={() => {
             if (toolbarAutoHide) setToolbarHovered(true)
           }}
@@ -703,7 +717,7 @@ export default function App() {
           }}
         >
           {toolbarAutoHide && <div className="toolbar-hover-trigger" aria-hidden="true" />}
-          <header className="toolbar" ref={toolbarRef} data-fit={toolbarFit}>
+          <header className="toolbar" ref={toolbarRef} data-fit={toolbarFit} inert={!toolbarRevealed}>
             {toolbarVisibility.brand && (
               <div className="app-title app-brand">
                 <a
@@ -778,17 +792,6 @@ export default function App() {
                 <UiIcon name="folder-open" />
               </button>
             )}
-            <input
-              ref={fileInput}
-              type="file"
-              accept=".yaml,.yml,text/yaml"
-              hidden
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                if (f) void loadFile(f)
-                e.target.value = ''
-              }}
-            />
             {!embedded && toolbarVisibility.paste && (
               <button
                 className="toolbar-button"
@@ -871,6 +874,7 @@ export default function App() {
             )}
           </header>
         </div>
+        )}
 
         <main className="main">
           {arch && viewArch ? (

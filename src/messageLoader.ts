@@ -40,6 +40,7 @@ export interface UiConfig {
   border?: boolean
   controls: boolean
   toolbarVisible: boolean
+  toolbarAutoHide?: boolean
   toolbarItems: Partial<Record<ToolbarItemKey, boolean>>
 }
 
@@ -55,6 +56,7 @@ export interface ConfigureMessagePatch {
   border?: boolean
   controls?: boolean
   toolbarVisible?: boolean
+  toolbarAutoHide?: boolean
   toolbarItems?: Partial<Record<ToolbarItemKey, boolean>>
 }
 
@@ -82,11 +84,10 @@ export function parseConfigureMessage(data: unknown): ConfigureMessagePatch | nu
   if (typeof message.border === 'boolean') patch.border = message.border
   if (typeof message.controls === 'boolean') patch.controls = message.controls
 
-  if (typeof message.toolbar === 'boolean') {
-    patch.toolbarVisible = message.toolbar
-  } else if (message.toolbar && typeof message.toolbar === 'object' && !Array.isArray(message.toolbar)) {
+  if (message.toolbar && typeof message.toolbar === 'object' && !Array.isArray(message.toolbar)) {
     const toolbar = message.toolbar as Record<string, unknown>
     if (typeof toolbar.visible === 'boolean') patch.toolbarVisible = toolbar.visible
+    if (typeof toolbar.autoHide === 'boolean') patch.toolbarAutoHide = toolbar.autoHide
     const items: Partial<Record<ToolbarItemKey, boolean>> = {}
     let hasItems = false
     for (const key of TOOLBAR_ITEM_KEYS) {
@@ -108,6 +109,7 @@ export function mergeUiConfig(prev: UiConfig, patch: ConfigureMessagePatch): UiC
     border: patch.border ?? prev.border,
     controls: patch.controls ?? prev.controls,
     toolbarVisible: patch.toolbarVisible ?? prev.toolbarVisible,
+    toolbarAutoHide: patch.toolbarAutoHide ?? prev.toolbarAutoHide,
     toolbarItems: patch.toolbarItems
       ? { ...prev.toolbarItems, ...patch.toolbarItems }
       : prev.toolbarItems,
@@ -117,6 +119,11 @@ export function mergeUiConfig(prev: UiConfig, patch: ConfigureMessagePatch): UiC
 /** Computes effective visibility for the 1px exterior border given the current `UiConfig`. */
 export function resolveBorder(config: UiConfig): boolean {
   return config.border ?? config.embed
+}
+
+/** Computes whether the toolbar hides automatically and reveals on top-edge hover. */
+export function resolveToolbarAutoHide(config: UiConfig): boolean {
+  return config.toolbarAutoHide ?? config.embed
 }
 
 /** Computes effective visibility for every toolbar item given the current `UiConfig`. */

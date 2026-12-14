@@ -8,6 +8,7 @@ import {
   parseConfigureMessage,
   parseYamlMessage,
   resolveBorder,
+  resolveToolbarAutoHide,
   resolveToolbarVisibility,
 } from './messageLoader'
 
@@ -41,20 +42,21 @@ describe('parseConfigureMessage', () => {
     expect(parseConfigureMessage({ type: 'other' })).toBeNull()
   })
 
-  it('parses embed, border, controls, and boolean toolbar toggle', () => {
+  it('parses embed, border, controls, and toolbar object options', () => {
     expect(
       parseConfigureMessage({
         type: CONFIGURE_MESSAGE_TYPE,
         embed: true,
         border: true,
         controls: false,
-        toolbar: false,
+        toolbar: { visible: false, autoHide: true },
       }),
     ).toEqual({
       embed: true,
       border: true,
       controls: false,
       toolbarVisible: false,
+      toolbarAutoHide: true,
     })
   })
 
@@ -81,7 +83,9 @@ describe('parseConfigureMessage', () => {
     })
   })
 
-  it('ignores array values passed as toolbar', () => {
+  it('ignores non-object values passed as toolbar (booleans or arrays)', () => {
+    expect(parseConfigureMessage({ type: CONFIGURE_MESSAGE_TYPE, toolbar: false })).toEqual({})
+    expect(parseConfigureMessage({ type: CONFIGURE_MESSAGE_TYPE, toolbar: true })).toEqual({})
     expect(parseConfigureMessage({ type: CONFIGURE_MESSAGE_TYPE, toolbar: ['brand'] })).toEqual({})
   })
 })
@@ -154,5 +158,21 @@ describe('mergeUiConfig, resolveToolbarVisibility, and resolveBorder', () => {
 
     const borderedOnly = mergeUiConfig(DEFAULT_UI_CONFIG, { border: true })
     expect(resolveBorder(borderedOnly)).toBe(true)
+  })
+
+  it('enables toolbar autoHide automatically when embed is true unless explicitly overridden', () => {
+    expect(resolveToolbarAutoHide(DEFAULT_UI_CONFIG)).toBe(false)
+
+    const embedded = mergeUiConfig(DEFAULT_UI_CONFIG, { embed: true })
+    expect(resolveToolbarAutoHide(embedded)).toBe(true)
+
+    const embeddedPinned = mergeUiConfig(embedded, { toolbarAutoHide: false })
+    expect(resolveToolbarAutoHide(embeddedPinned)).toBe(false)
+
+    const unembedded = mergeUiConfig(embedded, { embed: false })
+    expect(resolveToolbarAutoHide(unembedded)).toBe(false)
+
+    const autoHideOnly = mergeUiConfig(DEFAULT_UI_CONFIG, { toolbarAutoHide: true })
+    expect(resolveToolbarAutoHide(autoHideOnly)).toBe(true)
   })
 })
