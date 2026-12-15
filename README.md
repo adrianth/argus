@@ -1,8 +1,8 @@
 <p align="center">
   <a href="https://adrianth.github.io/argus/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo.svg">
-      <img src="docs/images/logo.svg" alt="Argus">
+      <source media="(prefers-color-scheme: dark)" srcset="resources/images/logo.svg">
+      <img src="resources/images/logo.svg" alt="Argus">
     </picture>
   </a>
 </p>
@@ -29,7 +29,7 @@ npm run build
 
 Then load `dist/index.html` in your browser.
 
-![All components view](docs/images/all-components.png)
+![All components view](resources/images/all-components.png)
 
 ## The problem with architecture diagrams (you might relate)
 
@@ -214,11 +214,11 @@ artifacts:
 
 Define a **flow** as an ordered walk through your connections, and Argus lights up the path step by step, with a plain-language explanation of what happens at each hop.
 
-![Flow view](docs/images/flow-view.png)
+![Flow view](resources/images/flow-view.png)
 
 ## Let an LLM do the heavy lifting
 
-The format is simple and explicit, so AI is great at it. Give an LLM your code, docs and design notes along with the prompt in [docs/prompts/argus-prompt-template.md](docs/prompts/argus-prompt-template.md), and it drafts the YAML for you. Review, tweak, load, done. Re-run it when things change and the diagram catches up. You can also have the LLM merge multiple YAML files generated from different sources to produce a complete architecture description.
+The format is simple and explicit, so AI is great at it. Give an LLM your code, docs and design notes along with the prompt in [resources/prompts/argus-prompt-template.md](resources/prompts/argus-prompt-template.md), and it drafts the YAML for you. Review, tweak, load, done. Re-run it when things change and the diagram catches up. You can also have the LLM merge multiple YAML files generated from different sources to produce a complete architecture description.
 
 ## Share it anywhere, easily
 

@@ -43,8 +43,8 @@ import {
   type ToolbarMetrics,
 } from './toolbarFit'
 import sampleYaml from './sample.yaml?raw'
-import promptTemplate from '../docs/prompts/argus-prompt-template.md?raw'
-import logoUrl from '../docs/images/logo.svg'
+import promptTemplate from '../resources/prompts/argus-prompt-template.md?raw'
+import logoUrl from '../resources/images/logo.svg'
 
 const THEME_ICON = { light: 'sun', dark: 'moon' } as const
 const NEXT_THEME: Record<ThemeMode, ThemeMode> = { light: 'dark', dark: 'light' }
