@@ -14,6 +14,9 @@ document:
     perspective: <perspective id> # optional; overrides perspective default: true
     flow: <flow id> # optional; opens this flow initially
     focus: [<component or group id>] # optional; frames these entities in the viewport on initial load
+    toolbar: # optional; overrides toolbar visibility/autoHide/items (and argus:configure)
+      visible: true
+      autoHide: false
 components:
   - id: ...
     name: ...

@@ -428,10 +428,10 @@ describe('computeReadableFocusViewport', () => {
   })
 
   it('zooms out just enough to fit a large group or wide connection with padding', () => {
-    const bounds = { x: 0, y: 0, width: 1840, height: 400 }
+    const bounds = { x: 0, y: 0, width: 1680, height: 400 }
     const fromZoomedIn = computeReadableFocusViewport(bounds, viewport, 1.5)
     const fromZoomedOut = computeReadableFocusViewport(bounds, viewport, 0.2)
-    // Available width = 1000 - 80 = 920 -> fitZoom = 920 / 1840 = 0.5
+    // Available width = 1000 - 160 = 840 -> fitZoom = 840 / 1680 = 0.5
     expect(fromZoomedIn.zoom).toBeCloseTo(0.5, 6)
     expect(fromZoomedOut.zoom).toBeCloseTo(0.5, 6)
     expect((bounds.x + bounds.width / 2) * fromZoomedOut.zoom + fromZoomedOut.x).toBeCloseTo(viewport.width / 2, 6)

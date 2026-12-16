@@ -52,7 +52,7 @@ Recommended section order: `schemaVersion`, `document`, `components`, `perspecti
 | `description` | `string` | No | Summary of the system. |
 | `version` | `string` | No | Document version string. |
 | `lastReviewed` | `string` | No | Review date (recommended `YYYY-MM-DD`). |
-| `defaults` | `object` | No | Optional initial viewer defaults (layout, perspective, flow, focus). |
+| `defaults` | `object` | No | Optional initial viewer defaults (`layout`, `perspective`, `flow`, `focus`, `toolbar`). |
 
 #### `document.defaults`
 
@@ -62,8 +62,26 @@ Recommended section order: `schemaVersion`, `document`, `components`, `perspecti
 | `perspective` | `string` | No | Defined perspective ID to open initially. Overrides `perspectives[*].default: true` and `flows[*].perspectives[0]`. |
 | `flow` | `string` | No | Defined flow ID to activate initially (without selecting step 0). |
 | `focus` | `string[]` | No | Component and/or group IDs to frame in the viewport on initial load (using readable zoom and padding, without opening the sidebar). Multi-instance components expand to all visible placements; hidden IDs are skipped, falling back to fit-all if none are visible. |
+| `toolbar` | `object` | No | Toolbar visibility, auto-hide, and per-item overrides. Overrides runtime `argus:configure` (`window.postMessage`) settings. |
 
-**Precedence:** Exported HTML view state overrides `document.defaults`, which overrides `localStorage` and built-in defaults.
+##### `document.defaults.toolbar`
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `visible` | `boolean` | No | Show (`true`, default) or hide (`false`) the top toolbar. |
+| `autoHide` | `boolean` | No | Auto-hide the toolbar until top-edge hover. Defaults to `false` (or `true` when `embed: true` via `argus:configure`). |
+| `brand` | `boolean` | No | Show or hide the Argus brand link (hidden by default when `embed: true`). |
+| `search` | `boolean` | No | Show or hide the search input. |
+| `layout` | `boolean` | No | Show or hide the layout selector. |
+| `perspective` | `boolean` | No | Show or hide the perspective selector. |
+| `flow` | `boolean` | No | Show or hide the flow selector. |
+| `open` | `boolean` | No | Show or hide the Open button (hidden by default when `embed: true`). |
+| `paste` | `boolean` | No | Show or hide the Paste button (hidden by default when `embed: true`). |
+| `download` | `boolean` | No | Show or hide the Download menu (hidden by default when `embed: true`). |
+| `theme` | `boolean` | No | Show or hide the theme toggle (hidden by default when `embed: true`). |
+| `github` | `boolean` | No | Show or hide the GitHub link (hidden by default when `embed: true`). |
+
+**Precedence:** Exported HTML view state overrides `document.defaults`, which overrides `localStorage` and built-in defaults. `document.defaults.toolbar` overrides `argus:configure` (`window.postMessage`) toolbar settings.
 
 ### `components`
 

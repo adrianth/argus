@@ -110,11 +110,34 @@ export interface Artifact {
   metadata?: Record<string, unknown>
 }
 
+/** Individual items inside the top toolbar that can be toggled via `document.defaults.toolbar` or `argus:configure`. */
+export const TOOLBAR_ITEM_KEYS = [
+  'brand',
+  'search',
+  'layout',
+  'perspective',
+  'flow',
+  'open',
+  'paste',
+  'download',
+  'theme',
+  'github',
+] as const
+
+export type ToolbarItemKey = (typeof TOOLBAR_ITEM_KEYS)[number]
+
+export interface ToolbarDefaults {
+  visible?: boolean
+  autoHide?: boolean
+  items?: Partial<Record<ToolbarItemKey, boolean>>
+}
+
 export interface DocumentDefaults {
   layout?: LayoutKind
   perspective?: string
   flow?: string
   focus?: string[]
+  toolbar?: ToolbarDefaults
 }
 
 export interface DocumentMeta {

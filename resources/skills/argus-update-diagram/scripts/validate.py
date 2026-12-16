@@ -23,7 +23,21 @@ LIFECYCLES = {"proposed", "current", "deprecated", "historical"}
 LAYOUT_KINDS = {"stress", "mrtree", "layered-down", "layered-right", "force", "radial"}
 LEGACY_CONNECTION_TYPES = {"synchronous", "asynchronous", "event", "batch"}
 RETIRED_CONNECTION_TYPES = {"publish-subscribe", "database-access"}
-DOCUMENT_DEFAULTS_KEYS = {"layout", "perspective", "flow", "focus"}
+DOCUMENT_DEFAULTS_KEYS = {"layout", "perspective", "flow", "focus", "toolbar"}
+TOOLBAR_DEFAULTS_KEYS = {
+    "visible",
+    "autoHide",
+    "brand",
+    "search",
+    "layout",
+    "perspective",
+    "flow",
+    "open",
+    "paste",
+    "download",
+    "theme",
+    "github",
+}
 
 
 def load_yaml_docs(path: Path) -> tuple[list[Any] | None, str | None]:
@@ -599,6 +613,17 @@ def validate_file(path: Path) -> Diagnostics:
                                     continue
                         if flow_entities is not None and item not in flow_entities:
                             diag.add("warning", f'document.defaults: focus "{item}" is not part of default flow "{def_flow}".')
+
+            if raw_def.get("toolbar") is not None:
+                raw_tb = raw_def["toolbar"]
+                if not isinstance(raw_tb, dict):
+                    diag.add("warning", "document.defaults.toolbar must be a mapping; it is ignored.")
+                else:
+                    for key, val in raw_tb.items():
+                        if key not in TOOLBAR_DEFAULTS_KEYS:
+                            diag.add("warning", f'document.defaults.toolbar has unknown property "{key}".')
+                        elif val is not None and not isinstance(val, bool):
+                            diag.add("warning", f"document.defaults.toolbar.{key} must be a boolean; it is ignored.")
 
     return diag
 

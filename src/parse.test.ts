@@ -382,4 +382,55 @@ flows:
     expect(diagnostics.some((d) => /focus component "ungrouped" is ungrouped and hidden/.test(d.message))).toBe(true)
     expect(diagnostics.some((d) => /focus "unused-comp" is not part of the default flow "main-flow"/.test(d.message))).toBe(true)
   })
+
+  it('parses document.defaults.toolbar and warns on invalid types or unknown keys', () => {
+    const valid = parseArchitecture(`schemaVersion: "2.0"
+document:
+  id: d
+  name: D
+  defaults:
+    toolbar:
+      visible: true
+      autoHide: false
+      brand: false
+      download: true
+`)
+    expect(valid.diagnostics).toEqual([])
+    expect(valid.architecture!.document?.defaults).toEqual({
+      toolbar: {
+        visible: true,
+        autoHide: false,
+        items: { brand: false, download: true },
+      },
+    })
+
+    const invalid = parseArchitecture(`schemaVersion: "2.0"
+document:
+  id: d
+  name: D
+  defaults:
+    toolbar:
+      visible: "yes"
+      autoHide: true
+      bogus: false
+      search: 1
+`)
+    expect(invalid.architecture!.document?.defaults).toEqual({
+      toolbar: { autoHide: true },
+    })
+    expect(invalid.diagnostics.every((d) => d.severity === 'warning')).toBe(true)
+    expect(invalid.diagnostics.some((d) => /toolbar\.visible must be a boolean/.test(d.message))).toBe(true)
+    expect(invalid.diagnostics.some((d) => /toolbar has unknown property "bogus"/.test(d.message))).toBe(true)
+    expect(invalid.diagnostics.some((d) => /toolbar\.search must be a boolean/.test(d.message))).toBe(true)
+
+    const nonMapping = parseArchitecture(`schemaVersion: "2.0"
+document:
+  id: d
+  name: D
+  defaults:
+    toolbar: false
+`)
+    expect(nonMapping.architecture!.document?.defaults).toBeUndefined()
+    expect(nonMapping.diagnostics.some((d) => /toolbar must be a mapping/.test(d.message))).toBe(true)
+  })
 })

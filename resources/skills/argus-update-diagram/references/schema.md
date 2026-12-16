@@ -52,7 +52,7 @@ Recommended section order: `schemaVersion`, `document`, `components`, `perspecti
 | `description` | `string` | No | Summary of the system. |
 | `version` | `string` | No | Document version string. |
 | `lastReviewed` | `string` | No | Review date (recommended `"YYYY-MM-DD"`). |
-| `defaults` | `object` | No | Optional initial viewer defaults (layout, perspective, flow, focus). |
+| `defaults` | `object` | No | Optional initial viewer defaults (`layout`, `perspective`, `flow`, `focus`, `toolbar`). |
 
 #### `document.defaults`
 
@@ -62,6 +62,7 @@ Recommended section order: `schemaVersion`, `document`, `components`, `perspecti
 | `perspective` | `string` | No | Defined perspective ID to open initially. Overrides `perspectives[*].default: true` and `flows[*].perspectives[0]`. |
 | `flow` | `string` | No | Defined flow ID to activate initially (without selecting step 0). |
 | `focus` | `string[]` | No | Component and/or group IDs to frame in the viewport on initial load. Must belong to and be visible in the initial perspective (and part of the default flow if `defaults.flow` is set). |
+| `toolbar` | `object` | No | Toolbar visibility (`visible`), auto-hide (`autoHide`), and per-item boolean overrides (`brand`, `search`, `layout`, `perspective`, `flow`, `open`, `paste`, `download`, `theme`, `github`). Overrides `argus:configure`. |
 
 ### `components`
 

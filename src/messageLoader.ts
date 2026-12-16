@@ -1,3 +1,8 @@
+import {
+  TOOLBAR_ITEM_KEYS,
+  type ToolbarDefaults,
+  type ToolbarItemKey,
+} from './model'
 import type { LoadedYaml } from './urlLoader'
 
 /** `type` value a `window.postMessage()` payload must carry to load a diagram. */
@@ -8,24 +13,11 @@ export const CONFIGURE_MESSAGE_TYPE = 'argus:configure'
 
 const DEFAULT_FILE_NAME = 'message.yaml'
 
-/** Individual items inside the top toolbar that can be toggled via `argus:configure`. */
-export const TOOLBAR_ITEM_KEYS = [
-  'brand',
-  'search',
-  'layout',
-  'perspective',
-  'flow',
-  'open',
-  'paste',
-  'download',
-  'theme',
-  'github',
-] as const
+export { TOOLBAR_ITEM_KEYS, type ToolbarItemKey }
 
-export type ToolbarItemKey = (typeof TOOLBAR_ITEM_KEYS)[number]
-
-/** Toolbar action buttons hidden by default when `embed: true` is configured. */
+/** Toolbar items hidden by default when `embed: true` is configured. */
 export const EMBED_HIDDEN_TOOLBAR_ITEMS: readonly ToolbarItemKey[] = [
+  'brand',
   'open',
   'paste',
   'download',
@@ -113,6 +105,19 @@ export function mergeUiConfig(prev: UiConfig, patch: ConfigureMessagePatch): UiC
     toolbarItems: patch.toolbarItems
       ? { ...prev.toolbarItems, ...patch.toolbarItems }
       : prev.toolbarItems,
+  }
+}
+
+/** Applies `document.defaults.toolbar` overrides on top of `UiConfig` (taking precedence over `argus:configure`). */
+export function resolveEffectiveUiConfig(uiConfig: UiConfig, toolbarDefaults?: ToolbarDefaults): UiConfig {
+  if (!toolbarDefaults) return uiConfig
+  return {
+    ...uiConfig,
+    toolbarVisible: toolbarDefaults.visible ?? uiConfig.toolbarVisible,
+    toolbarAutoHide: toolbarDefaults.autoHide ?? uiConfig.toolbarAutoHide,
+    toolbarItems: toolbarDefaults.items
+      ? { ...uiConfig.toolbarItems, ...toolbarDefaults.items }
+      : uiConfig.toolbarItems,
   }
 }
 

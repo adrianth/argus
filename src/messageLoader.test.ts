@@ -8,6 +8,7 @@ import {
   parseConfigureMessage,
   parseYamlMessage,
   resolveBorder,
+  resolveEffectiveUiConfig,
   resolveToolbarAutoHide,
   resolveToolbarVisibility,
 } from './messageLoader'
@@ -98,10 +99,10 @@ describe('mergeUiConfig, resolveToolbarVisibility, and resolveBorder', () => {
     }
   })
 
-  it('hides right-side action buttons when embed is true while keeping navigation controls', () => {
+  it('hides brand and right-side action buttons when embed is true while keeping navigation controls', () => {
     const cfg = mergeUiConfig(DEFAULT_UI_CONFIG, { embed: true })
     expect(resolveToolbarVisibility(cfg)).toEqual({
-      brand: true,
+      brand: false,
       search: true,
       layout: true,
       perspective: true,
@@ -119,7 +120,7 @@ describe('mergeUiConfig, resolveToolbarVisibility, and resolveBorder', () => {
       embed: true,
       border: true,
       controls: false,
-      toolbarItems: { download: true, brand: false },
+      toolbarItems: { download: true, brand: true },
     })
     const second = mergeUiConfig(first, {
       toolbarVisible: false,
@@ -131,7 +132,7 @@ describe('mergeUiConfig, resolveToolbarVisibility, and resolveBorder', () => {
     expect(second.controls).toBe(false)
     expect(second.toolbarVisible).toBe(false)
     expect(resolveToolbarVisibility(second)).toEqual({
-      brand: false,
+      brand: true,
       search: true,
       layout: true,
       perspective: true,
@@ -174,5 +175,31 @@ describe('mergeUiConfig, resolveToolbarVisibility, and resolveBorder', () => {
 
     const autoHideOnly = mergeUiConfig(DEFAULT_UI_CONFIG, { toolbarAutoHide: true })
     expect(resolveToolbarAutoHide(autoHideOnly)).toBe(true)
+  })
+
+  it('lets document.defaults.toolbar override argus:configure settings', () => {
+    const configured = mergeUiConfig(DEFAULT_UI_CONFIG, {
+      embed: true,
+      toolbarVisible: false,
+      toolbarAutoHide: true,
+      toolbarItems: { download: true, brand: true },
+    })
+
+    const effective = resolveEffectiveUiConfig(configured, {
+      visible: true,
+      autoHide: false,
+      items: { brand: false, search: false },
+    })
+
+    expect(effective.toolbarVisible).toBe(true)
+    expect(resolveToolbarAutoHide(effective)).toBe(false)
+    expect(resolveToolbarVisibility(effective)).toMatchObject({
+      brand: false,
+      search: false,
+      download: true,
+      open: false,
+    })
+
+    expect(resolveEffectiveUiConfig(configured, undefined)).toBe(configured)
   })
 })

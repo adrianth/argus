@@ -59,7 +59,7 @@ const SNAP_GRID: [number, number] = [GRID_SIZE, GRID_SIZE]
 const MIN_ZOOM = 0.1
 const MAX_ZOOM = 2
 const READABLE_FOCUS_MAX_ZOOM = 0.9
-const FOCUS_PADDING = 40
+const FOCUS_PADDING = 80
 
 /**
  * Computes a centered viewport for `bounds` at a comfortable reading zoom.
@@ -406,7 +406,7 @@ interface Props {
 }
 
 // React Flow 13 reads a numeric padding as pixels, so use a string for a screen-relative margin.
-const FIT_PADDING = '1%'
+const FIT_PADDING = '2%'
 
 const SELECTED_NODE_Z = 2500
 const SELECTED_CONTAINER_Z = 1200

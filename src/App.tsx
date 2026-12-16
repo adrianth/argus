@@ -24,6 +24,7 @@ import {
   parseConfigureMessage,
   parseYamlMessage,
   resolveBorder,
+  resolveEffectiveUiConfig,
   resolveToolbarAutoHide,
   resolveToolbarVisibility,
   type UiConfig,
@@ -161,16 +162,20 @@ export default function App() {
   const [toolbarHovered, setToolbarHovered] = useState(false)
   const [toolbarControlFocused, setToolbarControlFocused] = useState(false)
 
-  const toolbarVisibility = useMemo(() => resolveToolbarVisibility(uiConfig), [uiConfig])
-  const showBorder = resolveBorder(uiConfig)
-  const showToolbar = uiConfig.toolbarVisible
-  const allowDropAndPaste = !embedded && showToolbar && (toolbarVisibility.open || toolbarVisibility.paste)
-  const isDownloadOpen = downloadOpen && showToolbar && toolbarVisibility.download
-  const toolbarAutoHide = showToolbar && resolveToolbarAutoHide(uiConfig)
-  const toolbarRevealed = !toolbarAutoHide || toolbarHovered || toolbarControlFocused || isDownloadOpen
-
   const result = loaded?.result ?? null
   const arch = result?.architecture ?? null
+
+  const effectiveUiConfig = useMemo(
+    () => resolveEffectiveUiConfig(uiConfig, arch?.document?.defaults?.toolbar),
+    [uiConfig, arch?.document?.defaults?.toolbar],
+  )
+  const toolbarVisibility = useMemo(() => resolveToolbarVisibility(effectiveUiConfig), [effectiveUiConfig])
+  const showBorder = resolveBorder(effectiveUiConfig)
+  const showToolbar = effectiveUiConfig.toolbarVisible
+  const allowDropAndPaste = !embedded && showToolbar && (toolbarVisibility.open || toolbarVisibility.paste)
+  const isDownloadOpen = downloadOpen && showToolbar && toolbarVisibility.download
+  const toolbarAutoHide = showToolbar && resolveToolbarAutoHide(effectiveUiConfig)
+  const toolbarRevealed = !toolbarAutoHide || toolbarHovered || toolbarControlFocused || isDownloadOpen
 
   const perspectives = useMemo(() => Object.values(arch?.perspectives ?? {}), [arch])
   const effectivePerspectiveId = useMemo(() => {

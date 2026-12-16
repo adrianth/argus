@@ -18,8 +18,10 @@ import type {
   Severity,
   Source,
   Style,
+  ToolbarDefaults,
+  ToolbarItemKey,
 } from './model'
-import { CONFIDENCES, INTERACTIONS, LAYOUT_KINDS, LIFECYCLES, STYLES, kindOf } from './model'
+import { CONFIDENCES, INTERACTIONS, LAYOUT_KINDS, LIFECYCLES, STYLES, TOOLBAR_ITEM_KEYS, kindOf } from './model'
 
 const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const SUPPORTED_VERSIONS = new Set(['1.0', '2.0'])
@@ -681,7 +683,65 @@ function resolveReferences(arch: Architecture, add: Add) {
   }
 }
 
-const DOCUMENT_DEFAULTS_KEYS = new Set(['layout', 'perspective', 'flow', 'focus'])
+const DOCUMENT_DEFAULTS_KEYS = new Set(['layout', 'perspective', 'flow', 'focus', 'toolbar'])
+const TOOLBAR_DEFAULTS_KEYS = new Set<string>(['visible', 'autoHide', ...TOOLBAR_ITEM_KEYS])
+
+function resolveToolbarDefaults(raw: unknown, add: Add): ToolbarDefaults | undefined {
+  if (!isObject(raw)) {
+    add('warning', 'document.defaults.toolbar must be a mapping; it is ignored.')
+    return undefined
+  }
+
+  for (const key of Object.keys(raw)) {
+    if (!TOOLBAR_DEFAULTS_KEYS.has(key)) {
+      add(
+        'warning',
+        `document.defaults.toolbar has unknown property "${key}" (expected one of: ${Array.from(TOOLBAR_DEFAULTS_KEYS).join(', ')}).`,
+      )
+    }
+  }
+
+  const toolbar: ToolbarDefaults = {}
+  let hasAny = false
+
+  if (raw.visible !== undefined && raw.visible !== null) {
+    if (typeof raw.visible === 'boolean') {
+      toolbar.visible = raw.visible
+      hasAny = true
+    } else {
+      add('warning', 'document.defaults.toolbar.visible must be a boolean; it is ignored.')
+    }
+  }
+
+  if (raw.autoHide !== undefined && raw.autoHide !== null) {
+    if (typeof raw.autoHide === 'boolean') {
+      toolbar.autoHide = raw.autoHide
+      hasAny = true
+    } else {
+      add('warning', 'document.defaults.toolbar.autoHide must be a boolean; it is ignored.')
+    }
+  }
+
+  const items: Partial<Record<ToolbarItemKey, boolean>> = {}
+  let hasItems = false
+  for (const key of TOOLBAR_ITEM_KEYS) {
+    const val = raw[key]
+    if (val !== undefined && val !== null) {
+      if (typeof val === 'boolean') {
+        items[key] = val
+        hasItems = true
+      } else {
+        add('warning', `document.defaults.toolbar.${key} must be a boolean; it is ignored.`)
+      }
+    }
+  }
+  if (hasItems) {
+    toolbar.items = items
+    hasAny = true
+  }
+
+  return hasAny ? toolbar : undefined
+}
 
 function resolveDocumentDefaults(arch: Architecture, raw: unknown, add: Add) {
   if (!arch.document || raw === undefined || raw === null) return
@@ -694,7 +754,7 @@ function resolveDocumentDefaults(arch: Architecture, raw: unknown, add: Add) {
     if (!DOCUMENT_DEFAULTS_KEYS.has(key)) {
       add(
         'warning',
-        `document.defaults has unknown property "${key}" (expected one of: layout, perspective, flow, focus).`,
+        `document.defaults has unknown property "${key}" (expected one of: layout, perspective, flow, focus, toolbar).`,
       )
     }
   }
@@ -844,6 +904,11 @@ function resolveDocumentDefaults(arch: Architecture, raw: unknown, add: Add) {
       }
       if (focus.length > 0) defaults.focus = focus
     }
+  }
+
+  if (raw.toolbar !== undefined && raw.toolbar !== null) {
+    const toolbar = resolveToolbarDefaults(raw.toolbar, add)
+    if (toolbar) defaults.toolbar = toolbar
   }
 
   if (Object.keys(defaults).length > 0) arch.document.defaults = defaults
