@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   Background,
   ControlButton,
@@ -56,7 +56,7 @@ function saveFlag(key: string, on: boolean) {
 const nodeTypes = { component: ComponentNode, container: ContainerNode }
 const edgeTypes = { floating: FloatingEdge }
 const SNAP_GRID: [number, number] = [GRID_SIZE, GRID_SIZE]
-const MIN_ZOOM = 0.1
+const MIN_ZOOM = 0.02
 const MAX_ZOOM = 2
 const READABLE_FOCUS_MAX_ZOOM = 0.9
 const FOCUS_PADDING = 80
@@ -126,13 +126,19 @@ export function createFullscreenRecenterController({
   getViewport,
   setViewport,
   settleMs = FULLSCREEN_SETTLE_MS,
+  minZoom = MIN_ZOOM,
+  maxZoom = MAX_ZOOM,
 }: {
   viewportStore: FullscreenViewportStore
   getViewport: () => Viewport
   setViewport: (viewport: Viewport) => unknown
   settleMs?: number
+  minZoom?: number
+  maxZoom?: number
 }) {
   let activeCenter: { x: number; y: number } | null = null
+  let activeScaleFrom: { height: number; zoom: number } | null = null
+  let activeRestore: { size: { width: number; height: number }; viewport: Viewport } | null = null
   let unsubscribe: (() => void) | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let applying = false
@@ -140,8 +146,23 @@ export function createFullscreenRecenterController({
   const apply = (center: { x: number; y: number }, size: { width: number; height: number }) => {
     if (size.width <= 0 || size.height <= 0) return
     const current = getViewport()
-    const next = viewportKeepingCenter(center, size, current.zoom)
-    if (Math.abs(current.x - next.x) < 1e-6 && Math.abs(current.y - next.y) < 1e-6) return
+    const next =
+      activeRestore && size.width === activeRestore.size.width && size.height === activeRestore.size.height
+        ? activeRestore.viewport
+        : viewportKeepingCenter(
+            center,
+            size,
+            activeScaleFrom && activeScaleFrom.height > 0
+              ? Math.min(maxZoom, Math.max(minZoom, activeScaleFrom.zoom * (size.height / activeScaleFrom.height)))
+              : current.zoom,
+          )
+    if (
+      Math.abs(current.x - next.x) < 1e-6 &&
+      Math.abs(current.y - next.y) < 1e-6 &&
+      Math.abs(current.zoom - next.zoom) < 1e-6
+    ) {
+      return
+    }
     applying = true
     try {
       void setViewport(next)
@@ -152,6 +173,8 @@ export function createFullscreenRecenterController({
 
   const cancel = () => {
     activeCenter = null
+    activeScaleFrom = null
+    activeRestore = null
     if (unsubscribe) {
       unsubscribe()
       unsubscribe = null
@@ -162,10 +185,18 @@ export function createFullscreenRecenterController({
     }
   }
 
-  const onFullscreenChange = (center: { x: number; y: number } | null) => {
+  const onFullscreenChange = (
+    center: { x: number; y: number } | null,
+    options?: {
+      scaleFrom?: { height: number; zoom: number }
+      restore?: { size: { width: number; height: number }; viewport: Viewport }
+    },
+  ) => {
     cancel()
     if (!center) return
     activeCenter = center
+    activeScaleFrom = options?.scaleFrom ?? null
+    activeRestore = options?.restore ?? null
     apply(center, viewportStore.getState())
     unsubscribe = viewportStore.subscribe((state, prevState) => {
       if (!activeCenter) return
@@ -403,6 +434,7 @@ interface Props {
   onRecordCommand?: (command: HistoryCommand) => void
   historyHandleRef?: RefObject<DiagramHistoryHandle | null>
   showControls?: boolean
+  toolbarInLayout?: boolean
 }
 
 // React Flow 13 reads a numeric padding as pixels, so use a string for a screen-relative margin.
@@ -479,6 +511,7 @@ export function Diagram({
   onRecordCommand,
   historyHandleRef,
   showControls = true,
+  toolbarInLayout = true,
 }: Props) {
   const { fitView, setViewport, getViewport, getInternalNode, getNodes, getNodesBounds } = useReactFlow()
   const store = useReactFlowStoreApi()
@@ -999,6 +1032,34 @@ export function Diagram({
       fullscreenRecenterRef.current = null
     }
   }, [getViewport, setViewport, store])
+  const prevToolbarInLayoutRef = useRef(toolbarInLayout)
+  const savedToolbarViewRef = useRef<{
+    toolbarInLayout: boolean
+    size: { width: number; height: number }
+    viewport: Viewport
+  } | null>(null)
+  useLayoutEffect(() => {
+    const prevToolbarInLayout = prevToolbarInLayoutRef.current
+    if (prevToolbarInLayout === toolbarInLayout) return
+    prevToolbarInLayoutRef.current = toolbarInLayout
+    // Capture the flow center and baseline height/zoom before ResizeObserver updates viewportStore.
+    const size = store.viewportStore.getState()
+    const viewport = getViewport()
+    const center = size.width > 0 && size.height > 0 ? viewportCenterInFlow(viewport, size) : viewCenterRef.current
+    const saved = savedToolbarViewRef.current
+    const restore = saved && saved.toolbarInLayout === toolbarInLayout ? { size: saved.size, viewport: saved.viewport } : undefined
+    savedToolbarViewRef.current =
+      size.width > 0 && size.height > 0
+        ? { toolbarInLayout: prevToolbarInLayout, size: { width: size.width, height: size.height }, viewport }
+        : null
+    if (center) {
+      viewCenterRef.current = center
+      fullscreenRecenterRef.current?.onFullscreenChange(center, {
+        scaleFrom: size.height > 0 ? { height: size.height, zoom: viewport.zoom } : undefined,
+        restore,
+      })
+    }
+  }, [toolbarInLayout, getViewport, store])
   const toggleFullscreen = () => {
     viewCenterRef.current = captureViewCenter()
     if (document.fullscreenElement) void document.exitFullscreen()
@@ -1141,11 +1202,13 @@ export function Diagram({
         onMoveStart={(event) => {
           if (event || !fullscreenRecenterRef.current?.isApplying()) {
             fullscreenRecenterRef.current?.cancel()
+            savedToolbarViewRef.current = null
           }
         }}
         onMove={(event, viewport) => {
           if (event || !fullscreenRecenterRef.current?.isApplying()) {
             fullscreenRecenterRef.current?.cancel()
+            savedToolbarViewRef.current = null
           }
           viewCenterRef.current = captureViewCenter(viewport)
         }}

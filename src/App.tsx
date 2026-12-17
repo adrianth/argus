@@ -175,6 +175,7 @@ export default function App() {
   const allowDropAndPaste = !embedded && showToolbar && (toolbarVisibility.open || toolbarVisibility.paste)
   const isDownloadOpen = downloadOpen && showToolbar && toolbarVisibility.download
   const toolbarAutoHide = showToolbar && resolveToolbarAutoHide(effectiveUiConfig)
+  const toolbarInLayout = showToolbar && !toolbarAutoHide
   const toolbarRevealed = !toolbarAutoHide || toolbarHovered || toolbarControlFocused || isDownloadOpen
 
   const perspectives = useMemo(() => Object.values(arch?.perspectives ?? {}), [arch])
@@ -899,6 +900,7 @@ export default function App() {
                   onRecordCommand={recordCommand}
                   historyHandleRef={diagramHistoryRef}
                   showControls={uiConfig.controls}
+                  toolbarInLayout={toolbarInLayout}
                 />
               </ReactFlowProvider>
               {selection && (

@@ -132,6 +132,76 @@ describe('full screen viewport centering', () => {
       vi.useRealTimers()
     }
   })
+
+  it('keeps the current view centered and scales proportionally when container height changes as the toolbar hides and shows', () => {
+    vi.useFakeTimers()
+    try {
+      let size = { width: 1200, height: 850 }
+      let viewport = { x: 100, y: 75, zoom: 1 }
+      const listeners = new Set<(s: typeof size, prev: typeof size) => void>()
+      const viewportStore: FullscreenViewportStore = {
+        getState: () => size,
+        subscribe: (fn) => {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        },
+      }
+      const resizeTo = (next: typeof size) => {
+        const prev = size
+        size = next
+        listeners.forEach((fn) => fn(size, prev))
+      }
+
+      const controller = createFullscreenRecenterController({
+        viewportStore,
+        getViewport: () => viewport,
+        setViewport: (next) => {
+          viewport = next
+        },
+      })
+
+      const center = viewportCenterInFlow(viewport, size) // { x: 500, y: 350 }
+      const visibleTopBefore = (0 - viewport.y) / viewport.zoom // -75
+      const visibleBottomBefore = (size.height - viewport.y) / viewport.zoom // 775
+
+      // Toolbar hides: container grows from 850 to 900; zoom scales up by 900/850 to show the exact same vertical span.
+      controller.onFullscreenChange(center, { scaleFrom: { height: size.height, zoom: viewport.zoom } })
+      resizeTo({ width: 1200, height: 900 })
+      expect(viewport.zoom).toBeCloseTo(900 / 850, 6)
+      expect(viewportCenterInFlow(viewport, size).x).toBeCloseTo(center.x, 6)
+      expect(viewportCenterInFlow(viewport, size).y).toBeCloseTo(center.y, 6)
+      expect((0 - viewport.y) / viewport.zoom).toBeCloseTo(visibleTopBefore, 6)
+      expect((size.height - viewport.y) / viewport.zoom).toBeCloseTo(visibleBottomBefore, 6)
+
+      // Toolbar shows again: container shrinks back to 850; zoom and position return to their exact original values.
+      controller.onFullscreenChange(viewportCenterInFlow(viewport, size), {
+        scaleFrom: { height: size.height, zoom: viewport.zoom },
+      })
+      resizeTo({ width: 1200, height: 850 })
+      expect(viewport.x).toBeCloseTo(100, 6)
+      expect(viewport.y).toBeCloseTo(75, 6)
+      expect(viewport.zoom).toBeCloseTo(1, 6)
+
+      // Exact restore preserves the prior viewport even when minZoom clamped the intermediate transition.
+      const original = { x: 42, y: 18, zoom: 0.02 }
+      size = { width: 1200, height: 900 }
+      viewport = original
+      controller.onFullscreenChange(viewportCenterInFlow(viewport, size), {
+        scaleFrom: { height: 900, zoom: 0.02 },
+      })
+      resizeTo({ width: 1200, height: 850 })
+      expect(viewport.zoom).toBe(0.02)
+
+      controller.onFullscreenChange(viewportCenterInFlow(viewport, size), {
+        scaleFrom: { height: 850, zoom: viewport.zoom },
+        restore: { size: { width: 1200, height: 900 }, viewport: original },
+      })
+      resizeTo({ width: 1200, height: 900 })
+      expect(viewport).toEqual(original)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('Diagram node click selection', () => {
@@ -271,7 +341,7 @@ describe('Cmd/Ctrl wheel zoom helpers', () => {
     const atMax = { x: 0, y: 0, zoom: 2 }
     expect(zoomViewportAtPoint(atMax, { x: 100, y: 100 }, { deltaY: -500, deltaMode: 0 })).toBe(atMax)
 
-    const atMin = { x: 0, y: 0, zoom: 0.1 }
+    const atMin = { x: 0, y: 0, zoom: 0.02 }
     expect(zoomViewportAtPoint(atMin, { x: 100, y: 100 }, { deltaY: 500, deltaMode: 0 })).toBe(atMin)
   })
 })
@@ -438,9 +508,9 @@ describe('computeReadableFocusViewport', () => {
   })
 
   it('clamps zoom to minZoom for huge bounds', () => {
-    const bounds = { x: 0, y: 0, width: 20000, height: 10000 }
+    const bounds = { x: 0, y: 0, width: 100000, height: 50000 }
     const next = computeReadableFocusViewport(bounds, viewport, 0.5)
-    expect(next.zoom).toBe(0.1)
+    expect(next.zoom).toBe(0.02)
   })
 })
 
