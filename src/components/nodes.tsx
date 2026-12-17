@@ -44,6 +44,29 @@ const CONFIDENCE_ICON: Record<Confidence, 'check' | 'file-text' | 'sparkles' | '
   unknown: 'circle-question-mark',
 }
 
+/** Renders a confidence icon badge for verified, documented, inferred, or unknown confidence. */
+export function ConfidenceBadge({
+  confidence,
+  className,
+  iconSize,
+}: {
+  confidence?: Confidence
+  className: string
+  iconSize?: number
+}) {
+  if (!confidence) return null
+  const size = iconSize ?? (confidence === 'unknown' ? 14 : 12)
+  return (
+    <span
+      className={`${className} confidence-${confidence}`}
+      title={`Confidence: ${confidence}`}
+      aria-label={`Confidence: ${confidence}`}
+    >
+      <UiIcon name={CONFIDENCE_ICON[confidence]} size={size} />
+    </span>
+  )
+}
+
 export interface ContainerData extends Record<string, unknown> {
   label: string
   collapsed: boolean
@@ -75,15 +98,7 @@ export function ComponentBadges({
   return (
     <>
       <LifecycleBadge lifecycle={lifecycle} className="node-badge node-badge-lifecycle" />
-      {confidence && (
-        <span
-          className={`node-badge node-badge-confidence confidence-${confidence}`}
-          title={`Confidence: ${confidence}`}
-          aria-label={`Confidence: ${confidence}`}
-        >
-          <UiIcon name={CONFIDENCE_ICON[confidence]} size={confidence === 'unknown' ? 14 : 12} />
-        </span>
-      )}
+      <ConfidenceBadge confidence={confidence} className="node-badge node-badge-confidence" />
     </>
   )
 }

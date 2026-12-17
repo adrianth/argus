@@ -1,4 +1,4 @@
-import { defaultPerspectiveId, displayName, type Architecture, type Flow, type Interaction, type Lifecycle, type Style } from './model'
+import { defaultPerspectiveId, displayName, type Architecture, type Confidence, type Flow, type Interaction, type Lifecycle, type Style } from './model'
 import { hasEndpoints } from './parse'
 
 export interface GNode {
@@ -21,6 +21,7 @@ export interface GEdge {
   interaction?: Interaction
   style?: Style
   lifecycle?: Lifecycle
+  confidence?: Confidence
   hasReverse?: boolean
 }
 
@@ -226,6 +227,7 @@ export function projectGraph(
       interaction: sharedValue(conns.map((c) => c.interaction)),
       style: sharedValue(conns.map((c) => c.style)),
       lifecycle: sharedValue(conns.map((c) => c.lifecycle)),
+      confidence: sharedValue(conns.map((c) => c.confidence)),
       hasReverse: groups.has(`${g.target}\u0000${g.source}`),
     })
   }

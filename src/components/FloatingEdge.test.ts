@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { edgeMotionTiming, isEdgeLabelSelected } from './FloatingEdge'
+import { EdgeBadges, edgeMotionTiming, hasVisibleEdgeLabel, isEdgeLabelSelected } from './FloatingEdge'
 import { LifecycleBadge } from './nodes'
 
 const parseSeconds = (v?: string) => (v ? parseFloat(v) : 0)
@@ -66,5 +66,61 @@ describe('edge lifecycle badge', () => {
 
     expect(renderToStaticMarkup(createElement(LifecycleBadge, { lifecycle: 'current', className: 'edge-lifecycle' }))).toBe('')
     expect(renderToStaticMarkup(createElement(LifecycleBadge, { className: 'edge-lifecycle' }))).toBe('')
+  })
+})
+
+describe('edge confidence and paired badges', () => {
+  it('renders confidence badges independently and places confidence after lifecycle', () => {
+    expect(
+      renderToStaticMarkup(
+        createElement(EdgeBadges, { lifecycle: 'proposed', confidence: 'verified' }),
+      ),
+    ).toBe('')
+
+    for (const confidence of ['verified', 'documented', 'inferred', 'unknown'] as const) {
+      const html = renderToStaticMarkup(
+        createElement(EdgeBadges, { confidence, showConfidence: true }),
+      )
+      expect(html).toContain('class="edge-badges"')
+      expect(html).toContain(`class="edge-confidence confidence-${confidence}"`)
+      expect(html).toContain(`title="Confidence: ${confidence}"`)
+      expect(html).toContain('<svg')
+      expect(html).not.toContain('edge-lifecycle')
+    }
+
+    const currentPlusConfidence = renderToStaticMarkup(
+      createElement(EdgeBadges, {
+        lifecycle: 'current',
+        confidence: 'inferred',
+        showLifecycle: true,
+        showConfidence: true,
+      }),
+    )
+    expect(currentPlusConfidence).not.toContain('edge-lifecycle')
+    expect(currentPlusConfidence).toContain('edge-confidence confidence-inferred')
+
+    const stacked = renderToStaticMarkup(
+      createElement(EdgeBadges, {
+        lifecycle: 'deprecated',
+        confidence: 'documented',
+        showLifecycle: true,
+        showConfidence: true,
+      }),
+    )
+    expect(stacked).toContain('class="edge-badges"')
+    const lcIndex = stacked.indexOf('edge-lifecycle lifecycle-deprecated')
+    const cfIndex = stacked.indexOf('edge-confidence confidence-documented')
+    expect(lcIndex).toBeGreaterThan(-1)
+    expect(cfIndex).toBeGreaterThan(lcIndex)
+  })
+
+  it('shows unlabeled edge pill when a confidence or lifecycle badge is visible', () => {
+    expect(hasVisibleEdgeLabel({ connectionIds: ['c1'], confidence: 'verified' })).toBe(false)
+    expect(
+      hasVisibleEdgeLabel({ connectionIds: ['c1'], confidence: 'verified', showConfidenceBadges: true }),
+    ).toBe(true)
+    expect(
+      hasVisibleEdgeLabel({ connectionIds: ['c1'], lifecycle: 'current', showLifecycleBadges: true }),
+    ).toBe(false)
   })
 })

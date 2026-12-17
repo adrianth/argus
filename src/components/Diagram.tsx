@@ -794,6 +794,7 @@ export function Diagram({
           const stepName = (x: (typeof steps)[number]) => x.st.name || arch.connections[x.st.connection]?.name || ''
           const flowLabel = steps.length === 1 ? stepName(steps[0]) : undefined
           const stepLifecycle = (x: (typeof steps)[number]) => arch.connections[x.st.connection]?.lifecycle
+          const stepConfidence = (x: (typeof steps)[number]) => arch.connections[x.st.connection]?.confidence
           return {
           id: e.id,
           source: e.source,
@@ -805,8 +806,16 @@ export function Diagram({
             label: flow ? flowLabel : e.label,
             step: steps.length === 1 ? String(steps[0].n) : undefined,
             stepItems:
-              steps.length > 1 ? steps.map((x) => ({ n: x.n, name: stepName(x), lifecycle: stepLifecycle(x) })) : undefined,
+              steps.length > 1
+                ? steps.map((x) => ({
+                    n: x.n,
+                    name: stepName(x),
+                    lifecycle: stepLifecycle(x),
+                    confidence: stepConfidence(x),
+                  }))
+                : undefined,
             lifecycle: flow ? (steps.length === 1 ? stepLifecycle(steps[0]) : undefined) : e.lifecycle,
+            confidence: flow ? (steps.length === 1 ? stepConfidence(steps[0]) : undefined) : e.confidence,
             interaction: e.interaction,
             connectionIds: e.connectionIds,
             hasReverse: e.hasReverse,
@@ -950,16 +959,16 @@ export function Diagram({
           ? stepIndex + 1
           : undefined
       const zIndex = selected ? SELECTED_EDGE_Z : linkDirection ? LINKED_EDGE_Z : over ? OVER_CONTAINER_EDGE_Z : EDGE_Z
-      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && e.data?.activeStep === activeStep && !!e.data?.showLifecycleBadges === showLifecycleBadges && m?.color === color && m.width === size && m.height === size) return e
+      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && e.data?.activeStep === activeStep && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && m?.color === color && m.width === size && m.height === size) return e
       return {
         ...e,
         selected,
         zIndex,
-        data: { ...e.data!, attached, linkDirection, overContainer: over, activeStep, showLifecycleBadges },
+        data: { ...e.data!, attached, linkDirection, overContainer: over, activeStep, showLifecycleBadges, showConfidenceBadges },
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
-  }, [edges, nodes, selection, selectedIds, selectedNodeIds, activeContainers, flow, stepIndex, showLifecycleBadges])
+  }, [edges, nodes, selection, selectedIds, selectedNodeIds, activeContainers, flow, stepIndex, showLifecycleBadges, showConfidenceBadges])
 
   const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement)
   // The diagram point at the screen center. Saved on every move so it is still correct if full screen is exited with Esc.

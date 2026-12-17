@@ -765,15 +765,33 @@ background-size: 14px 14px;
   margin: 0 5px 0 -6px;
   background: var(--accent);
 }
+.edge-badges {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 -6px 0 5px;
+}
+.edge-badges:first-child {
+  margin-left: -6px;
+}
 .edge-lifecycle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   height: 16px;
-  margin: 0 -6px 0 5px;
 }
-.edge-lifecycle:first-child {
-  margin-left: -6px;
+.edge-confidence {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+.edge-confidence svg {
+  display: block;
 }
 .edge-label.selected {
   border-color: var(--accent);

@@ -9,8 +9,8 @@ import {
   type InternalNode,
 } from '@xyflow/react'
 import { useActions } from '../context'
-import type { Interaction, Lifecycle } from '../model'
-import { LIFECYCLE_BADGE, LifecycleBadge } from './nodes'
+import type { Confidence, Interaction, Lifecycle } from '../model'
+import { ConfidenceBadge, LIFECYCLE_BADGE, LifecycleBadge } from './nodes'
 
 export type EdgeLinkDirection = 'outgoing' | 'incoming'
 
@@ -18,12 +18,14 @@ export interface FloatingEdgeData extends Record<string, unknown> {
   label?: string
   step?: string
   /** Set when several flow steps share this edge; each is shown on its own line. */
-  stepItems?: { n: number; name: string; lifecycle?: Lifecycle }[]
+  stepItems?: { n: number; name: string; lifecycle?: Lifecycle; confidence?: Confidence }[]
   /** 1-based step number currently selected in the active flow, when this edge holds multiple steps. */
   activeStep?: number
   interaction?: Interaction
   lifecycle?: Lifecycle
+  confidence?: Confidence
   showLifecycleBadges?: boolean
+  showConfidenceBadges?: boolean
   connectionIds: string[]
   hasReverse?: boolean
   bundled?: boolean
@@ -65,6 +67,50 @@ export const isEdgeLabelSelected = (
   activeStep: number | undefined,
   stepNumber: string | number | undefined,
 ): boolean => !!selected && (activeStep === undefined || stepNumber === activeStep)
+
+const hasLifecycleBadgeFor = (lifecycle?: Lifecycle, show?: boolean): boolean =>
+  !!show && !!lifecycle && lifecycle in LIFECYCLE_BADGE
+
+const hasConfidenceBadgeFor = (confidence?: Confidence, show?: boolean): boolean =>
+  !!show && !!confidence
+
+/** Returns true when the edge has label text, flow step(s), or at least one visible badge. */
+export function hasVisibleEdgeLabel(data: FloatingEdgeData): boolean {
+  if (data.label || data.step || data.stepItems) return true
+  return (
+    hasLifecycleBadgeFor(data.lifecycle, data.showLifecycleBadges) ||
+    hasConfidenceBadgeFor(data.confidence, data.showConfidenceBadges)
+  )
+}
+
+/** Renders lifecycle and confidence badges side by side on the right side of an edge label. */
+export function EdgeBadges({
+  lifecycle,
+  confidence,
+  showLifecycle,
+  showConfidence,
+}: {
+  lifecycle?: Lifecycle
+  confidence?: Confidence
+  showLifecycle?: boolean
+  showConfidence?: boolean
+}) {
+  const showLc = hasLifecycleBadgeFor(lifecycle, showLifecycle)
+  const showCf = hasConfidenceBadgeFor(confidence, showConfidence)
+  if (!showLc && !showCf) return null
+  return (
+    <span className="edge-badges">
+      {showLc && <LifecycleBadge lifecycle={lifecycle} className="edge-lifecycle" />}
+      {showCf && (
+        <ConfidenceBadge
+          confidence={confidence}
+          className="edge-confidence"
+          iconSize={confidence === 'unknown' ? 12 : 10}
+        />
+      )}
+    </span>
+  )
+}
 
 function hashUnit(key: string): number {
   let h = 2166136261
@@ -149,17 +195,20 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
   let lx = mx
   let ly = my
   const items = data.stepItems
-  const hasBadge = (lifecycle?: Lifecycle) => !!data.showLifecycleBadges && !!lifecycle && lifecycle in LIFECYCLE_BADGE
-  const hasLifecycleBadge = items ? items.some((i) => hasBadge(i.lifecycle)) : hasBadge(data.lifecycle)
-  if (data.hasReverse && (data.label || data.step || items || hasLifecycleBadge)) {
+  const hasLifecycleBadge = (lifecycle?: Lifecycle) => hasLifecycleBadgeFor(lifecycle, data.showLifecycleBadges)
+  const hasConfidenceBadge = (confidence?: Confidence) => hasConfidenceBadgeFor(confidence, data.showConfidenceBadges)
+  const showLabel = hasVisibleEdgeLabel(data)
+  if (data.hasReverse && showLabel) {
     // Keep the label on its line, but slide it along the line (towards its own source) until it clears the
     // opposite edge's label. The two parallel lines are 28px apart.
     const len = Math.hypot(tx - sx, ty - sy) || 1
     const dx = (tx - sx) / len
     const dy = (ty - sy) / len
+    const badgeWidthChars = (lc?: Lifecycle, cf?: Confidence) =>
+      (hasLifecycleBadge(lc) ? 3 : 0) + (hasConfidenceBadge(cf) ? 3 : 0)
     const chars = items
-      ? Math.max(...items.map((i) => i.name.length + String(i.n).length + 3 + (hasBadge(i.lifecycle) ? 3 : 0)))
-      : (data.label?.length ?? 0) + (data.step ? data.step.length + 3 : 0) + (hasBadge(data.lifecycle) ? 3 : 0)
+      ? Math.max(...items.map((i) => i.name.length + String(i.n).length + 3 + badgeWidthChars(i.lifecycle, i.confidence)))
+      : (data.label?.length ?? 0) + (data.step ? data.step.length + 3 : 0) + badgeWidthChars(data.lifecycle, data.confidence)
     const w = chars * 7 + 20
     const h = 26 * (items?.length ?? 1)
     let gap = 0
@@ -194,13 +243,13 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
           <animateMotion dur={motion.dur} begin={motion.begin} repeatCount="indefinite" path={path} />
         </circle>
       )}
-      {(data.label || data.step || items || hasLifecycleBadge) && (
+      {showLabel && (
         <EdgeLabelRenderer>
           <div
             className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}`}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
           >
-            {(items ?? [{ n: data.step, name: data.label, lifecycle: data.lifecycle }]).map((i) => {
+            {(items ?? [{ n: data.step, name: data.label, lifecycle: data.lifecycle, confidence: data.confidence }]).map((i) => {
               const labelSelected = isEdgeLabelSelected(selected, data.activeStep, i.n)
               return (
                 <div
@@ -213,7 +262,12 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
                 >
                   {i.n && <span className="edge-step">{i.n}</span>}
                   {i.name && <FitText text={i.name} />}
-                  {data.showLifecycleBadges && <LifecycleBadge lifecycle={i.lifecycle} className="edge-lifecycle" />}
+                  <EdgeBadges
+                    lifecycle={i.lifecycle}
+                    confidence={i.confidence}
+                    showLifecycle={data.showLifecycleBadges}
+                    showConfidence={data.showConfidenceBadges}
+                  />
                 </div>
               )
             })}

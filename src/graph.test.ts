@@ -204,6 +204,47 @@ connections:
     expect(collapsed.edges.find((e) => e.source === 'a' && e.target === 'g')?.lifecycle).toBe('deprecated')
     expect(collapsed.edges.find((e) => e.source === 'g' && e.target === 'a')?.lifecycle).toBeUndefined()
   })
+
+  it('propagates confidence on single and uniformly bundled edges and omits mixed bundles', () => {
+    const arch = parseArchitecture(`
+components:
+  - id: a
+  - id: b
+  - id: c
+perspectives:
+  - id: logical
+    default: true
+    groups:
+      - id: g
+        members: [b, c]
+connections:
+  - id: a-b
+    from: a
+    to: b
+    confidence: documented
+  - id: a-c
+    from: a
+    to: c
+    confidence: documented
+  - id: b-a
+    from: b
+    to: a
+    confidence: verified
+  - id: c-a
+    from: c
+    to: a
+    confidence: inferred
+`).architecture!
+
+    const expanded = projectGraph(arch, new Set())
+    expect(expanded.edges.find((e) => e.id === 'a-b')?.confidence).toBe('documented')
+    expect(expanded.edges.find((e) => e.id === 'b-a')?.confidence).toBe('verified')
+    expect(expanded.edges.find((e) => e.id === 'c-a')?.confidence).toBe('inferred')
+
+    const collapsed = projectGraph(arch, new Set(['g']))
+    expect(collapsed.edges.find((e) => e.source === 'a' && e.target === 'g')?.confidence).toBe('documented')
+    expect(collapsed.edges.find((e) => e.source === 'g' && e.target === 'a')?.confidence).toBeUndefined()
+  })
 })
 
 describe('resolveNavigationTarget', () => {
