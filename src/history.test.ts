@@ -9,6 +9,7 @@ import {
   createHistory,
   diffNodeGeometry,
   historyShortcutAction,
+  selectionHistoryDelta,
   invalidateScope,
   pushCommand,
   redoHistory,
@@ -154,5 +155,20 @@ describe('historyShortcutAction', () => {
     expect(historyShortcutAction({ key: 'y', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
     expect(historyShortcutAction({ key: 'z', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
     expect(historyShortcutAction({ key: 'v', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
+  })
+})
+
+describe('selectionHistoryDelta', () => {
+  it('maps plain ArrowLeft and ArrowRight to -1 and 1', () => {
+    expect(selectionHistoryDelta({ key: 'ArrowLeft', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe(-1)
+    expect(selectionHistoryDelta({ key: 'ArrowRight', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe(1)
+  })
+
+  it('ignores modified arrow keys and unrelated keys', () => {
+    expect(selectionHistoryDelta({ key: 'ArrowLeft', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
+    expect(selectionHistoryDelta({ key: 'ArrowLeft', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false })).toBeNull()
+    expect(selectionHistoryDelta({ key: 'ArrowLeft', metaKey: false, ctrlKey: false, shiftKey: true, altKey: false })).toBeNull()
+    expect(selectionHistoryDelta({ key: 'ArrowRight', metaKey: false, ctrlKey: false, shiftKey: false, altKey: true })).toBeNull()
+    expect(selectionHistoryDelta({ key: 'ArrowUp', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
   })
 })

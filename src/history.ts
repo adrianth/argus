@@ -181,3 +181,17 @@ export function historyShortcutAction(e: {
   if (key === 'y' && e.ctrlKey && !e.metaKey && !e.shiftKey) return 'redo'
   return null
 }
+
+/** Maps plain Left/Right arrow key events to selection-history navigation deltas. */
+export function selectionHistoryDelta(e: {
+  key: string
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+}): -1 | 1 | null {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return null
+  if (e.key === 'ArrowLeft') return -1
+  if (e.key === 'ArrowRight') return 1
+  return null
+}

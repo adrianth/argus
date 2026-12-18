@@ -1316,6 +1316,7 @@ export function Diagram({
           if (ev.detail > 1) setRerunKey((k) => k + 1)
         }}
         nodesConnectable={false}
+        disableKeyboardA11y
         // Selected nodes already get SELECTED_NODE_Z; React Flow's extra +1000 would lift unrelated edges' stacking relative to it.
         elevateNodesOnSelect={false}
         // Auto mode derives an edge's z from its endpoint nodes, which would lift lines above their labels.

@@ -13,6 +13,7 @@ import {
   invalidateScope,
   pushCommand,
   redoHistory,
+  selectionHistoryDelta,
   undoHistory,
   type CommandHistory,
   type HistoryCommand,
@@ -361,14 +362,18 @@ export default function App() {
     [arch, viewArch, activeFlow, collapsed, effectivePerspectiveId, select],
   )
 
-  const step = (delta: -1 | 1) => {
-    const index = history.index + delta
-    const sel = history.items[index]
-    if (!sel) return
-    setHistory({ ...history, index })
-    if (sel.type === 'entity') navigate(sel.id, { record: false })
-    else setSelection(sel)
-  }
+  const step = useCallback(
+    (delta: -1 | 1) => {
+      const index = history.index + delta
+      const sel = history.items[index]
+      if (!sel) return false
+      setHistory({ ...history, index })
+      if (sel.type === 'entity') navigate(sel.id, { record: false })
+      else setSelection(sel)
+      return true
+    },
+    [history, navigate],
+  )
   const goToStep = useCallback(
     (index: number, f: Flow | undefined = activeFlow) => {
       const st = f?.steps[index]
@@ -464,6 +469,21 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [activeFlow, selection])
+
+  // Left/Right arrow keys navigate selection history when not inside an editable field or select.
+  useEffect(() => {
+    if (!arch) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
+      const delta = selectionHistoryDelta(e)
+      if (!delta) return
+      const target = e.target as HTMLElement | null
+      if (isEditableTarget(target) || target?.tagName === 'SELECT') return
+      if (step(delta)) e.preventDefault()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [arch, step])
 
   const canBack = history.index > 0
   const canForward = history.index < history.items.length - 1
