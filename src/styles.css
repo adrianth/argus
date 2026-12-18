@@ -1090,36 +1090,49 @@ background-size: 14px 14px;
 .artifact-content {
   position: relative;
 }
-.copy-btn {
+.artifact-actions {
   position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.artifact-content.is-code .artifact-actions {
   top: 6px;
   right: 6px;
-  z-index: 1;
+}
+.artifact-content:hover .artifact-actions,
+.artifact-content:has(:focus-visible) .artifact-actions {
+  opacity: 1;
+}
+.artifact-actions .copy-btn,
+.artifact-actions .fullscreen-btn {
+  position: static;
   display: inline-flex;
   padding: 4px;
   border: none;
   border-radius: 4px;
   cursor: pointer;
   color: inherit;
-  background: color-mix(in srgb, var(--code-bg) 70%, transparent);
-}
-.copy-btn:hover {
-  background: color-mix(in srgb, var(--code-bg) 90%, transparent);
-}
-.artifact-content.is-markdown .copy-btn {
-  top: 0;
-  right: 0;
-  opacity: 0;
-  transition: opacity 0.15s ease;
   background: color-mix(in srgb, var(--panel) 72%, transparent);
   backdrop-filter: blur(2px);
 }
-.artifact-content.is-markdown:hover .copy-btn,
-.artifact-content.is-markdown:focus-within .copy-btn {
-  opacity: 1;
+.artifact-content.is-code .artifact-actions .copy-btn,
+.artifact-content.is-code .artifact-actions .fullscreen-btn {
+  background: color-mix(in srgb, var(--code-bg) 70%, transparent);
 }
-.artifact-content.is-markdown .copy-btn:hover {
-  background: color-mix(in srgb, var(--code-bg) 85%, transparent);
+.artifact-actions .copy-btn:hover,
+.artifact-actions .fullscreen-btn:hover {
+  background: color-mix(in srgb, var(--code-bg) 90%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .artifact-actions {
+    transition: none;
+  }
 }
 .code {
   margin: 6px 0 0;
@@ -1141,6 +1154,168 @@ background-size: 14px 14px;
   max-width: 100%;
   height: auto;
 }
+.artifact-fullscreen-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  padding: 16px;
+  background: color-mix(in srgb, var(--bg) 78%, rgba(0, 0, 0, 0.45));
+  backdrop-filter: blur(4px);
+}
+.artifact-fullscreen-dialog {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+}
+.artifact-fullscreen-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 92%, var(--accent));
+}
+.artifact-fullscreen-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.artifact-fullscreen-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artifact-fullscreen-controls {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mermaid-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.mermaid-zoom-btn,
+.mermaid-zoom-reset {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding: 4px 8px;
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+.mermaid-zoom-reset {
+  min-width: 48px;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.mermaid-zoom-btn:hover:not(:disabled),
+.mermaid-zoom-reset:hover:not(:disabled) {
+  background: var(--code-bg);
+}
+.artifact-fullscreen-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px;
+  border-radius: 6px;
+}
+.artifact-fullscreen-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 24px;
+}
+.artifact-fullscreen-stage.is-mermaid.is-fit {
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.artifact-fullscreen-stage.is-mermaid.is-fit .mermaid-view {
+  width: 100%;
+  height: 100%;
+  margin-top: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.artifact-fullscreen-stage.is-mermaid.is-fit .mermaid-view svg {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+}
+.artifact-fullscreen-stage.is-mermaid.is-zoomed {
+  display: flex;
+  overflow: auto;
+}
+.artifact-fullscreen-stage.is-mermaid.is-zoomed .mermaid-view {
+  margin: auto;
+  flex: none;
+  overflow: visible;
+}
+.artifact-fullscreen-stage.is-mermaid.is-zoomed .mermaid-view svg {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  display: block;
+}
+.artifact-fullscreen-stage.is-markdown {
+  overflow: auto;
+  padding: 28px 24px;
+}
+.artifact-fullscreen-markdown {
+  max-width: 820px;
+  width: 100%;
+  margin: 0 auto;
+}
+.artifact-fullscreen-stage.is-code {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  padding: 16px;
+}
+.artifact-fullscreen-stage.is-code .code {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  max-height: none;
+  padding: 14px;
+  font-size: 13px;
+}
+@media (max-width: 640px) {
+  .artifact-fullscreen-backdrop {
+    padding: 0;
+  }
+  .artifact-fullscreen-dialog {
+    border-radius: 0;
+    border: none;
+  }
+}
 .markdown-view {
   margin-top: 0;
   line-height: 1.55;
@@ -1157,7 +1332,13 @@ background-size: 14px 14px;
 .sidebar .markdown-view h3,
 .sidebar .markdown-view h4,
 .sidebar .markdown-view h5,
-.sidebar .markdown-view h6 {
+.sidebar .markdown-view h6,
+.artifact-fullscreen-markdown .markdown-view h1,
+.artifact-fullscreen-markdown .markdown-view h2,
+.artifact-fullscreen-markdown .markdown-view h3,
+.artifact-fullscreen-markdown .markdown-view h4,
+.artifact-fullscreen-markdown .markdown-view h5,
+.artifact-fullscreen-markdown .markdown-view h6 {
   margin: 12px 0 6px;
   font-weight: 600;
   line-height: 1.3;
@@ -1178,6 +1359,23 @@ background-size: 14px 14px;
 .sidebar .markdown-view h5,
 .sidebar .markdown-view h6 {
   font-size: 13px;
+}
+.artifact-fullscreen-markdown .markdown-view h1 {
+  font-size: 22px;
+  margin-top: 20px;
+}
+.artifact-fullscreen-markdown .markdown-view h2 {
+  font-size: 18px;
+  margin-top: 18px;
+}
+.artifact-fullscreen-markdown .markdown-view h3 {
+  font-size: 15px;
+  margin-top: 14px;
+}
+.artifact-fullscreen-markdown .markdown-view h4,
+.artifact-fullscreen-markdown .markdown-view h5,
+.artifact-fullscreen-markdown .markdown-view h6 {
+  font-size: 14px;
 }
 .markdown-view p {
   margin: 0 0 8px;

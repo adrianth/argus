@@ -3,7 +3,17 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { Architecture } from '../model'
 import { clampFlowHeight, Sidebar } from './Sidebar'
-import { ArtifactViewer, isElementOverflowing, isMarkdownArtifact, renderMarkdown, UriLine } from './ArtifactViewer'
+import {
+  ArtifactViewer,
+  getArtifactChips,
+  isElementOverflowing,
+  isMarkdownArtifact,
+  isMermaidArtifact,
+  nextMermaidZoom,
+  parseSvgDimensions,
+  renderMarkdown,
+  UriLine,
+} from './ArtifactViewer'
 
 function makeArch(): Architecture {
   return {
@@ -369,5 +379,64 @@ describe('ArtifactViewer markdown rendering', () => {
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
     expect(html).not.toContain('javascript:')
     expect(html).toContain('Click')
+  })
+})
+
+describe('ArtifactViewer actions and fullscreen helpers', () => {
+  it('detects mermaid artifacts by type or format', () => {
+    expect(isMermaidArtifact({ type: 'mermaid' })).toBe(true)
+    expect(isMermaidArtifact({ format: ' Mermaid ' })).toBe(true)
+    expect(isMermaidArtifact({ type: 'markdown' })).toBe(false)
+    expect(isMermaidArtifact({ type: 'openapi', format: 'yaml' })).toBe(false)
+  })
+
+  it('collects and deduplicates artifact type and format chips', () => {
+    expect(getArtifactChips({ type: 'openapi', format: 'yaml' })).toEqual(['openapi', 'yaml'])
+    expect(getArtifactChips({ type: 'mermaid', format: 'Mermaid' })).toEqual(['mermaid'])
+    expect(getArtifactChips({ format: 'markdown' })).toEqual(['markdown'])
+    expect(getArtifactChips({})).toEqual([])
+  })
+
+  it('renders Full screen and Copy content action buttons for all artifact types with content', () => {
+    for (const artifact of [
+      { id: 'm1', type: 'mermaid', format: 'mermaid', content: 'flowchart TD\n  A-->B' },
+      { id: 'md1', type: 'markdown', content: '# Heading' },
+      { id: 'c1', type: 'openapi', format: 'yaml', content: 'openapi: 3.1.0' },
+    ]) {
+      const html = renderToStaticMarkup(createElement(ArtifactViewer, { artifact }))
+      expect(html).toContain('class="artifact-actions"')
+      expect(html).toContain('class="fullscreen-btn"')
+      expect(html).toContain('aria-label="Full screen"')
+      expect(html).toContain('class="copy-btn"')
+      expect(html).toContain('aria-label="Copy content"')
+      expect(html.indexOf('class="copy-btn"')).toBeLessThan(html.indexOf('class="fullscreen-btn"'))
+    }
+  })
+
+  it('omits action buttons when artifact content is not loaded', () => {
+    const html = renderToStaticMarkup(
+      createElement(ArtifactViewer, {
+        artifact: { id: 'ext-1', type: 'openapi', uri: 'https://example.com/spec.yaml' },
+      }),
+    )
+    expect(html).not.toContain('artifact-actions')
+    expect(html).not.toContain('fullscreen-btn')
+    expect(html).not.toContain('copy-btn')
+  })
+
+  it('parses SVG intrinsic dimensions from viewBox or attributes', () => {
+    expect(parseSvgDimensions('<svg viewBox="0 0 640 480"></svg>')).toEqual({ width: 640, height: 480 })
+    expect(parseSvgDimensions('<svg viewBox="-10 -5 320.5 180.5"></svg>')).toEqual({ width: 320.5, height: 180.5 })
+    expect(parseSvgDimensions('<svg width="400px" height="250px"></svg>')).toEqual({ width: 400, height: 250 })
+    expect(parseSvgDimensions('<svg></svg>')).toBeNull()
+  })
+
+  it('steps zoom cleanly from fit and numeric levels within bounds', () => {
+    expect(nextMermaidZoom('fit', 1, 0.8)).toBe(1)
+    expect(nextMermaidZoom('fit', -1, 0.8)).toBe(0.75)
+    expect(nextMermaidZoom(1, 1)).toBe(1.25)
+    expect(nextMermaidZoom(1, -1)).toBe(0.75)
+    expect(nextMermaidZoom(4, 1)).toBe(4)
+    expect(nextMermaidZoom(0.25, -1)).toBe(0.25)
   })
 })

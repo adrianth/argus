@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import { Marked, type Tokens } from 'marked'
 import type { Artifact } from '../model'
 import { UiIcon } from '../icons'
@@ -57,6 +58,24 @@ const markdownParser = new Marked({
   },
 })
 
+export function isMermaidArtifact(artifact: Pick<Artifact, 'type' | 'format'>): boolean {
+  return [artifact.type, artifact.format].some((v) => v?.trim().toLowerCase() === 'mermaid')
+}
+
+export function getArtifactChips(artifact: Pick<Artifact, 'type' | 'format'>): string[] {
+  const chips: string[] = []
+  const seen = new Set<string>()
+  for (const raw of [artifact.type, artifact.format]) {
+    const trimmed = raw?.trim()
+    if (!trimmed) continue
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    chips.push(trimmed)
+  }
+  return chips
+}
+
 export function isMarkdownArtifact(artifact: Pick<Artifact, 'type' | 'format'>): boolean {
   return [artifact.type, artifact.format].some((v) => {
     const norm = v?.trim().toLowerCase()
@@ -87,23 +106,85 @@ async function loadMermaid(theme: 'light' | 'dark') {
   return mermaid
 }
 
-function MermaidView({ source }: { source: string }) {
+const ZOOM_MIN = 0.25
+const ZOOM_MAX = 4
+const ZOOM_STEP = 0.25
+
+/** Extracts intrinsic width and height from a Mermaid SVG's viewBox or root attributes. */
+export function parseSvgDimensions(svg: string): { width: number; height: number } | null {
+  const viewBoxMatch = /\bviewBox=["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']/i.exec(svg)
+  if (viewBoxMatch) {
+    const width = Number(viewBoxMatch[1])
+    const height = Number(viewBoxMatch[2])
+    if (width > 0 && height > 0) return { width, height }
+  }
+  const tagMatch = /<svg\b[^>]*>/i.exec(svg)
+  if (!tagMatch) return null
+  const tag = tagMatch[0]
+  const wMatch = /\bwidth=["']\s*([\d.]+)(?:px)?\s*["']/i.exec(tag)
+  const hMatch = /\bheight=["']\s*([\d.]+)(?:px)?\s*["']/i.exec(tag)
+  if (wMatch && hMatch) {
+    const width = Number(wMatch[1])
+    const height = Number(hMatch[1])
+    if (width > 0 && height > 0) return { width, height }
+  }
+  return null
+}
+
+/** Computes the next zoom level in 25% steps, snapping cleanly out of 'fit' mode. */
+export function nextMermaidZoom(current: 'fit' | number, direction: 1 | -1, fitScale?: number): number {
+  const rawBase = current === 'fit' ? (fitScale && fitScale > 0 ? fitScale : 1) : current
+  const snapped =
+    current === 'fit'
+      ? direction > 0
+        ? Math.floor(rawBase / ZOOM_STEP + 1) * ZOOM_STEP
+        : Math.ceil(rawBase / ZOOM_STEP - 1) * ZOOM_STEP
+      : rawBase + direction * ZOOM_STEP
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(snapped * 100) / 100))
+}
+
+function MermaidView({
+  source,
+  zoom,
+  onRenderStateChange,
+}: {
+  source: string
+  zoom?: 'fit' | number
+  onRenderStateChange?: (state: { ready: boolean; dims: { width: number; height: number } | null }) => void
+}) {
   const [svg, setSvg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const theme = useResolvedTheme()
+  const onRenderStateRef = useRef(onRenderStateChange)
+  onRenderStateRef.current = onRenderStateChange
 
   useEffect(() => {
     let cancelled = false
     setSvg(null)
     setError(null)
+    onRenderStateRef.current?.({ ready: false, dims: null })
     loadMermaid(theme)
       .then((mermaid) => mermaid.render(`mermaid-${++counter}`, source))
-      .then((r) => !cancelled && setSvg(r.svg))
-      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : String(e)))
+      .then((r) => {
+        if (cancelled) return
+        setSvg(r.svg)
+        onRenderStateRef.current?.({ ready: true, dims: parseSvgDimensions(r.svg) })
+      })
+      .catch((e) => {
+        if (cancelled) return
+        setError(e instanceof Error ? e.message : String(e))
+        onRenderStateRef.current?.({ ready: false, dims: null })
+      })
     return () => {
       cancelled = true
     }
   }, [source, theme])
+
+  const dims = useMemo(() => (svg ? parseSvgDimensions(svg) : null), [svg])
+  const viewStyle: CSSProperties | undefined =
+    typeof zoom === 'number' && dims
+      ? { width: Math.round(dims.width * zoom), height: Math.round(dims.height * zoom) }
+      : undefined
 
   if (error) {
     return (
@@ -114,7 +195,7 @@ function MermaidView({ source }: { source: string }) {
     )
   }
   if (!svg) return <div className="note">Rendering…</div>
-  return <div className="mermaid-view" dangerouslySetInnerHTML={{ __html: svg }} />
+  return <div className="mermaid-view" style={viewStyle} dangerouslySetInnerHTML={{ __html: svg }} />
 }
 
 export const isHttpUri = (uri: string) => /^https?:\/\//i.test(uri)
@@ -194,28 +275,209 @@ export function UriLine({ uri }: { uri: string }) {
   )
 }
 
-function CopyButton({ text }: { text: string }) {
+function CopyButton({
+  text,
+  className = 'copy-btn',
+  iconSize = 14,
+}: {
+  text: string
+  className?: string
+  iconSize?: number
+}) {
   const [copied, setCopied] = useState(false)
   return (
     <button
-      className="copy-btn"
+      type="button"
+      className={className}
       title={copied ? 'Copied' : 'Copy content'}
       aria-label={copied ? 'Copied' : 'Copy content'}
-      onClick={() => {
+      onClick={(e) => {
+        if (e.detail > 0) e.currentTarget.blur()
         void navigator.clipboard?.writeText(text).then(() => {
           setCopied(true)
           setTimeout(() => setCopied(false), 1200)
         })
       }}
     >
-      <UiIcon name={copied ? 'check' : 'copy'} size={14} />
+      <UiIcon name={copied ? 'check' : 'copy'} size={iconSize} />
     </button>
   )
 }
 
+function ArtifactFullscreenModal({
+  artifact,
+  isMermaid,
+  isMarkdown,
+  onClose,
+}: {
+  artifact: Artifact & { content: string }
+  isMermaid: boolean
+  isMarkdown: boolean
+  onClose: () => void
+}) {
+  const title = artifact.title || artifact.id
+  const chips = getArtifactChips(artifact)
+  const [zoom, setZoom] = useState<'fit' | number>('fit')
+  const [renderState, setRenderState] = useState<{ ready: boolean; dims: { width: number; height: number } | null }>({
+    ready: false,
+    dims: null,
+  })
+  const stageRef = useRef<HTMLDivElement>(null)
+  const closeBtnRef = useRef<HTMLButtonElement>(null)
+
+  const currentFitScale = () => {
+    const stage = stageRef.current
+    const dims = renderState.dims
+    if (!stage || !dims) return undefined
+    const w = stage.clientWidth - 48
+    const h = stage.clientHeight - 48
+    if (w <= 0 || h <= 0) return undefined
+    return Math.min(w / dims.width, h / dims.height)
+  }
+
+  const adjustZoom = (direction: 1 | -1) => {
+    setZoom((z) => nextMermaidZoom(z, direction, currentFitScale()))
+  }
+
+  useEffect(() => {
+    closeBtnRef.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        e.stopImmediatePropagation()
+        onClose()
+        return
+      }
+      if (!isMermaid || !renderState.ready || e.metaKey || e.ctrlKey || e.altKey) return
+      const el = e.target as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault()
+        adjustZoom(1)
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault()
+        adjustZoom(-1)
+      } else if (e.key === '0') {
+        e.preventDefault()
+        setZoom('fit')
+      }
+    }
+    // Capture phase prevents App.tsx window Escape handlers from closing the sidebar or active flow.
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  })
+
+  if (typeof document === 'undefined') return null
+
+  const stageClass = isMermaid
+    ? renderState.ready
+      ? zoom === 'fit'
+        ? 'artifact-fullscreen-stage is-mermaid is-fit'
+        : 'artifact-fullscreen-stage is-mermaid is-zoomed'
+      : 'artifact-fullscreen-stage is-code'
+    : isMarkdown
+      ? 'artifact-fullscreen-stage is-markdown'
+      : 'artifact-fullscreen-stage is-code'
+
+  return createPortal(
+    <div
+      className="artifact-fullscreen-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div className="artifact-fullscreen-dialog" role="dialog" aria-modal="true" aria-label={title}>
+        <header className="artifact-fullscreen-header">
+          <div className="artifact-fullscreen-title-wrap">
+            <h2 className="artifact-fullscreen-title">{title}</h2>
+            {chips.map((chip) => (
+              <span key={chip} className="chip">
+                {chip}
+              </span>
+            ))}
+          </div>
+          <div className="artifact-fullscreen-controls">
+            {isMermaid && renderState.ready && (
+              <div className="mermaid-zoom-group" role="group" aria-label="Diagram zoom">
+                <button
+                  type="button"
+                  className="mermaid-zoom-btn"
+                  title="Zoom out (-)"
+                  aria-label="Zoom out"
+                  disabled={typeof zoom === 'number' && zoom <= ZOOM_MIN}
+                  onClick={() => adjustZoom(-1)}
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  className="mermaid-zoom-reset"
+                  title={zoom === 'fit' ? 'Switch to 100% size' : 'Fit to screen (0)'}
+                  onClick={() => setZoom((z) => (z === 'fit' ? 1 : 'fit'))}
+                >
+                  {zoom === 'fit' ? 'Fit' : `${Math.round(zoom * 100)}%`}
+                </button>
+                <button
+                  type="button"
+                  className="mermaid-zoom-btn"
+                  title="Zoom in (+)"
+                  aria-label="Zoom in"
+                  disabled={typeof zoom === 'number' && zoom >= ZOOM_MAX}
+                  onClick={() => adjustZoom(1)}
+                >
+                  +
+                </button>
+              </div>
+            )}
+            <CopyButton text={artifact.content} className="artifact-fullscreen-btn" iconSize={16} />
+            <button
+              ref={closeBtnRef}
+              type="button"
+              className="artifact-fullscreen-btn"
+              title="Exit full screen (Esc)"
+              aria-label="Exit full screen"
+              onClick={onClose}
+            >
+              <UiIcon name="minimize" size={16} />
+            </button>
+          </div>
+        </header>
+        <div ref={stageRef} className={stageClass}>
+          {isMermaid ? (
+            <MermaidView source={artifact.content} zoom={zoom} onRenderStateChange={setRenderState} />
+          ) : isMarkdown ? (
+            <div className="artifact-fullscreen-markdown">
+              <MarkdownView source={artifact.content} />
+            </div>
+          ) : (
+            <pre className="code">{artifact.content}</pre>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
 export function ArtifactViewer({ artifact }: { artifact: Artifact }) {
-  const isMermaid = artifact.type === 'mermaid' || artifact.format === 'mermaid'
+  const isMermaid = isMermaidArtifact(artifact)
   const isMarkdown = !isMermaid && isMarkdownArtifact(artifact)
+  const [fullscreen, setFullscreen] = useState(false)
+
+  useEffect(() => {
+    setFullscreen(false)
+  }, [artifact.id])
+
+  const contentClass = isMermaid
+    ? 'artifact-content is-mermaid'
+    : isMarkdown
+      ? 'artifact-content is-markdown'
+      : 'artifact-content is-code'
+
   return (
     <div className="artifact-body">
       {artifact.description && <p>{artifact.description}</p>}
@@ -223,8 +485,22 @@ export function ArtifactViewer({ artifact }: { artifact: Artifact }) {
       {artifact.content !== undefined ? (
         <>
           {artifact.uri && <div className="note">Embedded snapshot; may differ from the linked original.</div>}
-          <div className={isMarkdown ? 'artifact-content is-markdown' : 'artifact-content'}>
-            <CopyButton text={artifact.content} />
+          <div className={contentClass}>
+            <div className="artifact-actions">
+              <CopyButton text={artifact.content} />
+              <button
+                type="button"
+                className="fullscreen-btn"
+                title="Full screen"
+                aria-label="Full screen"
+                onClick={(e) => {
+                  if (e.detail > 0) e.currentTarget.blur()
+                  setFullscreen(true)
+                }}
+              >
+                <UiIcon name="maximize" size={14} />
+              </button>
+            </div>
             {isMermaid ? (
               <MermaidView source={artifact.content} />
             ) : isMarkdown ? (
@@ -233,6 +509,14 @@ export function ArtifactViewer({ artifact }: { artifact: Artifact }) {
               <pre className="code">{artifact.content}</pre>
             )}
           </div>
+          {fullscreen && (
+            <ArtifactFullscreenModal
+              artifact={{ ...artifact, content: artifact.content }}
+              isMermaid={isMermaid}
+              isMarkdown={isMarkdown}
+              onClose={() => setFullscreen(false)}
+            />
+          )}
         </>
       ) : (
         <div className="note">Content not loaded.</div>
