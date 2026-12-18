@@ -9,8 +9,9 @@ import {
   type InternalNode,
 } from '@xyflow/react'
 import { useActions } from '../context'
+import { TypeIcon, UiIcon, typeClass } from '../icons'
 import type { Confidence, Interaction, Lifecycle } from '../model'
-import { ConfidenceBadge, LIFECYCLE_BADGE, LifecycleBadge } from './nodes'
+import { ConfidenceBadge, LIFECYCLE_BADGE, LifecycleBadge, type ComponentData, type ContainerData } from './nodes'
 
 export type EdgeLinkDirection = 'outgoing' | 'incoming'
 
@@ -41,6 +42,12 @@ export interface FloatingEdgeData extends EdgeLabelSpec, Record<string, unknown>
   linkDirection?: EdgeLinkDirection
   /** True when the edge touches a selected container or one of its descendants; its label is drawn above that container. */
   overContainer?: boolean
+  /** True when the pointer is hovering over the connection line. */
+  hovered?: boolean
+  /** True after hovering the connection line for the dwell delay, relocating the label and showing the info box. */
+  hoverDetails?: boolean
+  /** Pointer coordinates in flow space while hovering the connection. */
+  hoverPoint?: { x: number; y: number }
 }
 
 export interface Rect {
@@ -257,6 +264,42 @@ export function edgeLabelPosition(
   return [mx - (dx * gap) / 2, my - (dy * gap) / 2]
 }
 
+export interface EndpointSummary {
+  kind: 'component' | 'container'
+  name: string
+  typeLabel?: string
+  componentType?: string
+}
+
+/** Extracts display name, type, and icon metadata for a connected component or group node. */
+export function endpointSummary(node: { type?: string; data?: Record<string, unknown> } | undefined): EndpointSummary | null {
+  if (!node?.data) return null
+  if (node.type === 'container') {
+    const data = node.data as ContainerData
+    const typeLabel =
+      data.collapsed && data.memberCount > 0
+        ? `group · ${data.memberCount} ${data.memberCount === 1 ? 'member' : 'members'}`
+        : 'group'
+    return { kind: 'container', name: data.label, typeLabel }
+  }
+  const data = node.data as ComponentData
+  return { kind: 'component', name: data.label, componentType: data.type }
+}
+
+/** Returns the hover pointer position when active, or the default edge label position otherwise. */
+export function resolvedEdgeLabelPosition(
+  sr: Rect,
+  tr: Rect,
+  sx: number,
+  sy: number,
+  tx: number,
+  ty: number,
+  data: FloatingEdgeData,
+): [number, number] {
+  if (data.hoverDetails && data.hoverPoint) return [data.hoverPoint.x, data.hoverPoint.y]
+  return edgeLabelPosition(sr, tr, sx, sy, tx, ty, data)
+}
+
 export function FloatingEdge({ id, source, target, data, selected, markerEnd }: EdgeProps<Edge<FloatingEdgeData>>) {
   const s = useInternalNode(source)
   const t = useInternalNode(target)
@@ -270,7 +313,9 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
   const [path] = getStraightPath({ sourceX: sx, sourceY: sy, targetX: tx, targetY: ty })
   const items = data.stepItems
   const showLabel = hasVisibleEdgeLabel(data)
-  const [lx, ly] = edgeLabelPosition(sr, tr, sx, sy, tx, ty, data)
+  const [lx, ly] = resolvedEdgeLabelPosition(sr, tr, sx, sy, tx, ty, data)
+  const srcInfo = data.hoverDetails ? endpointSummary(s) : null
+  const tgtInfo = data.hoverDetails ? endpointSummary(t) : null
   const linkClass = data.linkDirection ? `edge-${data.linkDirection}` : undefined
   const dotClass = selected ? 'edge-selected' : linkClass
   const motion = edgeMotionTiming(Math.hypot(tx - sx, ty - sy), source, target, data.hasReverse)
@@ -281,7 +326,7 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
         path={path}
         markerEnd={markerEnd}
         interactionWidth={data.dimmed ? 0 : data.hasReverse ? 12 : 16}
-        className={[selected && 'edge-selected', linkClass, data.dimmed && 'edge-dimmed'].filter(Boolean).join(' ') || undefined}
+        className={[selected && 'edge-selected', linkClass, data.hovered && 'edge-hovered', data.dimmed && 'edge-dimmed'].filter(Boolean).join(' ') || undefined}
         style={{
           strokeDasharray: edgeDash(data.interaction),
           strokeWidth: data.bundled ? 2.5 : 1.6,
@@ -292,35 +337,59 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
           <animateMotion dur={motion.dur} begin={motion.begin} repeatCount="indefinite" path={path} />
         </circle>
       )}
-      {showLabel && (
+      {(showLabel || data.hoverDetails) && (
         <EdgeLabelRenderer>
           <div
-            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}${data.dimmed ? ' dimmed' : ''}`}
+            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}${data.hovered ? ' hovered' : ''}${data.hoverDetails ? ' hover-details' : ''}${data.dimmed ? ' dimmed' : ''}`}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
           >
-            {(items ?? [{ n: data.step, name: data.label, lifecycle: data.lifecycle, confidence: data.confidence }]).map((i) => {
-              const labelSelected = isEdgeLabelSelected(selected, data.activeStep, i.n)
-              return (
-                <div
-                  key={i.n ?? 'label'}
-                  className={`edge-label${labelSelected ? ' selected' : ''}${linkClass ? ` ${linkClass}` : ''}`}
-                  onClick={(ev) => {
-                    if (data.dimmed) return
-                    if (i.n !== undefined) ev.stopPropagation()
-                    selectEdge(id, data.connectionIds, source, target, i.n !== undefined ? Number(i.n) : undefined)
-                  }}
-                >
-                  {i.n && <span className="edge-step">{i.n}</span>}
-                  {i.name && <FitText text={i.name} />}
-                  <EdgeBadges
-                    lifecycle={i.lifecycle}
-                    confidence={i.confidence}
-                    showLifecycle={data.showLifecycleBadges}
-                    showConfidence={data.showConfidenceBadges}
-                  />
-                </div>
-              )
-            })}
+            {showLabel &&
+              (items ?? [{ n: data.step, name: data.label, lifecycle: data.lifecycle, confidence: data.confidence }]).map((i) => {
+                const labelSelected = isEdgeLabelSelected(selected, data.activeStep, i.n)
+                return (
+                  <div
+                    key={i.n ?? 'label'}
+                    className={`edge-label${labelSelected ? ' selected' : ''}${linkClass ? ` ${linkClass}` : ''}`}
+                    onClick={(ev) => {
+                      if (data.dimmed) return
+                      if (i.n !== undefined) ev.stopPropagation()
+                      selectEdge(id, data.connectionIds, source, target, i.n !== undefined ? Number(i.n) : undefined)
+                    }}
+                  >
+                    {i.n && <span className="edge-step">{i.n}</span>}
+                    {i.name && <FitText text={i.name} />}
+                    <EdgeBadges
+                      lifecycle={i.lifecycle}
+                      confidence={i.confidence}
+                      showLifecycle={data.showLifecycleBadges}
+                      showConfidence={data.showConfidenceBadges}
+                    />
+                  </div>
+                )
+              })}
+            {data.hoverDetails && (srcInfo || tgtInfo) && (
+              <div className="edge-hover-info">
+                {[srcInfo, tgtInfo].map(
+                  (info, idx) =>
+                    info && (
+                      <div key={idx} className="edge-hover-row">
+                        {idx === 1 && <UiIcon name="corner-down-right" size={14} className="edge-hover-arrow" />}
+                        <span
+                          className={`entity-type-icon${info.kind === 'component' ? ` ${typeClass(info.componentType)}` : ''}`}
+                        >
+                          {info.kind === 'container' ? (
+                            <UiIcon name="folder-open" size={13} />
+                          ) : (
+                            <TypeIcon type={info.componentType} size={13} />
+                          )}
+                        </span>
+                        <span className="edge-hover-name">{info.name}</span>
+                        {info.typeLabel && <span className="edge-hover-type">· {info.typeLabel}</span>}
+                      </div>
+                    ),
+                )}
+              </div>
+            )}
           </div>
         </EdgeLabelRenderer>
       )}

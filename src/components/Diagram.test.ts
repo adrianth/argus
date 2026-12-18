@@ -2,6 +2,7 @@ import { NodeChangeset } from '@xyflow/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
   attachViewportGestures,
+  computeEdgeZIndex,
   computeNodeZIndex,
   computeReadableFocusViewport,
   createFullscreenRecenterController,
@@ -10,9 +11,12 @@ import {
   getConnectedNodeIds,
   getSelectedNodeState,
   isEdgeDimmedBySelection,
+  isEdgeSelected,
   isIosPlatform,
   isMacPlatform,
   isZoomWheelModifier,
+  MAX_ZOOM,
+  MIN_ZOOM,
   nodesAfterNodeClick,
   pinchViewport,
   selectionAfterNodeClick,
@@ -189,14 +193,14 @@ describe('full screen viewport centering', () => {
       expect(viewport.zoom).toBeCloseTo(1, 6)
 
       // Exact restore preserves the prior viewport even when minZoom clamped the intermediate transition.
-      const original = { x: 42, y: 18, zoom: 0.02 }
+      const original = { x: 42, y: 18, zoom: MIN_ZOOM }
       size = { width: 1200, height: 900 }
       viewport = original
       controller.onFullscreenChange(viewportCenterInFlow(viewport, size), {
-        scaleFrom: { height: 900, zoom: 0.02 },
+        scaleFrom: { height: 900, zoom: MIN_ZOOM },
       })
       resizeTo({ width: 1200, height: 850 })
-      expect(viewport.zoom).toBe(0.02)
+      expect(viewport.zoom).toBe(MIN_ZOOM)
 
       controller.onFullscreenChange(viewportCenterInFlow(viewport, size), {
         scaleFrom: { height: 850, zoom: viewport.zoom },
@@ -344,10 +348,10 @@ describe('Cmd/Ctrl wheel zoom helpers', () => {
   })
 
   it('clamps zoom to bounds and returns the original viewport reference at the limit', () => {
-    const atMax = { x: 0, y: 0, zoom: 2 }
+    const atMax = { x: 0, y: 0, zoom: MAX_ZOOM }
     expect(zoomViewportAtPoint(atMax, { x: 100, y: 100 }, { deltaY: -500, deltaMode: 0 })).toBe(atMax)
 
-    const atMin = { x: 0, y: 0, zoom: 0.02 }
+    const atMin = { x: 0, y: 0, zoom: MIN_ZOOM }
     expect(zoomViewportAtPoint(atMin, { x: 100, y: 100 }, { deltaY: 500, deltaMode: 0 })).toBe(atMin)
   })
 })
@@ -370,7 +374,7 @@ describe('touch pinchViewport', () => {
     expect(pinchViewport(start, { center: { x: 0, y: 0 }, distance: 0 }, { center: { x: 0, y: 0 }, distance: 100 })).toBe(start)
 
     const clamped = pinchViewport(start, { center: { x: 100, y: 100 }, distance: 50 }, { center: { x: 100, y: 100 }, distance: 500 })
-    expect(clamped.zoom).toBe(2)
+    expect(clamped.zoom).toBe(MAX_ZOOM)
   })
 })
 
@@ -516,7 +520,16 @@ describe('computeReadableFocusViewport', () => {
   it('clamps zoom to minZoom for huge bounds', () => {
     const bounds = { x: 0, y: 0, width: 100000, height: 50000 }
     const next = computeReadableFocusViewport(bounds, viewport, 0.5)
-    expect(next.zoom).toBe(0.02)
+    expect(next.zoom).toBe(MIN_ZOOM)
+  })
+
+  it('zooms out just enough above readableMaxZoom when readableMaxZoom is capped at currentZoom', () => {
+    // Available width = 1000 - 160 = 840 -> fitZoom = 840 / 700 = 1.2 (above 0.9)
+    const bounds = { x: 0, y: 0, width: 700, height: 200 }
+    const next = computeReadableFocusViewport(bounds, viewport, 1.5, { readableMaxZoom: 1.5 })
+    expect(next.zoom).toBeCloseTo(1.2, 6)
+    expect(bounds.x * next.zoom + next.x).toBeCloseTo(80, 6)
+    expect((bounds.x + bounds.width) * next.zoom + next.x).toBeCloseTo(viewport.width - 80, 6)
   })
 })
 
@@ -648,6 +661,31 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(getConnectedNodeIds(edges, new Set())).toEqual(new Set())
   })
 
+  it('includes both endpoint node IDs when a single connection or bundle is selected', () => {
+    const edges = [
+      { id: 'e1', source: 'a', target: 'b', data: { connectionIds: ['c1'] } },
+      { id: 'e2', source: 'b', target: 'c', data: { connectionIds: ['c2', 'c3'] } },
+      { id: 'e3', source: 'g1/a', target: 'g2/b', data: { connectionIds: ['c1'] } },
+    ]
+
+    expect(isEdgeSelected(edges[0], { type: 'entity', id: 'c1' })).toBe(true)
+    expect(isEdgeSelected(edges[1], { type: 'entity', id: 'c1' })).toBe(false)
+    expect(isEdgeSelected(edges[1], { type: 'bundle', edgeId: 'e2', connectionIds: ['c2', 'c3'], source: 'b', target: 'c' })).toBe(true)
+
+    expect(getConnectedNodeIds(edges, new Set(), { type: 'entity', id: 'c1' })).toEqual(
+      new Set(['a', 'b', 'g1/a', 'g2/b']),
+    )
+    expect(
+      getConnectedNodeIds(edges, new Set(), {
+        type: 'bundle',
+        edgeId: 'e2',
+        connectionIds: ['c2', 'c3'],
+        source: 'b',
+        target: 'c',
+      }),
+    ).toEqual(new Set(['b', 'c']))
+  })
+
   it('elevates connected components and collapsed containers above active containers', () => {
     const activeContainerZ = computeNodeZIndex(
       { type: 'container', zIndex: 0, data: { collapsed: false } },
@@ -684,5 +722,41 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(connectedCollapsedContainerZ).toBe(connectedComponentZ)
     expect(connectedExpandedContainerZ).toBe(0)
     expect(unrelatedComponentZ).toBe(10)
+  })
+
+  it('elevates hovered components and collapsed containers above selected nodes, while keeping expanded containers below', () => {
+    const selectedNodeZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: true, inActiveContainer: true, isActiveContainer: false, connected: false },
+    )!
+    const hoveredComponentZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true },
+    )!
+    const hoveredCollapsedContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: true } },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true },
+    )!
+    const hoveredExpandedContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true },
+    )
+
+    expect(hoveredComponentZ).toBeGreaterThan(selectedNodeZ)
+    expect(hoveredCollapsedContainerZ).toBe(hoveredComponentZ)
+    expect(hoveredExpandedContainerZ).toBe(0)
+  })
+
+  it('elevates hovered connections above selected and linked connections', () => {
+    const defaultZ = computeEdgeZIndex({ selected: false, overContainer: false })
+    const overContainerZ = computeEdgeZIndex({ selected: false, overContainer: true })
+    const linkedZ = computeEdgeZIndex({ selected: false, linkDirection: 'outgoing', overContainer: false })
+    const selectedZ = computeEdgeZIndex({ selected: true, overContainer: false })
+    const hoveredZ = computeEdgeZIndex({ hovered: true, selected: false, overContainer: false })
+
+    expect(hoveredZ).toBeGreaterThan(selectedZ)
+    expect(selectedZ).toBeGreaterThan(linkedZ)
+    expect(linkedZ).toBeGreaterThan(overContainerZ)
+    expect(overContainerZ).toBeGreaterThan(defaultZ)
   })
 })

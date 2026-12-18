@@ -682,9 +682,13 @@ background-size: 14px 14px;
   max-width: none;
   max-height: none;
 }
-/* Selected components sit at 2500. Connections of a selected component are lifted above it (2501+), as are their labels (2600+). A selected container sits at 1200: above connection lines (20) and labels (1100) that do not touch it, below connections that do (1300+). */
+/* Selected components sit at 2500. Connections of a selected component are lifted above it (2501+), as are their labels (2600+). A selected container sits at 1200: above connection lines (20) and labels (1100) that do not touch it, below connections that do (1300+). Hovered components and connections sit at 2800 (labels at 2801). */
 .react-flow__edge-path {
   stroke: var(--edge);
+}
+.react-flow__edge-path.edge-hovered {
+  stroke: var(--text);
+  stroke-width: 2.4px !important;
 }
 .react-flow__edge-path.edge-dimmed {
   opacity: 0.2;
@@ -735,6 +739,12 @@ background-size: 14px 14px;
 }
 .edge-labels.selected {
   z-index: 2700;
+}
+.edge-labels.hovered {
+  z-index: 2801;
+}
+.edge-labels.hover-details .edge-label {
+  pointer-events: none;
 }
 .edge-labels.dimmed {
   opacity: 0.2;
@@ -816,8 +826,46 @@ background-size: 14px 14px;
   border-color: var(--edge-incoming);
   color: var(--edge-incoming);
 }
+.edge-hover-info {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.edge-hover-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.edge-hover-arrow {
+  flex: none;
+  opacity: 0.6;
+}
+.edge-hover-name {
+  font-weight: 500;
+}
+.edge-hover-type {
+  color: var(--muted);
+}
 .diagram.animate .react-flow__node {
   transition: transform 0.4s ease;
+}
+.diagram.hide-cursor,
+.diagram.hide-cursor * {
+  cursor: none !important;
 }
 
 /* Sidebar */

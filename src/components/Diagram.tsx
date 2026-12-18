@@ -57,8 +57,8 @@ function saveFlag(key: string, on: boolean) {
 const nodeTypes = { component: ComponentNode, container: ContainerNode }
 const edgeTypes = { floating: FloatingEdge }
 const SNAP_GRID: [number, number] = [GRID_SIZE, GRID_SIZE]
-const MIN_ZOOM = 0.02
-const MAX_ZOOM = 2
+export const MIN_ZOOM = 0.05
+export const MAX_ZOOM = 3
 const READABLE_FOCUS_MAX_ZOOM = 0.9
 const FOCUS_PADDING = 80
 
@@ -451,6 +451,10 @@ const LINKED_EDGE_Z = SELECTED_NODE_Z + 1
 const SELECTED_EDGE_Z = LINKED_EDGE_Z + 1
 // Connections touching a selected container or its descendants; drawn above the selected container.
 const OVER_CONTAINER_EDGE_Z = 1300
+// Hovered components, collapsed groups, and connections sit above all non-hovered elements.
+const HOVERED_NODE_Z = 2800
+const HOVERED_EDGE_Z = 2800
+const EDGE_HOVER_DETAILS_DELAY_MS = 2000
 const ARROW_SIZE = 18
 const SELECTED_ARROW_SIZE = 12
 
@@ -538,16 +542,34 @@ export function isEdgeDimmedBySelection(
   return dimUnrelatedEdges && !edgeSelected && !selectedNodeIds.has(edge.source) && !selectedNodeIds.has(edge.target)
 }
 
-/** Returns node IDs directly connected to any selected node (excluding the selected nodes themselves). */
+/** Returns true when `edge` is currently selected via `selection` (either as a bundle or a single connection entity). */
+export function isEdgeSelected(
+  edge: { id?: string; data?: { connectionIds?: readonly string[] } },
+  selection: Selection | null,
+): boolean {
+  if (!selection) return false
+  return selection.type === 'bundle'
+    ? selection.edgeId === edge.id
+    : !!edge.data?.connectionIds?.includes(selection.id)
+}
+
+/**
+ * Returns node IDs directly connected to any selected node (excluding the selected nodes themselves),
+ * plus both endpoint node IDs of any selected connection.
+ */
 export function getConnectedNodeIds(
-  edges: readonly { source: string; target: string }[],
+  edges: readonly { id?: string; source: string; target: string; data?: { connectionIds?: readonly string[] } }[],
   selectedNodeIds: ReadonlySet<string>,
+  selection: Selection | null = null,
 ): Set<string> {
   const connected = new Set<string>()
-  if (selectedNodeIds.size === 0) return connected
   for (const e of edges) {
     if (selectedNodeIds.has(e.source) && !selectedNodeIds.has(e.target)) connected.add(e.target)
     if (selectedNodeIds.has(e.target) && !selectedNodeIds.has(e.source)) connected.add(e.source)
+    if (isEdgeSelected(e, selection)) {
+      if (!selectedNodeIds.has(e.source)) connected.add(e.source)
+      if (!selectedNodeIds.has(e.target)) connected.add(e.target)
+    }
   }
   return connected
 }
@@ -560,17 +582,39 @@ export function computeNodeZIndex(
     inActiveContainer,
     isActiveContainer,
     connected,
-  }: { selected: boolean; inActiveContainer: boolean; isActiveContainer: boolean; connected: boolean },
+    hovered = false,
+  }: { selected: boolean; inActiveContainer: boolean; isActiveContainer: boolean; connected: boolean; hovered?: boolean },
 ): number | undefined {
   if (node.type === 'container') {
-    if (isActiveContainer) return inActiveContainer ? NESTED_CONTAINER_Z : SELECTED_CONTAINER_Z
     const collapsed = !!node.data && 'collapsed' in node.data && !!node.data.collapsed
+    if (hovered && collapsed) return HOVERED_NODE_Z
+    if (isActiveContainer) return inActiveContainer ? NESTED_CONTAINER_Z : SELECTED_CONTAINER_Z
     if (connected && collapsed) return CONNECTED_NODE_Z
     return node.zIndex
   }
+  if (hovered) return HOVERED_NODE_Z
   if (selected || inActiveContainer) return SELECTED_NODE_Z
   if (connected) return CONNECTED_NODE_Z
   return node.zIndex
+}
+
+/** Computes the render z-index for an edge so hovered, selected, and linked connections layer above other elements. */
+export function computeEdgeZIndex({
+  hovered = false,
+  selected,
+  linkDirection,
+  overContainer,
+}: {
+  hovered?: boolean
+  selected: boolean
+  linkDirection?: EdgeLinkDirection
+  overContainer: boolean
+}): number {
+  if (hovered) return HOVERED_EDGE_Z
+  if (selected) return SELECTED_EDGE_Z
+  if (linkDirection) return LINKED_EDGE_Z
+  if (overContainer) return OVER_CONTAINER_EDGE_Z
+  return EDGE_Z
 }
 
 export function Diagram({
@@ -589,7 +633,7 @@ export function Diagram({
   showControls = true,
   toolbarInLayout = true,
 }: Props) {
-  const { fitView, setViewport, getViewport, getInternalNode, getNodes, getNodesBounds } = useReactFlow()
+  const { fitView, setViewport, getViewport, getInternalNode, getNodes, getNodesBounds, screenToFlowPosition } = useReactFlow()
   const store = useReactFlowStoreApi()
   // Dismiss React Flow's post-selection bounding box so it does not linger or block clicks on individual selected nodes.
   useEffect(
@@ -822,9 +866,19 @@ export function Diagram({
             }
             return
           }
+          if (width > 0 && height > 0 && bounds.width > 0 && bounds.height > 0) {
+            const next = computeReadableFocusViewport(bounds, { width, height }, zoom, { readableMaxZoom: zoom })
+            void setViewport(next, { duration: 500 })
+            return
+          }
         }
       }
-      void fitView({ nodes: req.ids.map((id) => ({ id })), duration: 500, maxZoom: READABLE_FOCUS_MAX_ZOOM, padding: `${FOCUS_PADDING}px` })
+      void fitView({
+        nodes: req.ids.map((id) => ({ id })),
+        duration: 500,
+        maxZoom: req.zoomToReadable ? READABLE_FOCUS_MAX_ZOOM : getViewport().zoom,
+        padding: `${FOCUS_PADDING}px`,
+      })
     },
     [fitView, setViewport, getViewport, getInternalNode, getNodesBounds, store, isFullyVisible],
   )
@@ -1059,14 +1113,59 @@ export function Diagram({
   }, [nodes, selectedIds])
 
   const connectedNodeIds = useMemo(
-    () => getConnectedNodeIds(edges, selectedNodeIds),
-    [edges, selectedNodeIds],
+    () => getConnectedNodeIds(edges, selectedNodeIds, selection),
+    [edges, selectedNodeIds, selection],
+  )
+
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
+  const [hoveredEdge, setHoveredEdge] = useState<{
+    id: string
+    point: { x: number; y: number }
+    clientPoint: { x: number; y: number }
+    showDetails: boolean
+    hideCursor: boolean
+  } | null>(null)
+  const hoverDetailsTimerRef = useRef<number | null>(null)
+  const clearHoverDetailsTimer = useCallback(() => {
+    if (hoverDetailsTimerRef.current !== null) {
+      window.clearTimeout(hoverDetailsTimerRef.current)
+      hoverDetailsTimerRef.current = null
+    }
+  }, [])
+  useEffect(() => clearHoverDetailsTimer, [clearHoverDetailsTimer])
+  useEffect(() => {
+    if (!hoveredEdge || hoveredEdge.showDetails) return
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Shift') return
+      clearHoverDetailsTimer()
+      setHoveredEdge((curr) => (curr && !curr.showDetails ? { ...curr, showDetails: true, hideCursor: true } : curr))
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [hoveredEdge, clearHoverDetailsTimer])
+  const handleEdgeHover = useCallback(
+    (id: string, hovered: boolean, clientPoint?: { x: number; y: number }, immediate = false) => {
+      clearHoverDetailsTimer()
+      if (!hovered) {
+        setHoveredEdge((curr) => (curr?.id === id ? null : curr))
+        return
+      }
+      const cp = clientPoint ?? { x: 0, y: 0 }
+      const point = clientPoint ? screenToFlowPosition(clientPoint) : { x: 0, y: 0 }
+      setHoveredEdge({ id, point, clientPoint: cp, showDetails: immediate, hideCursor: immediate })
+      if (immediate) return
+      hoverDetailsTimerRef.current = window.setTimeout(() => {
+        hoverDetailsTimerRef.current = null
+        setHoveredEdge((curr) => (curr?.id === id ? { ...curr, showDetails: true, hideCursor: true } : curr))
+      }, EDGE_HOVER_DETAILS_DELAY_MS)
+    },
+    [clearHoverDetailsTimer, screenToFlowPosition],
   )
 
   const entityIdOf = (n: FlowNode) => (n.type === 'component' ? ((n.data as ComponentData).componentId ?? n.id) : n.id)
 
   // Selected components, and components inside a selected container, are drawn above connection labels.
-  // Nodes connected to a selected node sit above active containers so cross-container targets are never covered.
+  // Nodes connected to a selected node or connection sit above active containers and unrelated connections so endpoints are never covered.
   // An active container sits above connections that do not touch it or its descendants, and below those that do.
   const renderNodes = useMemo(() => {
     const parents = new Map(nodes.map((n) => [n.id, n.parentId]))
@@ -1081,6 +1180,7 @@ export function Diagram({
         inActiveContainer: inActiveContainer(n.id),
         isActiveContainer: activeContainers.has(n.id),
         connected: connectedNodeIds.has(n.id),
+        hovered: hoveredNodeId === n.id,
       })
       const data =
         n.type === 'component' &&
@@ -1090,7 +1190,7 @@ export function Diagram({
           : n.data
       return !!n.selected === selected && n.zIndex === zIndex && data === n.data ? n : { ...n, selected, zIndex, data }
     })
-  }, [nodes, selectedIds, activeContainers, connectedNodeIds, showLifecycleBadges, showConfidenceBadges])
+  }, [nodes, selectedIds, activeContainers, connectedNodeIds, hoveredNodeId, showLifecycleBadges, showConfidenceBadges])
   const renderEdges = useMemo(() => {
     const parents = new Map(nodes.map((n) => [n.id, n.parentId]))
     // True when the node is an active container, or sits inside one.
@@ -1099,34 +1199,34 @@ export function Diagram({
       return false
     }
     return edges.map((e) => {
-      const selected =
-        selection?.type === 'bundle'
-          ? selection.edgeId === e.id
-          : selection?.type === 'entity' && !!e.data?.connectionIds.includes(selection.id)
+      const selected = isEdgeSelected(e, selection)
       const attached = selectedNodeIds.has(e.source) || selectedNodeIds.has(e.target)
       const dimmed = isEdgeDimmedBySelection(e, selectedNodeIds, dimUnrelatedEdges, selected)
       // Outgoing connections use blue, incoming use teal; an explicitly selected connection uses --accent with a thicker stroke.
       const linkDirection = edgeLinkDirection(e, selectedNodeIds, selected)
       const over = inActiveContainer(e.source) || inActiveContainer(e.target)
+      const hovered = hoveredEdge?.id === e.id && !dimmed
+      const hoverDetails = hovered && hoveredEdge.showDetails
+      const hoverPoint = hoverDetails ? hoveredEdge.point : undefined
       // The arrow is a React Flow marker with its own color and size, so it must follow the selection alongside the line.
       const size = selected ? SELECTED_ARROW_SIZE : ARROW_SIZE
-      const color = linkDirection ? `var(--edge-${linkDirection})` : selected ? 'var(--accent)' : 'var(--edge)'
+      const color = linkDirection ? `var(--edge-${linkDirection})` : selected ? 'var(--accent)' : hovered ? 'var(--text)' : 'var(--edge)'
       const m = typeof e.markerEnd === 'object' ? e.markerEnd : undefined
       const activeStep =
         flow && selected && stepIndex !== undefined && e.data?.stepItems?.some((x) => x.n === stepIndex + 1)
           ? stepIndex + 1
           : undefined
-      const zIndex = selected ? SELECTED_EDGE_Z : linkDirection ? LINKED_EDGE_Z : over ? OVER_CONTAINER_EDGE_Z : EDGE_Z
-      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && e.data?.activeStep === activeStep && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && m?.color === color && m.width === size && m.height === size) return e
+      const zIndex = computeEdgeZIndex({ hovered, selected, linkDirection, overContainer: over })
+      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && !!e.data?.hovered === hovered && !!e.data?.hoverDetails === hoverDetails && e.data?.hoverPoint === hoverPoint && e.data?.activeStep === activeStep && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && m?.color === color && m.width === size && m.height === size) return e
       return {
         ...e,
         selected,
         zIndex,
-        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, activeStep, showLifecycleBadges, showConfidenceBadges },
+        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, hovered, hoverDetails, hoverPoint, activeStep, showLifecycleBadges, showConfidenceBadges },
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
-  }, [edges, nodes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, flow, stepIndex, showLifecycleBadges, showConfidenceBadges])
+  }, [edges, nodes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredEdge, flow, stepIndex, showLifecycleBadges, showConfidenceBadges])
 
   const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement)
   // The diagram point at the screen center. Saved on every move so it is still correct if full screen is exited with Esc.
@@ -1281,7 +1381,27 @@ export function Diagram({
   return (
     <div
       ref={diagramRef}
-      className={`diagram${animate ? ' animate' : ''}`}
+      className={`diagram${animate ? ' animate' : ''}${hoveredEdge?.showDetails && hoveredEdge.hideCursor ? ' hide-cursor' : ''}`}
+      onMouseMove={(ev) => {
+        if (!hoveredEdge) return
+        if (hoveredEdge.showDetails) {
+          if (
+            hoveredEdge.hideCursor &&
+            (ev.clientX !== hoveredEdge.clientPoint.x || ev.clientY !== hoveredEdge.clientPoint.y)
+          ) {
+            setHoveredEdge((curr) => (curr && curr.hideCursor ? { ...curr, hideCursor: false } : curr))
+          }
+          return
+        }
+        const clientPoint = { x: ev.clientX, y: ev.clientY }
+        const point = screenToFlowPosition(clientPoint)
+        if (ev.shiftKey) clearHoverDetailsTimer()
+        setHoveredEdge((curr) =>
+          curr && !curr.showDetails
+            ? { ...curr, point, clientPoint, showDetails: ev.shiftKey, hideCursor: ev.shiftKey }
+            : curr,
+        )
+      }}
       onPointerDownCapture={(e) => {
         if ((e.target as HTMLElement | null)?.closest('.react-flow__node')) {
           nodePointerDownRef.current = true
@@ -1307,6 +1427,22 @@ export function Diagram({
           if (dragBeforeRef.current) setDragStopTick((t) => t + 1)
         }}
         onNodeDoubleClick={(_, n) => n.type === 'container' && fitContainer(n.id)}
+        onNodeMouseEnter={(_, n) => {
+          if (n.type !== 'container' || (n.data as ContainerData).collapsed) setHoveredNodeId(n.id)
+        }}
+        onNodeMouseLeave={(_, n) => {
+          setHoveredNodeId((curr) => (curr === n.id ? null : curr))
+        }}
+        onEdgeMouseEnter={(ev, e) => {
+          if ((ev.target as Element | null)?.closest?.('.edge-labels')) return
+          if (!(e.data as FloatingEdgeData | undefined)?.dimmed) {
+            handleEdgeHover(e.id, true, { x: ev.clientX, y: ev.clientY }, ev.shiftKey)
+          }
+        }}
+        onEdgeMouseLeave={(ev, e) => {
+          if ((ev.target as Element | null)?.closest?.('.edge-labels')) return
+          handleEdgeHover(e.id, false)
+        }}
         onNodeClick={(ev, n) => {
           fullscreenRecenterRef.current?.cancel()
           // The second click of a double-click must not toggle again, or it would undo the first and interfere with the double-click action.

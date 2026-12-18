@@ -6,9 +6,11 @@ import {
   edgeEndpoints,
   edgeLabelPosition,
   edgeMotionTiming,
+  endpointSummary,
   estimateEdgeLabelSize,
   hasVisibleEdgeLabel,
   isEdgeLabelSelected,
+  resolvedEdgeLabelPosition,
   type FloatingEdgeData,
   type Rect,
 } from './FloatingEdge'
@@ -262,5 +264,48 @@ describe('bidirectional edge label positioning', () => {
     expect(shortSize.width).toBeLessThan(220)
     expect(wrappedSize.width).toBe(220)
     expect(wrappedSize.height).toBeGreaterThan(shortSize.height)
+  })
+})
+
+describe('hover label positioning and endpoint summary', () => {
+  it('centers the label on hoverPoint only when hoverDetails is active, and falls back to midpoint otherwise', () => {
+    const sr: Rect = { cx: 0, cy: 0, hw: 50, hh: 25 }
+    const tr: Rect = { cx: 200, cy: 0, hw: 50, hh: 25 }
+    const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, false)
+    const hovered: FloatingEdgeData = {
+      connectionIds: ['c1'],
+      label: 'HTTPS',
+      hovered: true,
+      hoverDetails: true,
+      hoverPoint: { x: 142, y: 18 },
+    }
+    expect(resolvedEdgeLabelPosition(sr, tr, sx, sy, tx, ty, hovered)).toEqual([142, 18])
+    expect(resolvedEdgeLabelPosition(sr, tr, sx, sy, tx, ty, { ...hovered, hoverDetails: false })).toEqual([
+      (sx + tx) / 2,
+      (sy + ty) / 2,
+    ])
+  })
+
+  it('extracts component and group endpoint summaries', () => {
+    expect(endpointSummary(undefined)).toBeNull()
+    expect(endpointSummary({ type: 'component', data: { label: 'Orders API', type: 'api' } })).toEqual({
+      kind: 'component',
+      name: 'Orders API',
+      componentType: 'api',
+    })
+    expect(
+      endpointSummary({ type: 'container', data: { label: 'Payments', collapsed: true, memberCount: 3 } }),
+    ).toEqual({
+      kind: 'container',
+      name: 'Payments',
+      typeLabel: 'group · 3 members',
+    })
+    expect(
+      endpointSummary({ type: 'container', data: { label: 'Core', collapsed: false, memberCount: 2 } }),
+    ).toEqual({
+      kind: 'container',
+      name: 'Core',
+      typeLabel: 'group',
+    })
   })
 })
