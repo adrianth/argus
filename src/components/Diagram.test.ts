@@ -1,9 +1,13 @@
+import { NodeChangeset } from '@xyflow/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
   attachViewportGestures,
   computeReadableFocusViewport,
   createFullscreenRecenterController,
   edgeLinkDirection,
+  filterNodeChangesForDrag,
+  getSelectedNodeState,
+  isEdgeDimmedBySelection,
   isIosPlatform,
   isMacPlatform,
   isZoomWheelModifier,
@@ -536,5 +540,95 @@ describe('shouldAnimateLayoutTransition', () => {
 
   it('animates same-arch same-perspective layout/collapse transitions on non-iOS', () => {
     expect(shouldAnimateLayoutTransition({ arch, perspectiveId: 'logical' }, { arch, perspectiveId: 'logical' }, false)).toBe(true)
+  })
+})
+
+describe('getSelectedNodeState and isEdgeDimmedBySelection', () => {
+  it('dims unrelated edges when one or more components are selected', () => {
+    const nodes = [
+      { id: 'web', type: 'component', selected: false },
+      { id: 'api', type: 'component', selected: true },
+      { id: 'db', type: 'component', selected: false },
+      { id: 'auth', type: 'component', selected: false },
+    ]
+    const { selectedNodeIds, dimUnrelatedEdges } = getSelectedNodeState(nodes, new Set(['db']))
+
+    expect(selectedNodeIds).toEqual(new Set(['api', 'db']))
+    expect(dimUnrelatedEdges).toBe(true)
+    expect(isEdgeDimmedBySelection({ source: 'web', target: 'api' }, selectedNodeIds, dimUnrelatedEdges, false)).toBe(false)
+    expect(isEdgeDimmedBySelection({ source: 'api', target: 'db' }, selectedNodeIds, dimUnrelatedEdges, false)).toBe(false)
+    expect(isEdgeDimmedBySelection({ source: 'web', target: 'auth' }, selectedNodeIds, dimUnrelatedEdges, false)).toBe(true)
+  })
+
+  it('resolves multi-instance component nodes from panel selection', () => {
+    const nodes = [
+      { id: 'g1/api', type: 'component', data: { componentId: 'api' } },
+      { id: 'g2/api', type: 'component', data: { componentId: 'api' } },
+      { id: 'db', type: 'component' },
+    ]
+    const { selectedNodeIds, dimUnrelatedEdges } = getSelectedNodeState(nodes, new Set(['api']))
+
+    expect(selectedNodeIds).toEqual(new Set(['g1/api', 'g2/api']))
+    expect(dimUnrelatedEdges).toBe(true)
+    expect(isEdgeDimmedBySelection({ source: 'g1/api', target: 'db' }, selectedNodeIds, dimUnrelatedEdges, false)).toBe(false)
+    expect(isEdgeDimmedBySelection({ source: 'web', target: 'db' }, selectedNodeIds, dimUnrelatedEdges, false)).toBe(true)
+  })
+
+  it('does not dim edges when only a connection or expanded group is selected', () => {
+    const nodes = [
+      { id: 'group-1', type: 'container', data: { collapsed: false } },
+      { id: 'api', type: 'component', selected: false },
+    ]
+
+    expect(getSelectedNodeState(nodes, new Set(['conn-1']))).toEqual({
+      selectedNodeIds: new Set(),
+      dimUnrelatedEdges: false,
+    })
+    expect(getSelectedNodeState(nodes, new Set(['group-1']))).toEqual({
+      selectedNodeIds: new Set(['group-1']),
+      dimUnrelatedEdges: false,
+    })
+    expect(isEdgeDimmedBySelection({ source: 'api', target: 'db' }, new Set(['group-1']), false, false)).toBe(false)
+  })
+
+  it('dims unrelated edges when a collapsed group is selected and keeps explicitly selected edges undimmed', () => {
+    const nodes = [
+      { id: 'group-1', type: 'container', data: { collapsed: true } },
+      { id: 'api', type: 'component' },
+    ]
+    const { selectedNodeIds, dimUnrelatedEdges } = getSelectedNodeState(nodes, new Set(['group-1']))
+
+    expect(selectedNodeIds).toEqual(new Set(['group-1']))
+    expect(dimUnrelatedEdges).toBe(true)
+    expect(isEdgeDimmedBySelection({ source: 'group-1', target: 'api' }, selectedNodeIds, dimUnrelatedEdges, false)).toBe(false)
+    expect(isEdgeDimmedBySelection({ source: 'web', target: 'api' }, selectedNodeIds, dimUnrelatedEdges, false)).toBe(true)
+    expect(isEdgeDimmedBySelection({ source: 'web', target: 'api' }, selectedNodeIds, dimUnrelatedEdges, true)).toBe(false)
+  })
+})
+
+describe('drag selection suppression', () => {
+  it('drops node selection changes while dragging so dragged nodes are not selected and existing selections remain', () => {
+    const changes = new NodeChangeset([
+      { id: 'a', type: 'select', selected: false },
+      { id: 'b', type: 'select', selected: false },
+      { id: 'c', type: 'select', selected: true },
+      { id: 'c', type: 'position', position: { x: 10, y: 20 } },
+    ])
+
+    filterNodeChangesForDrag(changes, true)
+    expect([...changes]).toEqual([{ id: 'c', type: 'position', position: { x: 10, y: 20 } }])
+  })
+
+  it('passes all changes through when not dragging', () => {
+    const changes = new NodeChangeset([
+      { id: 'a', type: 'select', selected: false },
+      { id: 'c', type: 'select', selected: true },
+    ])
+
+    filterNodeChangesForDrag(changes, false)
+    expect([...changes]).toEqual([
+      { id: 'a', type: 'select', selected: false },
+      { id: 'c', type: 'select', selected: true },
+    ])
   })
 })

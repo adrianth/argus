@@ -11,6 +11,7 @@ import {
   useReactFlowStoreApi,
   type Edge,
   type Node,
+  type NodeChangeset,
   type Viewport,
 } from '@xyflow/react'
 import { toPng } from 'html-to-image'
@@ -497,6 +498,45 @@ export function edgeLinkDirection(
   return undefined
 }
 
+/** Drops node selection changes emitted during a drag so dragging never selects the dragged node or clears existing selections. */
+export function filterNodeChangesForDrag<T extends { type: string }>(
+  changes: { [Symbol.iterator](): Iterator<T>; remove(change: T): void },
+  suppressSelect: boolean,
+): void {
+  if (!suppressSelect) return
+  for (const change of [...changes]) {
+    if (change.type === 'select') changes.remove(change)
+  }
+}
+
+/** Computes selected React Flow node IDs and whether unrelated edges should be dimmed. */
+export function getSelectedNodeState(
+  nodes: readonly { id: string; type?: string; selected?: boolean; data?: { componentId?: string; collapsed?: boolean } }[],
+  selectedIds: ReadonlySet<string>,
+): { selectedNodeIds: Set<string>; dimUnrelatedEdges: boolean } {
+  const selectedNodeIds = new Set<string>()
+  let dimUnrelatedEdges = false
+  for (const n of nodes) {
+    const entityId = n.type === 'component' ? (n.data?.componentId ?? n.id) : n.id
+    if (!(selectedIds.has(entityId) || n.selected)) continue
+    selectedNodeIds.add(n.id)
+    if (n.type === 'component' || (n.type === 'container' && n.data?.collapsed)) {
+      dimUnrelatedEdges = true
+    }
+  }
+  return { selectedNodeIds, dimUnrelatedEdges }
+}
+
+/** Returns true when an edge should be dimmed because component(s) are selected and the edge does not touch any of them. */
+export function isEdgeDimmedBySelection(
+  edge: { source: string; target: string },
+  selectedNodeIds: ReadonlySet<string>,
+  dimUnrelatedEdges: boolean,
+  edgeSelected: boolean,
+): boolean {
+  return dimUnrelatedEdges && !edgeSelected && !selectedNodeIds.has(edge.source) && !selectedNodeIds.has(edge.target)
+}
+
 export function Diagram({
   arch,
   perspectiveId,
@@ -588,6 +628,7 @@ export function Diagram({
   nodesRef.current = nodes
   const animateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dragActiveRef = useRef(false)
+  const nodePointerDownRef = useRef(false)
   const dragBeforeRef = useRef<NodeGeometryMap | null>(null)
   const dragLabelRef = useRef('Move')
   const [dragStopTick, setDragStopTick] = useState(0)
@@ -645,6 +686,34 @@ export function Diagram({
       if (animateTimerRef.current) clearTimeout(animateTimerRef.current)
     }
   }, [])
+
+  useEffect(() => {
+    const clearPointerDown = () => {
+      nodePointerDownRef.current = false
+    }
+    window.addEventListener('pointerup', clearPointerDown, true)
+    window.addEventListener('pointercancel', clearPointerDown, true)
+    window.addEventListener('mouseup', clearPointerDown, true)
+    window.addEventListener('touchend', clearPointerDown, true)
+    window.addEventListener('touchcancel', clearPointerDown, true)
+    window.addEventListener('blur', clearPointerDown)
+    return () => {
+      window.removeEventListener('pointerup', clearPointerDown, true)
+      window.removeEventListener('pointercancel', clearPointerDown, true)
+      window.removeEventListener('mouseup', clearPointerDown, true)
+      window.removeEventListener('touchend', clearPointerDown, true)
+      window.removeEventListener('touchcancel', clearPointerDown, true)
+      window.removeEventListener('blur', clearPointerDown)
+    }
+  }, [])
+
+  const handleNodesChange = useCallback(
+    (changes: NodeChangeset<FlowNode>) => {
+      filterNodeChangesForDrag(changes, nodePointerDownRef.current || dragActiveRef.current)
+      if (!changes.isEmpty()) onNodesChange(changes)
+    },
+    [onNodesChange],
+  )
 
   useEffect(() => {
     if (dragStopTick === 0) return
@@ -920,8 +989,11 @@ export function Diagram({
     return new Set(selection.type === 'entity' ? [selection.id] : [selection.edgeId])
   }, [selection])
 
-  // Panel selection plus React Flow's own selection (set on drag start), so dragging behaves like selecting.
-  const selectedNodeIds = useMemo(() => new Set([...selectedIds, ...nodes.filter((n) => n.selected).map((n) => n.id)]), [nodes, selectedIds])
+  // Panel selection plus React Flow's own selection.
+  const { selectedNodeIds, dimUnrelatedEdges } = useMemo(
+    () => getSelectedNodeState(nodes, selectedIds),
+    [nodes, selectedIds],
+  )
 
   // A container is "active" when it is selected or contains a selected node (at any depth).
   // React Flow owns multi-selection (n.selected); the panel selection is merged in on top.
@@ -980,6 +1052,7 @@ export function Diagram({
           ? selection.edgeId === e.id
           : selection?.type === 'entity' && !!e.data?.connectionIds.includes(selection.id)
       const attached = selectedNodeIds.has(e.source) || selectedNodeIds.has(e.target)
+      const dimmed = isEdgeDimmedBySelection(e, selectedNodeIds, dimUnrelatedEdges, selected)
       // Outgoing connections use blue, incoming use teal; an explicitly selected connection uses --accent with a thicker stroke.
       const linkDirection = edgeLinkDirection(e, selectedNodeIds, selected)
       const over = inActiveContainer(e.source) || inActiveContainer(e.target)
@@ -992,16 +1065,16 @@ export function Diagram({
           ? stepIndex + 1
           : undefined
       const zIndex = selected ? SELECTED_EDGE_Z : linkDirection ? LINKED_EDGE_Z : over ? OVER_CONTAINER_EDGE_Z : EDGE_Z
-      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && e.data?.activeStep === activeStep && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && m?.color === color && m.width === size && m.height === size) return e
+      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && e.data?.activeStep === activeStep && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && m?.color === color && m.width === size && m.height === size) return e
       return {
         ...e,
         selected,
         zIndex,
-        data: { ...e.data!, attached, linkDirection, overContainer: over, activeStep, showLifecycleBadges, showConfidenceBadges },
+        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, activeStep, showLifecycleBadges, showConfidenceBadges },
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
-  }, [edges, nodes, selection, selectedIds, selectedNodeIds, activeContainers, flow, stepIndex, showLifecycleBadges, showConfidenceBadges])
+  }, [edges, nodes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, flow, stepIndex, showLifecycleBadges, showConfidenceBadges])
 
   const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement)
   // The diagram point at the screen center. Saved on every move so it is still correct if full screen is exited with Esc.
@@ -1154,14 +1227,23 @@ export function Diagram({
   )
 
   return (
-    <div ref={diagramRef} className={`diagram${animate ? ' animate' : ''}`}>
+    <div
+      ref={diagramRef}
+      className={`diagram${animate ? ' animate' : ''}`}
+      onPointerDownCapture={(e) => {
+        if ((e.target as HTMLElement | null)?.closest('.react-flow__node')) {
+          nodePointerDownRef.current = true
+        }
+      }}
+    >
       <ReactFlow
         nodes={renderNodes}
         edges={renderEdges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        onNodesChange={onNodesChange}
+        onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
+        selectNodesOnDrag={false}
         onNodeDragStart={(_, node, draggedNodes) => {
           dragActiveRef.current = true
           dragBeforeRef.current = captureNodeGeometry(nodesRef.current)
@@ -1188,8 +1270,10 @@ export function Diagram({
           setNodes((all) => nodesAfterNodeClick(all, n, selection, multiSelect))
         }}
         onEdgeClick={(_, e) => {
+          const edgeData = e.data as FloatingEdgeData
+          if (edgeData.dimmed) return
           fullscreenRecenterRef.current?.cancel()
-          const ids = (e.data as FloatingEdgeData).connectionIds
+          const ids = edgeData.connectionIds
           const next: Selection = ids.length === 1 ? { type: 'entity', id: ids[0] } : { type: 'bundle', edgeId: e.id, connectionIds: ids, source: e.source, target: e.target }
           const isSelected = selection?.type === 'bundle' ? selection.edgeId === e.id && next.type === 'bundle' : selection?.type === 'entity' && next.type === 'entity' && selection.id === next.id
           onSelect(isSelected ? null : next)

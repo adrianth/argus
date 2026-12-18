@@ -686,6 +686,10 @@ background-size: 14px 14px;
 .react-flow__edge-path {
   stroke: var(--edge);
 }
+.react-flow__edge-path.edge-dimmed {
+  opacity: 0.2;
+  pointer-events: none;
+}
 .react-flow__edge-path.edge-selected {
   stroke: var(--accent);
   stroke-width: 3px !important;
@@ -731,6 +735,13 @@ background-size: 14px 14px;
 }
 .edge-labels.selected {
   z-index: 2700;
+}
+.edge-labels.dimmed {
+  opacity: 0.2;
+}
+.edge-labels.dimmed .edge-label {
+  pointer-events: none;
+  cursor: default;
 }
 .edge-label {
   pointer-events: all;

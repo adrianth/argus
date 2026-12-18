@@ -31,6 +31,8 @@ export interface FloatingEdgeData extends Record<string, unknown> {
   bundled?: boolean
   /** True when an endpoint is selected. */
   attached?: boolean
+  /** True when other components are selected and this edge does not touch any of them. */
+  dimmed?: boolean
   /** Direction relative to the selected component; unset when unrelated or explicitly selected. */
   linkDirection?: EdgeLinkDirection
   /** True when the edge touches a selected container or one of its descendants; its label is drawn above that container. */
@@ -231,8 +233,8 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
         id={id}
         path={path}
         markerEnd={markerEnd}
-        interactionWidth={data.hasReverse ? 12 : 16}
-        className={[selected && 'edge-selected', linkClass].filter(Boolean).join(' ') || undefined}
+        interactionWidth={data.dimmed ? 0 : data.hasReverse ? 12 : 16}
+        className={[selected && 'edge-selected', linkClass, data.dimmed && 'edge-dimmed'].filter(Boolean).join(' ') || undefined}
         style={{
           strokeDasharray: edgeDash(data.interaction),
           strokeWidth: data.bundled ? 2.5 : 1.6,
@@ -246,7 +248,7 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
       {showLabel && (
         <EdgeLabelRenderer>
           <div
-            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}`}
+            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}${data.dimmed ? ' dimmed' : ''}`}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
           >
             {(items ?? [{ n: data.step, name: data.label, lifecycle: data.lifecycle, confidence: data.confidence }]).map((i) => {
@@ -256,6 +258,7 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
                   key={i.n ?? 'label'}
                   className={`edge-label${labelSelected ? ' selected' : ''}${linkClass ? ` ${linkClass}` : ''}`}
                   onClick={(ev) => {
+                    if (data.dimmed) return
                     if (i.n !== undefined) ev.stopPropagation()
                     selectEdge(id, data.connectionIds, source, target, i.n !== undefined ? Number(i.n) : undefined)
                   }}
