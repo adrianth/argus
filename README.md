@@ -1,21 +1,17 @@
 <p align="center">
-  <a href="https://adrianth.github.io/argus/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="resources/images/logo.svg">
-      <img src="resources/images/logo.svg" alt="Argus">
-    </picture>
-  </a>
+  <a href="https://adrianth.github.io/argus/"><picture><source media="(prefers-color-scheme: dark)" srcset="resources/images/logo.svg"><img src="resources/images/logo.svg" alt="Argus" width="100" align="middle"></picture></a>
+  <a href="https://adrianth.github.io/argus/"><picture><source media="(prefers-color-scheme: dark)" srcset="resources/images/wordmark-dark.svg"><img src="resources/images/wordmark-light.svg" alt="Argus" height="72" align="middle"></picture></a>
 </p>
 
 
-## Argus enables architecture diagrams that stay true and tell the whole story
+## Architecture diagrams that stay true and tell the whole story
 
 *  Describe your complete architecture in a plain text file.
 *  Explore complex architectures visually as an interactive map.
 *  Select components and connections to dive into the details.
 *  Focus on a single flow at a time and get supporting information at each step along the way.
 *  Share a diagram with your team easily.
-*  Keep diagrams up to date effortlessly (have an LLM help you).
+*  Keep diagrams up to date effortlessly (LLMs do the heavy lifting).
   
 ## Getting started
 
