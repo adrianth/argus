@@ -2,10 +2,12 @@ import { NodeChangeset } from '@xyflow/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
   attachViewportGestures,
+  computeNodeZIndex,
   computeReadableFocusViewport,
   createFullscreenRecenterController,
   edgeLinkDirection,
   filterNodeChangesForDrag,
+  getConnectedNodeIds,
   getSelectedNodeState,
   isEdgeDimmedBySelection,
   isIosPlatform,
@@ -630,5 +632,57 @@ describe('drag selection suppression', () => {
       { id: 'a', type: 'select', selected: false },
       { id: 'c', type: 'select', selected: true },
     ])
+  })
+})
+
+describe('getConnectedNodeIds and computeNodeZIndex', () => {
+  it('collects incoming and outgoing neighbor node IDs without including selected nodes', () => {
+    const edges = [
+      { source: 'a', target: 'b' },
+      { source: 'c', target: 'a' },
+      { source: 'a', target: 'd' },
+      { source: 'x', target: 'y' },
+    ]
+    expect(getConnectedNodeIds(edges, new Set(['a']))).toEqual(new Set(['b', 'c', 'd']))
+    expect(getConnectedNodeIds(edges, new Set(['a', 'b']))).toEqual(new Set(['c', 'd']))
+    expect(getConnectedNodeIds(edges, new Set())).toEqual(new Set())
+  })
+
+  it('elevates connected components and collapsed containers above active containers', () => {
+    const activeContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: false, isActiveContainer: true, connected: false },
+    )!
+    const nestedActiveContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: true, isActiveContainer: true, connected: false },
+    )!
+    const selectedNodeZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: true, inActiveContainer: true, isActiveContainer: false, connected: false },
+    )!
+    const connectedComponentZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: true },
+    )!
+    const connectedCollapsedContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: true } },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: true },
+    )!
+    const connectedExpandedContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: true },
+    )
+    const unrelatedComponentZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false },
+    )
+
+    expect(connectedComponentZ).toBeGreaterThan(activeContainerZ)
+    expect(connectedComponentZ).toBeGreaterThan(nestedActiveContainerZ)
+    expect(connectedComponentZ).toBeLessThan(selectedNodeZ)
+    expect(connectedCollapsedContainerZ).toBe(connectedComponentZ)
+    expect(connectedExpandedContainerZ).toBe(0)
+    expect(unrelatedComponentZ).toBe(10)
   })
 })

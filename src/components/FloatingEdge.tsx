@@ -14,20 +14,24 @@ import { ConfidenceBadge, LIFECYCLE_BADGE, LifecycleBadge } from './nodes'
 
 export type EdgeLinkDirection = 'outgoing' | 'incoming'
 
-export interface FloatingEdgeData extends Record<string, unknown> {
+export interface EdgeLabelSpec {
   label?: string
   step?: string
-  /** Set when several flow steps share this edge; each is shown on its own line. */
   stepItems?: { n: number; name: string; lifecycle?: Lifecycle; confidence?: Confidence }[]
+  lifecycle?: Lifecycle
+  confidence?: Confidence
+}
+
+export interface FloatingEdgeData extends EdgeLabelSpec, Record<string, unknown> {
   /** 1-based step number currently selected in the active flow, when this edge holds multiple steps. */
   activeStep?: number
   interaction?: Interaction
-  lifecycle?: Lifecycle
-  confidence?: Confidence
   showLifecycleBadges?: boolean
   showConfidenceBadges?: boolean
   connectionIds: string[]
   hasReverse?: boolean
+  /** Label metadata for the opposite-direction edge when `hasReverse` is true, used to avoid label overlap. */
+  reverseLabel?: EdgeLabelSpec
   bundled?: boolean
   /** True when an endpoint is selected. */
   attached?: boolean
@@ -39,7 +43,7 @@ export interface FloatingEdgeData extends Record<string, unknown> {
   overContainer?: boolean
 }
 
-interface Rect {
+export interface Rect {
   cx: number
   cy: number
   hw: number
@@ -159,6 +163,100 @@ function FitText({ text }: { text?: string }) {
   return <span ref={ref}>{text}</span>
 }
 
+/** Returns `[sx, sy, tx, ty]` on node borders, offsetting opposite-direction edges onto parallel lines. */
+export function edgeEndpoints(sr: Rect, tr: Rect, hasReverse?: boolean): [number, number, number, number] {
+  if (!hasReverse) {
+    const [sx, sy] = borderPoint(sr, tr.cx, tr.cy)
+    const [tx, ty] = borderPoint(tr, sr.cx, sr.cy)
+    return [sx, sy, tx, ty]
+  }
+  const len = Math.hypot(tr.cx - sr.cx, tr.cy - sr.cy) || 1
+  const dx = (tr.cx - sr.cx) / len
+  const dy = (tr.cy - sr.cy) / len
+  // The perpendicular flips with edge direction, so a constant offset puts each edge on its own side.
+  const off = 14
+  const px = -dy * off
+  const py = dx * off
+  // Distance along (ux, uy) from the offset centre (px, py) to the rectangle border.
+  const exit = (r: Rect, ux: number, uy: number) => {
+    const axis = (o: number, u: number, half: number) => (u === 0 ? Infinity : ((u > 0 ? half : -half) - o) / u)
+    return Math.min(axis(px, ux, r.hw), axis(py, uy, r.hh))
+  }
+  const us = exit(sr, dx, dy)
+  const ut = exit(tr, -dx, -dy)
+  return [sr.cx + px + dx * us, sr.cy + py + dy * us, tr.cx + px - dx * ut, tr.cy + py - dy * ut]
+}
+
+const EDGE_LABEL_MAX_WIDTH = 220
+
+export function estimateEdgeLabelSize(
+  spec: EdgeLabelSpec,
+  showLifecycle?: boolean,
+  showConfidence?: boolean,
+): { width: number; height: number } {
+  const badgeWidthChars = (lc?: Lifecycle, cf?: Confidence) =>
+    (hasLifecycleBadgeFor(lc, showLifecycle) ? 3 : 0) + (hasConfidenceBadgeFor(cf, showConfidence) ? 3 : 0)
+  const chars = spec.stepItems
+    ? Math.max(
+        ...spec.stepItems.map(
+          (i) => i.name.length + String(i.n).length + 3 + badgeWidthChars(i.lifecycle, i.confidence),
+        ),
+      )
+    : (spec.label?.length ?? 0) +
+      (spec.step ? spec.step.length + 3 : 0) +
+      badgeWidthChars(spec.lifecycle, spec.confidence)
+  const rawWidth = chars * 6 + 16
+  const width = Math.min(EDGE_LABEL_MAX_WIDTH, rawWidth)
+  const linesPerItem = Math.max(1, Math.ceil(rawWidth / EDGE_LABEL_MAX_WIDTH))
+  const height = (12 + 14 * linesPerItem) * (spec.stepItems?.length ?? 1)
+  return { width, height }
+}
+
+/** Computes `[lx, ly]` for an edge label, sliding bidirectional labels along their lines towards their sources until they clear. */
+export function edgeLabelPosition(
+  sr: Rect,
+  tr: Rect,
+  sx: number,
+  sy: number,
+  tx: number,
+  ty: number,
+  data: FloatingEdgeData,
+): [number, number] {
+  const mx = (sx + tx) / 2
+  const my = (sy + ty) / 2
+  if (!data.hasReverse || !hasVisibleEdgeLabel(data)) return [mx, my]
+  if (
+    data.reverseLabel &&
+    !hasVisibleEdgeLabel({
+      ...data.reverseLabel,
+      connectionIds: data.connectionIds,
+      showLifecycleBadges: data.showLifecycleBadges,
+      showConfidenceBadges: data.showConfidenceBadges,
+    })
+  ) {
+    return [mx, my]
+  }
+  const [rsx, rsy, rtx, rty] = edgeEndpoints(tr, sr, true)
+  const rmx = (rsx + rtx) / 2
+  const rmy = (rsy + rty) / 2
+  const ox = mx - rmx
+  const oy = my - rmy
+  const len = Math.hypot(tx - sx, ty - sy) || 1
+  const dx = (tx - sx) / len
+  const dy = (ty - sy) / len
+  const selfSize = estimateEdgeLabelSize(data, data.showLifecycleBadges, data.showConfidenceBadges)
+  const revSize = data.reverseLabel
+    ? estimateEdgeLabelSize(data.reverseLabel, data.showLifecycleBadges, data.showConfidenceBadges)
+    : selfSize
+  const reqW = (selfSize.width + revSize.width) / 2
+  const reqH = (selfSize.height + revSize.height) / 2
+  let gap = 0
+  while (gap < len * 0.6 && Math.abs(ox - dx * gap) < reqW && Math.abs(oy - dy * gap) < reqH) {
+    gap += 2
+  }
+  return [mx - (dx * gap) / 2, my - (dy * gap) / 2]
+}
+
 export function FloatingEdge({ id, source, target, data, selected, markerEnd }: EdgeProps<Edge<FloatingEdgeData>>) {
   const s = useInternalNode(source)
   const t = useInternalNode(target)
@@ -168,62 +266,11 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
 
   const sr = rectOf(s)
   const tr = rectOf(t)
-  let [sx, sy] = borderPoint(sr, tr.cx, tr.cy)
-  let [tx, ty] = borderPoint(tr, sr.cx, sr.cy)
-
-  // Offset opposite-direction edges so they do not overlap, keeping both ends on the node borders.
-  if (data.hasReverse) {
-    const len = Math.hypot(tr.cx - sr.cx, tr.cy - sr.cy) || 1
-    const dx = (tr.cx - sr.cx) / len
-    const dy = (tr.cy - sr.cy) / len
-    // The perpendicular flips with edge direction, so a constant offset puts each edge on its own side.
-    const off = 14
-    const px = -dy * off
-    const py = dx * off
-    // Distance along (ux, uy) from the offset centre (px, py) to the rectangle border.
-    const exit = (r: Rect, ux: number, uy: number) => {
-      const axis = (o: number, u: number, half: number) => (u === 0 ? Infinity : ((u > 0 ? half : -half) - o) / u)
-      return Math.min(axis(px, ux, r.hw), axis(py, uy, r.hh))
-    }
-    const us = exit(sr, dx, dy)
-    const ut = exit(tr, -dx, -dy)
-    sx = sr.cx + px + dx * us
-    sy = sr.cy + py + dy * us
-    tx = tr.cx + px - dx * ut
-    ty = tr.cy + py - dy * ut
-  }
-
-  const [path, mx, my] = getStraightPath({ sourceX: sx, sourceY: sy, targetX: tx, targetY: ty })
-  let lx = mx
-  let ly = my
+  const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, data.hasReverse)
+  const [path] = getStraightPath({ sourceX: sx, sourceY: sy, targetX: tx, targetY: ty })
   const items = data.stepItems
-  const hasLifecycleBadge = (lifecycle?: Lifecycle) => hasLifecycleBadgeFor(lifecycle, data.showLifecycleBadges)
-  const hasConfidenceBadge = (confidence?: Confidence) => hasConfidenceBadgeFor(confidence, data.showConfidenceBadges)
   const showLabel = hasVisibleEdgeLabel(data)
-  if (data.hasReverse && showLabel) {
-    // Keep the label on its line, but slide it along the line (towards its own source) until it clears the
-    // opposite edge's label. The two parallel lines are 28px apart.
-    const len = Math.hypot(tx - sx, ty - sy) || 1
-    const dx = (tx - sx) / len
-    const dy = (ty - sy) / len
-    const badgeWidthChars = (lc?: Lifecycle, cf?: Confidence) =>
-      (hasLifecycleBadge(lc) ? 3 : 0) + (hasConfidenceBadge(cf) ? 3 : 0)
-    const chars = items
-      ? Math.max(...items.map((i) => i.name.length + String(i.n).length + 3 + badgeWidthChars(i.lifecycle, i.confidence)))
-      : (data.label?.length ?? 0) + (data.step ? data.step.length + 3 : 0) + badgeWidthChars(data.lifecycle, data.confidence)
-    const w = chars * 7 + 20
-    const h = 26 * (items?.length ?? 1)
-    let gap = 0
-    while (
-      gap < len * 0.6 &&
-      Math.abs(-dy * 28 + dx * gap) < w &&
-      Math.abs(dx * 28 + dy * gap) < h
-    ) {
-      gap += 2
-    }
-    lx -= (dx * gap) / 2
-    ly -= (dy * gap) / 2
-  }
+  const [lx, ly] = edgeLabelPosition(sr, tr, sx, sy, tx, ty, data)
   const linkClass = data.linkDirection ? `edge-${data.linkDirection}` : undefined
   const dotClass = selected ? 'edge-selected' : linkClass
   const motion = edgeMotionTiming(Math.hypot(tx - sx, ty - sy), source, target, data.hasReverse)

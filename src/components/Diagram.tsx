@@ -441,6 +441,7 @@ interface Props {
 // React Flow 13 reads a numeric padding as pixels, so use a string for a screen-relative margin.
 const FIT_PADDING = '2%'
 
+const CONNECTED_NODE_Z = 2400
 const SELECTED_NODE_Z = 2500
 const SELECTED_CONTAINER_Z = 1200
 const NESTED_CONTAINER_Z = SELECTED_CONTAINER_Z + 1
@@ -535,6 +536,41 @@ export function isEdgeDimmedBySelection(
   edgeSelected: boolean,
 ): boolean {
   return dimUnrelatedEdges && !edgeSelected && !selectedNodeIds.has(edge.source) && !selectedNodeIds.has(edge.target)
+}
+
+/** Returns node IDs directly connected to any selected node (excluding the selected nodes themselves). */
+export function getConnectedNodeIds(
+  edges: readonly { source: string; target: string }[],
+  selectedNodeIds: ReadonlySet<string>,
+): Set<string> {
+  const connected = new Set<string>()
+  if (selectedNodeIds.size === 0) return connected
+  for (const e of edges) {
+    if (selectedNodeIds.has(e.source) && !selectedNodeIds.has(e.target)) connected.add(e.target)
+    if (selectedNodeIds.has(e.target) && !selectedNodeIds.has(e.source)) connected.add(e.source)
+  }
+  return connected
+}
+
+/** Computes the render z-index for a node so connected nodes remain visible above an active container. */
+export function computeNodeZIndex(
+  node: { type?: string; zIndex?: number; data?: { collapsed?: boolean } | object },
+  {
+    selected,
+    inActiveContainer,
+    isActiveContainer,
+    connected,
+  }: { selected: boolean; inActiveContainer: boolean; isActiveContainer: boolean; connected: boolean },
+): number | undefined {
+  if (node.type === 'container') {
+    if (isActiveContainer) return inActiveContainer ? NESTED_CONTAINER_Z : SELECTED_CONTAINER_Z
+    const collapsed = !!node.data && 'collapsed' in node.data && !!node.data.collapsed
+    if (connected && collapsed) return CONNECTED_NODE_Z
+    return node.zIndex
+  }
+  if (selected || inActiveContainer) return SELECTED_NODE_Z
+  if (connected) return CONNECTED_NODE_Z
+  return node.zIndex
 }
 
 export function Diagram({
@@ -925,6 +961,20 @@ export function Diagram({
           },
           }
         })
+        const edgeByPair = new Map(fEdges.map((fe) => [`${fe.source}\0${fe.target}`, fe.data]))
+        for (const fe of fEdges) {
+          if (!fe.data?.hasReverse) continue
+          const rev = edgeByPair.get(`${fe.target}\0${fe.source}`)
+          if (rev) {
+            fe.data.reverseLabel = {
+              label: rev.label,
+              step: rev.step,
+              stepItems: rev.stepItems,
+              lifecycle: rev.lifecycle,
+              confidence: rev.confidence,
+            }
+          }
+        }
         if (animateTimerRef.current) {
           clearTimeout(animateTimerRef.current)
           animateTimerRef.current = null
@@ -1008,9 +1058,15 @@ export function Diagram({
     return active
   }, [nodes, selectedIds])
 
+  const connectedNodeIds = useMemo(
+    () => getConnectedNodeIds(edges, selectedNodeIds),
+    [edges, selectedNodeIds],
+  )
+
   const entityIdOf = (n: FlowNode) => (n.type === 'component' ? ((n.data as ComponentData).componentId ?? n.id) : n.id)
 
   // Selected components, and components inside a selected container, are drawn above connection labels.
+  // Nodes connected to a selected node sit above active containers so cross-container targets are never covered.
   // An active container sits above connections that do not touch it or its descendants, and below those that do.
   const renderNodes = useMemo(() => {
     const parents = new Map(nodes.map((n) => [n.id, n.parentId]))
@@ -1020,16 +1076,12 @@ export function Diagram({
     }
     return nodes.map((n) => {
       const selected = selectedIds.has(entityIdOf(n)) || !!n.selected
-      const zIndex =
-        n.type === 'container'
-          ? activeContainers.has(n.id)
-            ? inActiveContainer(n.id)
-              ? NESTED_CONTAINER_Z
-              : SELECTED_CONTAINER_Z
-            : n.zIndex
-          : selected || inActiveContainer(n.id)
-            ? SELECTED_NODE_Z
-            : n.zIndex
+      const zIndex = computeNodeZIndex(n, {
+        selected,
+        inActiveContainer: inActiveContainer(n.id),
+        isActiveContainer: activeContainers.has(n.id),
+        connected: connectedNodeIds.has(n.id),
+      })
       const data =
         n.type === 'component' &&
         ((n.data as ComponentData).showLifecycleBadges !== showLifecycleBadges ||
@@ -1038,7 +1090,7 @@ export function Diagram({
           : n.data
       return !!n.selected === selected && n.zIndex === zIndex && data === n.data ? n : { ...n, selected, zIndex, data }
     })
-  }, [nodes, selectedIds, activeContainers, showLifecycleBadges, showConfidenceBadges])
+  }, [nodes, selectedIds, activeContainers, connectedNodeIds, showLifecycleBadges, showConfidenceBadges])
   const renderEdges = useMemo(() => {
     const parents = new Map(nodes.map((n) => [n.id, n.parentId]))
     // True when the node is an active container, or sits inside one.

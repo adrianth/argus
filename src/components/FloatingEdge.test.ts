@@ -1,7 +1,17 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { EdgeBadges, edgeMotionTiming, hasVisibleEdgeLabel, isEdgeLabelSelected } from './FloatingEdge'
+import {
+  EdgeBadges,
+  edgeEndpoints,
+  edgeLabelPosition,
+  edgeMotionTiming,
+  estimateEdgeLabelSize,
+  hasVisibleEdgeLabel,
+  isEdgeLabelSelected,
+  type FloatingEdgeData,
+  type Rect,
+} from './FloatingEdge'
 import { LifecycleBadge } from './nodes'
 
 const parseSeconds = (v?: string) => (v ? parseFloat(v) : 0)
@@ -122,5 +132,135 @@ describe('edge confidence and paired badges', () => {
     expect(
       hasVisibleEdgeLabel({ connectionIds: ['c1'], lifecycle: 'current', showLifecycleBadges: true }),
     ).toBe(false)
+  })
+})
+
+function assertLabelsClear(sr: Rect, tr: Rect, forward: FloatingEdgeData, reverse: FloatingEdgeData) {
+  const [sx1, sy1, tx1, ty1] = edgeEndpoints(sr, tr, true)
+  const [sx2, sy2, tx2, ty2] = edgeEndpoints(tr, sr, true)
+  const [lx1, ly1] = edgeLabelPosition(sr, tr, sx1, sy1, tx1, ty1, forward)
+  const [lx2, ly2] = edgeLabelPosition(tr, sr, sx2, sy2, tx2, ty2, reverse)
+  const s1 = estimateEdgeLabelSize(forward, forward.showLifecycleBadges, forward.showConfidenceBadges)
+  const s2 = estimateEdgeLabelSize(reverse, reverse.showLifecycleBadges, reverse.showConfidenceBadges)
+  const clearsX = Math.abs(lx1 - lx2) >= (s1.width + s2.width) / 2
+  const clearsY = Math.abs(ly1 - ly2) >= (s1.height + s2.height) / 2
+  expect(clearsX || clearsY).toBe(true)
+}
+
+describe('bidirectional edge label positioning', () => {
+  it('separates labels when one node is upper-left and the other is bottom-right', () => {
+    const upperLeft: Rect = { cx: 100, cy: 100, hw: 100, hh: 35 }
+    const bottomRight: Rect = { cx: 300, cy: 240, hw: 100, hh: 30 }
+    const forward: FloatingEdgeData = {
+      connectionIds: ['c1'],
+      hasReverse: true,
+      label: 'Offer change notification',
+      reverseLabel: { label: 'Read offer propositions' },
+    }
+    const reverse: FloatingEdgeData = {
+      connectionIds: ['c2'],
+      hasReverse: true,
+      label: 'Read offer propositions',
+      reverseLabel: { label: 'Offer change notification' },
+    }
+    assertLabelsClear(upperLeft, bottomRight, forward, reverse)
+  })
+
+  it('separates labels when one node is upper-right and the other is bottom-left', () => {
+    const upperRight: Rect = { cx: 300, cy: 100, hw: 100, hh: 35 }
+    const bottomLeft: Rect = { cx: 100, cy: 240, hw: 100, hh: 30 }
+    const forward: FloatingEdgeData = {
+      connectionIds: ['c1'],
+      hasReverse: true,
+      label: 'Offer change notification',
+      reverseLabel: { label: 'Read offer propositions' },
+    }
+    const reverse: FloatingEdgeData = {
+      connectionIds: ['c2'],
+      hasReverse: true,
+      label: 'Read offer propositions',
+      reverseLabel: { label: 'Offer change notification' },
+    }
+    assertLabelsClear(upperRight, bottomLeft, forward, reverse)
+  })
+
+  it('separates labels for vertical and horizontal bidirectional pairs', () => {
+    const top: Rect = { cx: 100, cy: 50, hw: 100, hh: 30 }
+    const bottom: Rect = { cx: 100, cy: 250, hw: 100, hh: 30 }
+    const left: Rect = { cx: 100, cy: 100, hw: 100, hh: 30 }
+    const right: Rect = { cx: 400, cy: 100, hw: 100, hh: 30 }
+    const a: FloatingEdgeData = { connectionIds: ['c1'], hasReverse: true, label: 'Request payload', reverseLabel: { label: 'Response payload' } }
+    const b: FloatingEdgeData = { connectionIds: ['c2'], hasReverse: true, label: 'Response payload', reverseLabel: { label: 'Request payload' } }
+    assertLabelsClear(top, bottom, a, b)
+    assertLabelsClear(left, right, a, b)
+  })
+
+  it('separates asymmetric-length labels without leaving the shorter one unshifted', () => {
+    const upperLeft: Rect = { cx: 100, cy: 100, hw: 100, hh: 35 }
+    const bottomRight: Rect = { cx: 300, cy: 240, hw: 100, hh: 30 }
+    const forward: FloatingEdgeData = {
+      connectionIds: ['c1'],
+      hasReverse: true,
+      label: 'Offer change notification',
+      reverseLabel: { label: 'ACK' },
+    }
+    const reverse: FloatingEdgeData = {
+      connectionIds: ['c2'],
+      hasReverse: true,
+      label: 'ACK',
+      reverseLabel: { label: 'Offer change notification' },
+    }
+    assertLabelsClear(upperLeft, bottomRight, forward, reverse)
+  })
+
+  it('keeps label centered on the midpoint when the reverse edge has no visible label', () => {
+    const upperLeft: Rect = { cx: 100, cy: 100, hw: 100, hh: 35 }
+    const bottomRight: Rect = { cx: 300, cy: 240, hw: 100, hh: 30 }
+    const [sx, sy, tx, ty] = edgeEndpoints(upperLeft, bottomRight, true)
+    const [lx, ly] = edgeLabelPosition(upperLeft, bottomRight, sx, sy, tx, ty, {
+      connectionIds: ['c1'],
+      hasReverse: true,
+      label: 'Offer change notification',
+      reverseLabel: {},
+    })
+    expect(lx).toBeCloseTo((sx + tx) / 2, 5)
+    expect(ly).toBeCloseTo((sy + ty) / 2, 5)
+  })
+
+  it('keeps side-by-side labels centered when they clear vertically', () => {
+    const left: Rect = { cx: 100, cy: 100, hw: 100, hh: 35 }
+    const right: Rect = { cx: 450, cy: 108, hw: 100, hh: 30 }
+    const forward: FloatingEdgeData = {
+      connectionIds: ['c1'],
+      hasReverse: true,
+      label: 'Remove LP offers on restrict',
+      lifecycle: 'proposed',
+      showLifecycleBadges: true,
+      reverseLabel: { label: 'Loyalty user offers' },
+    }
+    const reverse: FloatingEdgeData = {
+      connectionIds: ['c2'],
+      hasReverse: true,
+      label: 'Loyalty user offers',
+      showLifecycleBadges: true,
+      reverseLabel: { label: 'Remove LP offers on restrict', lifecycle: 'proposed' },
+    }
+    const [sx1, sy1, tx1, ty1] = edgeEndpoints(left, right, true)
+    const [lx1, ly1] = edgeLabelPosition(left, right, sx1, sy1, tx1, ty1, forward)
+    expect(lx1).toBeCloseTo((sx1 + tx1) / 2, 5)
+    expect(ly1).toBeCloseTo((sy1 + ty1) / 2, 5)
+
+    const [sx2, sy2, tx2, ty2] = edgeEndpoints(right, left, true)
+    const [lx2, ly2] = edgeLabelPosition(right, left, sx2, sy2, tx2, ty2, reverse)
+    expect(lx2).toBeCloseTo((sx2 + tx2) / 2, 5)
+    expect(ly2).toBeCloseTo((sy2 + ty2) / 2, 5)
+  })
+
+  it('accounts for max-width wrapping when estimating label size', () => {
+    const shortSize = estimateEdgeLabelSize({ label: 'Short' })
+    const wrappedSize = estimateEdgeLabelSize({ label: 'Very long bidirectional edge label that wraps onto two lines' })
+    expect(shortSize.width).toBeLessThan(220)
+    expect(wrappedSize.width).toBe(220)
+    expect(wrappedSize.height).toBeGreaterThan(shortSize.height)
   })
 })
