@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { GEdge, GNode } from './graph'
 import { CONTAINER_PADDING, GRID_SIZE, LAYOUTS, computeLayout, containerTopPadding, snapToGrid } from './layout'
 
@@ -41,8 +41,8 @@ describe('computeLayout grid alignment', () => {
       expect(boxes.size).toBe(nodes.length)
       for (const n of nodes) {
         const box = boxes.get(n.id)!
-        expect(box.x % GRID_SIZE).toBe(0)
-        expect(box.y % GRID_SIZE).toBe(0)
+        expect(Math.abs(box.x % GRID_SIZE)).toBe(0)
+        expect(Math.abs(box.y % GRID_SIZE)).toBe(0)
       }
 
       // Every child must stay within its parent container's bounds and clear its padding.
@@ -61,5 +61,48 @@ describe('computeLayout grid alignment', () => {
   it('keeps containerTopPadding aligned to the grid', () => {
     expect(containerTopPadding('Short', 300, 2) % GRID_SIZE).toBe(0)
     expect(containerTopPadding('Very Long Container Title That Wraps', 100, 10) % GRID_SIZE).toBe(0)
+  })
+
+  it('lays out cyclic and disconnected graphs in radial without falling back to layered', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const nodes: GNode[] = [
+      { id: 'a', kind: 'component' },
+      { id: 'b', kind: 'component' },
+      { id: 'c', kind: 'component' },
+      { id: 'd', kind: 'component' },
+    ]
+    const edges: GEdge[] = [
+      { id: 'e1', source: 'a', target: 'b', connectionIds: ['c1'] },
+      { id: 'e2', source: 'b', target: 'c', connectionIds: ['c2'] },
+      { id: 'e3', source: 'c', target: 'a', connectionIds: ['c3'] },
+    ]
+    const boxes = await computeLayout(nodes, edges, 'radial')
+    expect(warn).not.toHaveBeenCalled()
+    expect(boxes.size).toBe(4)
+    warn.mockRestore()
+  })
+
+  it('preserves 2D spread for many wide components in radial without stacking into one column', async () => {
+    const nodes: GNode[] = Array.from({ length: 16 }, (_, i) => ({
+      id: `n${i}`,
+      kind: 'component',
+    }))
+    const edges: GEdge[] = Array.from({ length: 15 }, (_, i) => ({
+      id: `e${i}`,
+      source: 'n0',
+      target: `n${i + 1}`,
+      connectionIds: [`c${i}`],
+    }))
+    const boxes = await computeLayout(nodes, edges, 'radial')
+    const xs = new Set(nodes.map((n) => boxes.get(n.id)!.x))
+    expect(xs.size).toBeGreaterThan(2)
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = boxes.get(nodes[i].id)!
+        const b = boxes.get(nodes[j].id)!
+        const overlaps = a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+        expect(overlaps).toBe(false)
+      }
+    }
   })
 })

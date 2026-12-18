@@ -79,17 +79,21 @@ function optionsFor(kind: LayoutKind): Record<string, string> {
       return {
         'elk.algorithm': 'layered',
         'elk.direction': kind === 'layered-down' ? 'DOWN' : 'RIGHT',
-        'elk.spacing.nodeNode': '40',
-        'elk.layered.spacing.nodeNodeBetweenLayers': '80',
-        'elk.layered.spacing.edgeNodeBetweenLayers': '30',
-        'elk.spacing.componentComponent': '50',
+        'elk.spacing.nodeNode': '25',
+        'elk.spacing.edgeNode': '10',
+        'elk.spacing.edgeEdge': '0',
+        'elk.layered.spacing.nodeNodeBetweenLayers': '50',
+        'elk.layered.spacing.edgeNodeBetweenLayers': '10',
+        'elk.layered.spacing.edgeEdgeBetweenLayers': '0',
+        'elk.spacing.componentComponent': '30',
+        'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
       }
     case 'force':
-      return { 'elk.algorithm': 'force', 'elk.spacing.nodeNode': '120', 'elk.force.iterations': '600', 'elk.force.repulsion': '12' }
+      return { 'elk.algorithm': 'force', 'elk.spacing.nodeNode': '40', 'elk.force.iterations': '600', 'elk.force.repulsion': '7' }
     case 'stress':
       return { 'elk.algorithm': 'stress', 'elk.stress.desiredEdgeLength': '300', 'elk.spacing.nodeNode': '80' }
     case 'radial':
-      return { 'elk.algorithm': 'radial', 'elk.spacing.nodeNode': '60', 'elk.radial.radius': '240' }
+      return { 'elk.algorithm': 'radial', 'elk.spacing.nodeNode': '25', 'elk.radial.radius': '80' }
     case 'mrtree':
       return { 'elk.algorithm': 'mrtree', 'elk.spacing.nodeNode': '60' }
   }
@@ -161,7 +165,41 @@ function buildElkGraph(nodes: GNode[], edges: GEdge[], kind: LayoutKind, tops: M
     const edge: ElkExtendedEdge = { id: `e:${i}`, sources: [s], targets: [t] }
     index.get(lca)!.edges!.push(edge)
   })
+  if (kind === 'radial') {
+    root.edges = spanningTreeEdges(root.children ?? [], root.edges ?? [])
+  }
   return root
+}
+
+/** Extracts an outward-directed spanning forest from the highest-degree hubs; ELK's radial requires trees. */
+function spanningTreeEdges(nodes: ElkNode[], edges: ElkExtendedEdge[]): ElkExtendedEdge[] {
+  const adj = new Map<string, string[]>()
+  for (const n of nodes) adj.set(n.id, [])
+  for (const e of edges) {
+    const s = e.sources[0]
+    const t = e.targets[0]
+    if (!s || !t || s === t) continue
+    adj.get(s)?.push(t)
+    adj.get(t)?.push(s)
+  }
+  const byDegree = [...nodes].sort((a, b) => (adj.get(b.id)?.length ?? 0) - (adj.get(a.id)?.length ?? 0))
+  const visited = new Set<string>()
+  const tree: ElkExtendedEdge[] = []
+  for (const start of byDegree) {
+    if (visited.has(start.id)) continue
+    visited.add(start.id)
+    const queue = [start.id]
+    for (let qi = 0; qi < queue.length; qi++) {
+      const u = queue[qi]
+      for (const v of adj.get(u) ?? []) {
+        if (visited.has(v)) continue
+        visited.add(v)
+        queue.push(v)
+        tree.push({ id: `rt:${tree.length}`, sources: [u], targets: [v] })
+      }
+    }
+  }
+  return tree
 }
 
 /** Containers whose title wraps at their laid-out width, mapped to the taller top padding their header needs. */
@@ -262,16 +300,23 @@ function separateOverlaps(nodes: ElkNode[], gap = 40) {
         const ay = a.y ?? 0
         const bx = b.x ?? 0
         const by = b.y ?? 0
-        const overlapX = Math.min(ax + (a.width ?? 0), bx + (b.width ?? 0)) - Math.max(ax, bx) + gap
-        const overlapY = Math.min(ay + (a.height ?? 0), by + (b.height ?? 0)) - Math.max(ay, by) + gap
+        const aw = a.width ?? 0
+        const ah = a.height ?? 0
+        const bw = b.width ?? 0
+        const bh = b.height ?? 0
+        const overlapX = Math.min(ax + aw, bx + bw) - Math.max(ax, bx) + gap
+        const overlapY = Math.min(ay + ah, by + bh) - Math.max(ay, by) + gap
         if (overlapX <= 0 || overlapY <= 0) continue
         moved = true
-        if (overlapX < overlapY) {
-          const dir = ax + (a.width ?? 0) / 2 <= bx + (b.width ?? 0) / 2 ? 1 : -1
+        // Normalize overlap by combined size+gap so wide cards aren't biased to stack vertically.
+        const normX = overlapX / ((aw + bw) / 2 + gap || 1)
+        const normY = overlapY / ((ah + bh) / 2 + gap || 1)
+        if (normX < normY) {
+          const dir = ax + aw / 2 <= bx + bw / 2 ? 1 : -1
           a.x = ax - (dir * overlapX) / 2
           b.x = bx + (dir * overlapX) / 2
         } else {
-          const dir = ay + (a.height ?? 0) / 2 <= by + (b.height ?? 0) / 2 ? 1 : -1
+          const dir = ay + ah / 2 <= by + bh / 2 ? 1 : -1
           a.y = ay - (dir * overlapY) / 2
           b.y = by + (dir * overlapY) / 2
         }
