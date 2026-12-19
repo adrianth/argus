@@ -1,62 +1,16 @@
-schemaVersion: "1.0"
+schemaVersion: "2.0"
 
 document:
   id: netflix-digital-platform
   name: Netflix Digital Platform
   description: "Solution architecture of the Netflix digital streaming platform, reconstructed from the supplied public-source architecture files, engineering articles, conference presentations, documentation and open-source repositories. Covers client applications, edge access, federated GraphQL, playback and Open Connect content delivery, media processing, microservices runtime, online data, event streaming, observability and workflow orchestration. The architecture combines historical and more recent public descriptions; some services and integrations are illustrative or inferred rather than confirmed representations of Netflix's current internal production environment."
-  lastReviewed: "2026-12-04"
-
-containers:
-  - id: clients
-    name: Clients and Member Experience
-    description: Netflix members, studio users and client applications, together with account management, content discovery, catalog, authentication and personalization capabilities.
-
-  - id: edge
-    name: Edge and Traffic Entry
-    description: DNS traffic steering, edge points of presence, Zuul API gateway and device-specific backends that provide secure access to Netflix services.
-
-  - id: graph-api
-    name: Federated Graph API
-    description: Federated GraphQL gateway, schema registry, Domain Graph Services and the DGS development framework supporting distributed API ownership.
-
-  - id: playback-control
-    name: Playback and CDN Control Plane
-    description: AWS-hosted playback authorization, licensing, CDN steering and Open Connect cache management services.
-
-  - id: open-connect-cdn
-    name: Open Connect CDN Data Plane
-    description: Netflix's distributed content delivery network comprising appliances deployed within ISP networks and Internet Exchange Points, serving encoded video directly to clients.
-
-  - id: runtime-platform
-    name: Microservices Runtime and Delivery
-    description: Shared infrastructure for service discovery, container scheduling, application deployment, resilience and execution of Netflix microservices.
-
-  - id: online-data
-    name: Online Data Services
-    description: Operational persistence, caching and data abstraction capabilities using Cassandra, EVCache and DynamoDB.
-
-  - id: event-pipeline
-    name: Event and Stream Data Pipeline
-    description: Keystone event ingestion, routing, stream processing and analytical sinks, including Kafka, Flink, Elasticsearch and S3.
-
-  - id: observability
-    name: Operational Insight and Telemetry
-    description: Metrics, real-time event processing, sampled request debugging and operational monitoring capabilities.
-
-  - id: media-processing
-    name: Media Processing and Encoding
-    description: Cosmos media-processing platform, its asynchronous workflow and serverless execution layers, and the legacy Reloaded platform being incrementally replaced.
-
-  - id: workflow-orchestration
-    name: Workflow Orchestration
-    description: General-purpose workflow orchestration engines and event-driven extensions used to coordinate long-running distributed jobs.
+  lastReviewed: "2026-12-18"
 
 components:
   - id: netflix-member
     name: Netflix Member
     type: user
     description: Subscriber who browses and plays titles through Netflix client applications on supported devices.
-    container: clients
     confidence: documented
     sources: [src-open-connect-overview]
 
@@ -64,7 +18,6 @@ components:
     name: Studio and Content Engineering Users
     type: user
     description: Enterprise users who access internal content and engineering capabilities through Netflix's API gateway using enterprise authentication mechanisms.
-    container: clients
     confidence: documented
     sources: [src-infoq-edge-evolution]
 
@@ -73,7 +26,6 @@ components:
     aliases: [Netflix Client Apps, Netflix UI, Device Applications]
     type: ui
     description: Applications running on televisions, mobile devices, web browsers and other supported devices. They support browsing, search, playback requests and direct video streaming from Open Connect appliances. Clients adapt video quality to network conditions and produce playback and UI telemetry.
-    container: clients
     technology: [React, Kotlin, Swift, C++]
     confidence: documented
     sources: [netflix-tech-blog, src-open-connect-overview, src-gutarin-keynote, src-zuul-springone-slides]
@@ -83,7 +35,6 @@ components:
     name: Authentication Service
     type: service
     description: Validates member credentials and device identity and provides authentication tokens for application requests. Its detailed implementation and current internal service boundary are not established by the supplied public sources.
-    container: clients
     technology: [Java, Spring Boot]
     confidence: inferred
     sources: [netflix-tech-blog]
@@ -93,7 +44,6 @@ components:
     name: Member Service
     type: service
     description: Manages member accounts, profiles, subscription plans and viewing preferences. Supports account and profile operations and provides entitlement information to playback services.
-    container: clients
     technology: [Java, Cassandra]
     confidence: inferred
     sources: [netflix-tech-blog, src-infoq-data-offline-online]
@@ -103,7 +53,6 @@ components:
     name: Catalog Service
     type: service
     description: Provides title metadata, artwork and catalog information for browsing and search. Uses distributed caching to reduce access to persistent data stores.
-    container: clients
     technology: [Java, Spring Boot]
     confidence: inferred
     sources: [netflix-tech-blog, evcache-repo]
@@ -112,7 +61,6 @@ components:
     name: Recommendation Service
     type: service
     description: Produces personalized title rankings and recommendation rows using viewing history, extracted features and machine-learning models. Retrieves title metadata to enrich recommendation results.
-    container: clients
     technology: [Java, Python, TensorFlow]
     confidence: inferred
     sources: [netflix-tech-blog]
@@ -122,7 +70,6 @@ components:
     name: Geo-DNS UltraDNS
     type: external
     description: Third-party DNS service described in Netflix's 2019 edge architecture. Resolves API hostnames to region-specific destinations to support geographic traffic steering and regional evacuation. Its current use is unconfirmed.
-    container: edge
     technology: [DNS]
     confidence: documented
     sources: [src-infoq-edge-evolution]
@@ -131,7 +78,6 @@ components:
     name: Edge Point of Presence
     type: service
     description: Proxy infrastructure positioned near clients that terminates TLS and forwards requests over Netflix's private backbone to backend infrastructure. Supports connection reuse and HTTP/2 multiplexing to reduce connection latency.
-    container: edge
     confidence: documented
     sources: [src-infoq-edge-evolution]
 
@@ -140,7 +86,6 @@ components:
     aliases: [Zuul 2, Zuul Gateway, Cloud Gateway, Edge Gateway, API Gateway]
     type: service
     description: Netflix's Layer 7 application gateway built on Netty. Handles dynamic routing, filtering, load balancing, authentication propagation, retries, monitoring, resiliency and security. It supports backend request routing and publishes metrics and sampled requests to observability systems.
-    container: edge
     technology: [Java, Netty]
     owner: Cloud Gateway Team
     repoUrl: [https://github.com/Netflix/zuul]
@@ -153,7 +98,6 @@ components:
     aliases: [BFF, Node.js BFF]
     type: service
     description: Device-specific backend services owned by UI engineering teams. They call downstream services and assemble responses into formats appropriate for individual client applications.
-    container: edge
     technology: [Node.js]
     confidence: documented
     sources: [src-infoq-edge-evolution]
@@ -162,7 +106,6 @@ components:
     name: Federated GraphQL Gateway
     type: service
     description: Kotlin-based gateway that composes the federated GraphQL schema, plans incoming queries and distributes subqueries to Domain Graph Services. Provides cross-cutting logging and monitoring without owning domain business logic.
-    container: graph-api
     technology: [Kotlin, GraphQL]
     confidence: documented
     sources: [src-infoq-federated-graphql, src-infoq-scaling-graphql]
@@ -171,7 +114,6 @@ components:
     name: GraphQL Schema Registry
     type: service
     description: Maintains mappings between GraphQL schemas and their implementing services. Provides self-service capabilities for registering Domain Graph Services and discovering the federated schema.
-    container: graph-api
     technology: [GraphQL]
     confidence: documented
     sources: [src-infoq-federated-graphql, src-infoq-scaling-graphql]
@@ -181,7 +123,6 @@ components:
     aliases: [DGS, GraphQL Subgraphs]
     type: service
     description: Domain-owned GraphQL services implementing individual parts of the federated graph. They may operate as independent services calling existing microservices or as GraphQL interfaces within the microservices themselves.
-    container: graph-api
     technology: [Spring Boot, graphql-java, GraphQL]
     confidence: documented
     sources: [src-infoq-federated-graphql, src-infoq-scaling-graphql]
@@ -191,7 +132,6 @@ components:
     aliases: [DGS Framework]
     type: library
     description: Open-source Spring Boot GraphQL server framework supporting annotation-based resolvers, schema-driven code generation, federation, subscriptions, security integration and testing. The supplied repository documentation describes its evolution toward Spring for GraphQL and newer Spring Boot versions.
-    container: graph-api
     technology: [Kotlin, Java, Spring Boot, graphql-java]
     repoUrl: [https://github.com/Netflix/dgs-framework]
     confidence: documented
@@ -202,7 +142,6 @@ components:
     aliases: [Playback Service, NCCP, Netflix Content Control Protocol]
     type: service
     description: AWS-hosted playback application capabilities that authorize playback, validate licensing and determine required media files based on client characteristics and network conditions. They request CDN steering information and return playback manifests and Open Connect appliance URLs to clients. The mapping of the historical NCCP name to this service boundary is an assumption.
-    container: playback-control
     technology: [Java]
     confidence: documented
     sources: [netflix-tech-blog, open-connect-site, src-open-connect-overview, src-infoq-edge-evolution]
@@ -212,7 +151,6 @@ components:
     name: Open Connect Steering Service
     type: service
     description: Selects suitable Open Connect appliances for playback sessions using file availability, appliance health and network proximity. Uses state maintained by the cache control service and returns appliance URLs to playback services.
-    container: playback-control
     owner: Open Connect Team
     confidence: documented
     sources: [src-open-connect-overview, src-gutarin-keynote]
@@ -223,7 +161,6 @@ components:
     aliases: [Cache Control, Open Connect Control Plane]
     type: service
     description: Maintains Open Connect appliance health, BGP routing information and file inventories. Coordinates content placement, file hashing and appliance fill operations, generally scheduling content distribution during off-peak periods. Also maintains playback-related telemetry.
-    container: playback-control
     owner: Open Connect Team
     confidence: documented
     sources: [src-open-connect-overview, src-gutarin-keynote]
@@ -234,7 +171,6 @@ components:
     aliases: [Netflix CDN, Open Connect Network]
     type: storage
     description: Netflix's purpose-built content delivery network consisting of distributed cache appliances in ISP networks and Internet Exchange Points. It serves encoded video and image content directly to clients, keeping video delivery separate from the AWS-hosted control plane.
-    container: open-connect-cdn
     technology: [FreeBSD, NGINX]
     owner: Open Connect Team
     confidence: documented
@@ -246,7 +182,6 @@ components:
     aliases: [OCA, Flash OCA, Storage OCA, Cache Appliance]
     type: service
     description: Purpose-built appliance that caches encoded video and image files and serves content over HTTP and HTTPS, including range requests. Appliances report health, learned BGP routes and file inventories to the control plane but do not store member account data. They can also obtain content from peer appliances.
-    container: open-connect-cdn
     technology: [FreeBSD, NGINX, BIRD]
     owner: Open Connect Team
     confidence: documented
@@ -257,7 +192,6 @@ components:
     name: Open Connect Partner Portal
     type: ui
     description: Portal that enables ISP partners to monitor the status and performance of their embedded Open Connect appliances.
-    container: open-connect-cdn
     confidence: documented
     sources: [src-open-connect-overview]
 
@@ -265,7 +199,6 @@ components:
     name: ISP Networks and Internet Exchange Points
     type: external
     description: External networks that host Open Connect appliances and peer with Netflix. ISP partners provide physical infrastructure and connectivity and determine how their subscribers are routed to embedded appliances.
-    container: open-connect-cdn
     confidence: documented
     sources: [src-open-connect-overview, src-gutarin-keynote]
 
@@ -274,7 +207,6 @@ components:
     aliases: [Netflix Eureka]
     type: service
     description: REST-based service registry supporting service discovery, client-side load balancing and failover. It also supports deployment operations, Cassandra maintenance and discovery of EVCache server instances.
-    container: runtime-platform
     technology: [Java, REST]
     repoUrl: [https://github.com/Netflix/eureka]
     confidence: documented
@@ -284,7 +216,6 @@ components:
     name: Titus Gateway
     type: api
     description: API tier of the Titus container platform. Accepts client requests, validates job specifications and exposes REST and gRPC interfaces for container management. The supplied control-plane repository is archived.
-    container: runtime-platform
     technology: [REST, gRPC]
     repoUrl: [https://github.com/Netflix/titus-control-plane]
     confidence: documented
@@ -294,7 +225,6 @@ components:
     name: Titus Master
     type: service
     description: Replicated, leader-elected scheduler that places containerized jobs onto EC2 agents. The documented open-source architecture uses Apache Mesos and ZooKeeper for scheduling and leader election and Cassandra for persistent state.
-    container: runtime-platform
     technology: [Apache Mesos, ZooKeeper, Cassandra]
     repoUrl: [https://github.com/Netflix/titus-control-plane]
     confidence: documented
@@ -304,7 +234,6 @@ components:
     name: Titus Agent
     type: service
     description: Host-level component running on EC2 instances. Configures storage and networking, launches containers using Docker, monitors execution, reports task status and performs cleanup after completion.
-    container: runtime-platform
     technology: [Docker]
     confidence: documented
     sources: [src-titus-overview]
@@ -313,7 +242,6 @@ components:
     name: Spinnaker
     type: service
     description: Continuous delivery platform originally developed at Netflix and subsequently open-sourced. Manages application deployment pipelines across AWS, Kubernetes and other cloud environments and integrates with container execution platforms such as Titus.
-    container: runtime-platform
     technology: [Java]
     repoUrl: [https://github.com/spinnaker/spinnaker]
     confidence: documented
@@ -323,7 +251,6 @@ components:
     name: Hystrix
     type: library
     description: Latency and fault-tolerance library providing circuit breakers and isolation mechanisms for distributed service calls. The Netflix open-source repository is in maintenance mode.
-    container: runtime-platform
     technology: [Java]
     repoUrl: [https://github.com/Netflix/Hystrix]
     confidence: documented
@@ -334,7 +261,6 @@ components:
     aliases: [Mid-tier Services, Backend Microservices]
     type: service
     description: Aggregate representation of the domain microservices implementing Netflix business capabilities. Services are accessed through edge and GraphQL layers, use Eureka for discovery, access operational data through data abstractions and caching, and publish events into Keystone. Individual service boundaries are not enumerated in the public sources.
-    container: runtime-platform
     technology: [Java]
     confidence: inferred
     sources: [src-github-eureka, src-infoq-edge-evolution, src-infoq-federated-graphql, src-infoq-data-offline-online]
@@ -344,7 +270,6 @@ components:
     aliases: [KV DAL, Data Gateway, KV Abstraction]
     type: service
     description: Data Gateway capability that abstracts underlying persistence and caching engines behind a common key-value API. Namespaces can combine Cassandra, EVCache and DynamoDB backends and provide configuration, circuit breaking, load shedding and failover.
-    container: online-data
     technology: [Key-Value API]
     owner: Data Platform
     confidence: documented
@@ -355,7 +280,6 @@ components:
     aliases: [Cassandra Cluster, Cassandra]
     type: database
     description: Distributed wide-column operational database providing durable, high-throughput storage for member information, viewing history and other application data. Also used as a backing store by the key-value abstraction and the documented Titus scheduler architecture.
-    container: online-data
     technology: [Apache Cassandra, CQL]
     confidence: documented
     sources: [cassandra-site, src-infoq-data-offline-online, src-slideshare-data-abstraction, src-titus-overview]
@@ -366,7 +290,6 @@ components:
     aliases: [Netflix EVCache]
     type: database
     description: Distributed in-memory caching system built on Memcached. Provides low-latency access to frequently used application data, supports multi-availability-zone writes and local-zone reads with fallback, and registers server instances through Eureka. Consistency is best-effort and cache entries generally have time-to-live values.
-    container: online-data
     technology: [Java, Memcached, spymemcached]
     repoUrl: [https://github.com/Netflix/EVCache]
     confidence: documented
@@ -376,7 +299,6 @@ components:
     name: Amazon DynamoDB
     type: database
     description: AWS-managed key-value database identified as one of the storage engines available behind Netflix's key-value abstraction.
-    container: online-data
     technology: [AWS DynamoDB]
     confidence: documented
     sources: [src-slideshare-data-abstraction, src-infoq-data-offline-online]
@@ -385,7 +307,6 @@ components:
     name: Viewing Events
     type: topic
     description: Logical publish/subscribe event channel carrying playback and user-interface activity from Netflix devices and services into the event-processing ecosystem. The first supplied architecture describes a Kafka-backed viewing event channel.
-    container: event-pipeline
     technology: [Apache Kafka]
     confidence: documented
     sources: [keystone-blog, kafka-site]
@@ -396,7 +317,6 @@ components:
     aliases: [Fronting Kafka, Keystone Kafka]
     type: topic
     description: Primary Kafka ingestion layer receiving business and operational events from application producers. The documented design uses sticky partitioning and best-effort producer delivery to prevent event infrastructure problems from disrupting application request processing.
-    container: event-pipeline
     technology: [Apache Kafka]
     confidence: documented
     sources: [src-infoq-keystone-2016, src-slideshare-keystone, src-infoq-keystone-2018]
@@ -406,7 +326,6 @@ components:
     aliases: [Keystone Pipeline, Keystone Event Pipeline]
     type: service
     description: Event routing and processing platform that consumes Kafka events and delivers them to downstream sinks such as S3, Elasticsearch and secondary Kafka clusters. The documented historical architecture uses isolated routing jobs with at-least-once delivery semantics.
-    container: event-pipeline
     technology: [Apache Kafka, Apache Samza, Docker]
     owner: Real-time Data Infrastructure Team
     confidence: documented
@@ -416,7 +335,6 @@ components:
     name: Keystone Stream Processing as a Service
     type: service
     description: Self-service platform for custom stream-processing jobs using Apache Flink. Each job can run in an independent Flink cluster, deployed through Spinnaker, with managed Kafka, Elasticsearch and Hive connectors.
-    container: event-pipeline
     technology: [Apache Flink, ZooKeeper, S3]
     confidence: documented
     sources: [src-infoq-keystone-2018]
@@ -425,7 +343,6 @@ components:
     name: Keystone Consumer Kafka
     type: topic
     description: Secondary Kafka clusters receiving routed events from the Keystone routing layer and providing event streams for downstream consumers.
-    container: event-pipeline
     technology: [Apache Kafka]
     confidence: documented
     sources: [src-infoq-keystone-2016, src-slideshare-keystone]
@@ -434,7 +351,6 @@ components:
     name: Elasticsearch Event Sink
     type: database
     description: Elasticsearch clusters receiving routed events for near-real-time search, analysis and operational use cases. Separate routing jobs isolate sink failures.
-    container: event-pipeline
     technology: [Elasticsearch]
     confidence: documented
     sources: [src-infoq-keystone-2016]
@@ -444,7 +360,6 @@ components:
     aliases: [Data Lake, S3 Batch Sink]
     type: storage
     description: Long-term storage for processed event data and snapshots used by batch analytics and machine-learning workloads. The documented Keystone design lands events in S3 for downstream EMR processing.
-    container: event-pipeline
     technology: [Amazon S3, Apache Iceberg, EMR]
     confidence: documented
     sources: [keystone-blog, src-infoq-keystone-2016]
@@ -453,7 +368,6 @@ components:
     name: Encode Job Queue
     type: queue
     description: Point-to-point queue representing the encoding job distribution mechanism in the first supplied architecture. Encoding workers consume individual jobs. The specific SQS implementation is illustrative and is not independently confirmed by the other supplied public sources.
-    container: media-processing
     technology: [Amazon SQS]
     confidence: inferred
     sources: [netflix-tech-blog]
@@ -463,7 +377,6 @@ components:
     aliases: [Atlas Telemetry]
     type: database
     description: Netflix's dimensional time-series metrics system providing near-real-time operational insight, dashboards, graphing and alerting. Receives metrics from application infrastructure including the edge gateway.
-    container: observability
     technology: [Scala]
     repoUrl: [https://github.com/Netflix/atlas]
     confidence: documented
@@ -474,7 +387,6 @@ components:
     name: Mantis
     type: service
     description: Real-time stream-processing platform for operational monitoring, event analysis and anomaly detection. Processes events from systems including Zuul and supports sampled request debugging and operational alerting.
-    container: observability
     technology: [RxJava, Apache Mesos]
     repoUrl: [https://github.com/Netflix/mantis]
     confidence: documented
@@ -484,7 +396,6 @@ components:
     name: Raven Request Debugging UI
     type: ui
     description: Engineering interface for defining filters that select specific requests and responses for debugging. Matching traffic is streamed to Mantis rather than requiring all requests to be logged and indexed.
-    container: observability
     confidence: documented
     sources: [src-infoq-edge-evolution, src-mantis-use-cases]
 
@@ -492,7 +403,6 @@ components:
     name: Cosmos Optimus
     type: api
     description: External-facing API layer of the Cosmos media-processing platform. Converts incoming requests, such as encoding requests, into internal business models and submits work to the workflow layer.
-    container: media-processing
     confidence: documented
     sources: [src-infoq-cosmos-vq, src-register-cosmos]
 
@@ -500,7 +410,6 @@ components:
     name: Cosmos Plato
     type: service
     description: Durable workflow orchestration layer within Cosmos. Models media-processing business rules, coordinates processing steps and uses asynchronous message passing to make distributed function execution resilient to transient RPC failures.
-    container: media-processing
     confidence: documented
     sources: [src-infoq-cosmos-vq, src-temporal-plato, src-register-cosmos]
 
@@ -508,7 +417,6 @@ components:
     name: Cosmos Stratum
     type: serverless
     description: Serverless execution layer for stateless, compute-intensive media-processing functions. Functions are packaged as Docker images and scaled according to queue demand, supporting long-running workloads and parallel media processing.
-    container: media-processing
     technology: [Docker]
     confidence: documented
     sources: [src-register-cosmos, src-infoq-cosmos-vq]
@@ -517,7 +425,6 @@ components:
     name: Timestone
     type: queue
     description: Priority-based asynchronous messaging mechanism used by Cosmos components to exchange workflow requests and function invocations. Evidence in the supplied sources includes a Russian-language translation of Netflix material, so implementation details have lower evidential confidence.
-    container: media-processing
     confidence: documented
     sources: [src-habr-timestone, src-infoq-cosmos-vq]
 
@@ -526,7 +433,6 @@ components:
     aliases: [Reloaded]
     type: service
     description: Legacy third-generation media-processing platform incrementally being replaced by Cosmos using a strangler-fig migration strategy. Bridge workflows route selected video-quality processing requests into Cosmos during the transition.
-    container: media-processing
     confidence: documented
     sources: [src-register-cosmos, src-infoq-cosmos-vq]
 
@@ -535,7 +441,6 @@ components:
     aliases: [Conductor Workflow Engine]
     type: service
     description: Microservice workflow orchestration engine originally developed and maintained by Netflix. Netflix's open-source repository is archived and its OSS maintenance ended in December 2023; the project continues under conductor-oss. The supplied sources do not establish whether Netflix continues to operate it internally.
-    container: workflow-orchestration
     technology: [Java, Spring Boot, Redis]
     repoUrl: [https://github.com/Netflix/Conductor, https://github.com/conductor-oss/conductor]
     confidence: documented
@@ -545,7 +450,6 @@ components:
     name: Maestro Workflow Orchestrator
     type: service
     description: Netflix workflow-as-a-service platform for scheduling and coordinating data-platform workflows and jobs. The open-source implementation is a Spring Boot application with a REST API and event publishing capabilities.
-    container: workflow-orchestration
     technology: [Java, Spring Boot]
     repoUrl: [https://github.com/Netflix/maestro]
     confidence: documented
@@ -556,7 +460,6 @@ components:
     name: Maestro Events Topic
     type: topic
     description: AWS SNS topic receiving workflow and step-status events published by the Maestro server. An SQS queue subscribes to the topic for asynchronous consumption by extensions.
-    container: workflow-orchestration
     technology: [AWS SNS, AWS SQS]
     confidence: documented
     sources: [src-github-maestro]
@@ -566,20 +469,11 @@ components:
     name: Maestro Extensions
     type: service
     description: Separate Spring Boot service that consumes Maestro step-status events through an SQS queue and exposes additional workflow views, including flattened foreach-step representations, through its REST API.
-    container: workflow-orchestration
     technology: [Java, Spring Boot, AWS SQS]
     repoUrl: [https://github.com/Netflix/maestro]
     confidence: documented
     sources: [src-github-maestro]
     artifacts: [art-maestro-readme]
-
-  - id: aws
-    name: Amazon Web Services
-    type: external
-    description: External cloud infrastructure provider hosting the Netflix control-plane capabilities and associated compute, storage and managed services. Specific AWS deployment details vary across the historical architecture sources.
-    technology: [AWS EC2, Amazon S3, Amazon SQS, AWS SNS, DynamoDB]
-    confidence: documented
-    sources: [netflix-tech-blog, src-titus-overview, src-infoq-edge-evolution]
 
   - id: payment-provider
     name: Third-party Payment Providers
@@ -589,6 +483,180 @@ components:
     confidence: inferred
     sources: [netflix-tech-blog]
     artifacts: [billing-notes]
+
+perspectives:
+  - id: logical
+    name: Logical Capabilities
+    description: Logical domain decomposition grouping Netflix capabilities by business and platform responsibility.
+    default: true
+    allowMultiple: false
+    includeUngrouped: true
+    groups:
+      - id: clients
+        name: Clients and Member Experience
+        type: domain
+        description: Netflix members, studio users and client applications, together with account management, content discovery, catalog, authentication and personalization capabilities.
+        members: [netflix-member, studio-users, member-app, auth-service, member-service, catalog-service, recommendation-service]
+
+      - id: edge
+        name: Edge and Traffic Entry
+        type: domain
+        description: DNS traffic steering, edge points of presence, Zuul API gateway and device-specific backends that provide secure access to Netflix services.
+        members: [ultradns, edge-pop, zuul, bff-nodejs]
+
+      - id: graph-api
+        name: Federated Graph API
+        type: domain
+        description: Federated GraphQL gateway, schema registry, Domain Graph Services and the DGS development framework supporting distributed API ownership.
+        members: [federated-gateway, schema-registry, domain-graph-services, dgs-framework]
+
+      - id: playback-control
+        name: Playback and CDN Control Plane
+        type: domain
+        description: AWS-hosted playback authorization, licensing, CDN steering and Open Connect cache management services.
+        members: [playback-service, steering-service, cache-control-service]
+
+      - id: open-connect-cdn
+        name: Open Connect CDN Data Plane
+        type: domain
+        description: Netflix's distributed content delivery network comprising appliances deployed within ISP networks and Internet Exchange Points, serving encoded video directly to clients.
+        members: [open-connect, oca, oc-partner-portal, isp-networks]
+
+      - id: runtime-platform
+        name: Microservices Runtime and Delivery
+        type: domain
+        description: Shared infrastructure for service discovery, container scheduling, application deployment, resilience and execution of Netflix microservices.
+        members: [eureka, titus-gateway, titus-master, titus-agent, spinnaker, hystrix, domain-microservices]
+
+      - id: online-data
+        name: Online Data Services
+        type: domain
+        description: Operational persistence, caching and data abstraction capabilities using Cassandra, EVCache and DynamoDB.
+        members: [kv-dal, cassandra, evcache, dynamodb]
+
+      - id: event-pipeline
+        name: Event and Stream Data Pipeline
+        type: domain
+        description: Keystone event ingestion, routing, stream processing and analytical sinks, including Kafka, Flink, Elasticsearch and S3.
+        members: [viewing-events, fronting-kafka, keystone-pipeline, keystone-spaas, consumer-kafka, elasticsearch, s3-batch-sink]
+
+      - id: observability
+        name: Operational Insight and Telemetry
+        type: domain
+        description: Metrics, real-time event processing, sampled request debugging and operational monitoring capabilities.
+        members: [atlas, mantis, raven]
+
+      - id: media-processing
+        name: Media Processing and Encoding
+        type: domain
+        description: Cosmos media-processing platform, its asynchronous workflow and serverless execution layers, and the legacy Reloaded platform being incrementally replaced.
+        members: [encode-job-queue, cosmos-optimus, cosmos-plato, cosmos-stratum, timestone, reloaded]
+
+      - id: workflow-orchestration
+        name: Workflow Orchestration
+        type: domain
+        description: General-purpose workflow orchestration engines and event-driven extensions used to coordinate long-running distributed jobs.
+        members: [conductor, maestro, maestro-events-topic, maestro-extensions]
+
+  - id: deployment
+    name: Deployment Topology
+    description: Runtime and infrastructure deployment view separating AWS-hosted control-plane services and managed cloud services from Netflix edge PoPs, Open Connect CDN appliances embedded in ISP networks and IXPs, client devices, and third-party external services. Non-deployed libraries (DGS Framework, Hystrix) are omitted from this runtime view.
+    allowMultiple: false
+    includeUngrouped: false
+    sources: [netflix-tech-blog, src-netflix-cloud-infra, src-open-connect-overview, src-open-connect-deployment-guide, src-infoq-edge-evolution, src-titus-overview, src-infoq-keystone-2016, src-github-maestro]
+    groups:
+      - id: deploy-aws
+        name: Amazon Web Services (Control Plane)
+        type: cloud
+        description: AWS cloud infrastructure hosting Netflix's control-plane services, container runtime, self-managed data clusters, and AWS-managed cloud services. In production, Netflix operates its control plane in an active-active multi-region AWS topology; represented here as a single cloud deployment boundary for readability.
+        technology: [AWS EC2, Amazon S3, Amazon SQS, AWS SNS, Amazon DynamoDB]
+        confidence: documented
+        sources: [netflix-tech-blog, src-netflix-cloud-infra, src-titus-overview, src-infoq-edge-evolution]
+        groups:
+          - id: deploy-aws-edge-api
+            name: Edge & API Tier
+            type: tier
+            description: Cloud-hosted API gateways, device BFFs, federated GraphQL services, and operational web portals running in AWS.
+            confidence: documented
+            sources: [src-infoq-edge-evolution, src-infoq-federated-graphql, src-open-connect-overview]
+            members: [zuul, bff-nodejs, federated-gateway, schema-registry, domain-graph-services, oc-partner-portal, raven]
+
+          - id: deploy-aws-services
+            name: Application & Domain Services
+            type: tier
+            description: Core member, catalog, recommendation, playback control-plane, and domain microservices running in AWS.
+            confidence: documented
+            sources: [netflix-tech-blog, src-netflix-cloud-infra, src-open-connect-overview]
+            members: [auth-service, member-service, catalog-service, recommendation-service, playback-service, steering-service, cache-control-service, domain-microservices]
+
+          - id: deploy-aws-compute-platform
+            name: Container Runtime & Delivery
+            type: cluster
+            description: Service discovery, container scheduling on AWS EC2 agents via Titus, and continuous delivery via Spinnaker.
+            technology: [AWS EC2, Docker, Apache Mesos]
+            confidence: documented
+            sources: [src-titus-overview, src-spinnaker-io, src-github-eureka]
+            members: [eureka, titus-gateway, titus-master, titus-agent, spinnaker]
+
+          - id: deploy-aws-media-workflows
+            name: Media Processing & Workflows
+            type: tier
+            description: Asynchronous media-processing microservices, serverless Docker execution, and workflow orchestration services hosted in AWS.
+            technology: [Docker]
+            confidence: documented
+            sources: [src-infoq-cosmos-vq, src-register-cosmos, src-github-maestro, conductor-repo]
+            members: [cosmos-optimus, cosmos-plato, cosmos-stratum, timestone, reloaded, conductor, maestro, maestro-extensions]
+
+          - id: deploy-aws-data-streaming
+            name: Self-Managed Data & Streaming Clusters
+            type: cluster
+            description: Distributed persistence, caching, Kafka event streaming, stream processing, search, and telemetry clusters operated by Netflix on AWS compute.
+            technology: [Apache Cassandra, Memcached, Apache Kafka, Apache Flink, Elasticsearch]
+            confidence: documented
+            sources: [src-infoq-data-offline-online, src-infoq-keystone-2016, src-infoq-keystone-2018, src-atlas-docs, src-mantis-docs]
+            members: [kv-dal, cassandra, evcache, viewing-events, fronting-kafka, keystone-pipeline, keystone-spaas, consumer-kafka, elasticsearch, atlas, mantis]
+
+          - id: deploy-aws-managed
+            name: AWS Managed Services
+            type: zone
+            description: AWS-managed persistence, object storage, and messaging services consumed by Netflix control-plane, data, media, and workflow workloads.
+            technology: [Amazon DynamoDB, Amazon S3, Amazon SQS, AWS SNS]
+            confidence: documented
+            sources: [src-slideshare-data-abstraction, src-infoq-keystone-2016, src-github-maestro, netflix-tech-blog]
+            members: [dynamodb, s3-batch-sink, encode-job-queue, maestro-events-topic]
+
+      - id: deploy-edge-pops
+        name: Netflix Edge Network (PoPs)
+        type: zone
+        description: Geographically distributed edge points of presence positioned near clients to terminate TLS and forward requests over Netflix's private backbone to AWS.
+        confidence: documented
+        sources: [src-infoq-edge-evolution]
+        members: [edge-pop]
+
+      - id: deploy-open-connect
+        name: Open Connect CDN (ISP Networks & IXPs)
+        type: zone
+        description: Netflix's distributed content delivery data plane comprising purpose-built Open Connect cache appliances embedded inside ISP partner networks and Internet Exchange Points.
+        technology: [FreeBSD, NGINX, BIRD]
+        confidence: documented
+        sources: [open-connect-site, src-open-connect-overview, src-open-connect-deployment-guide]
+        members: [open-connect, oca, isp-networks]
+
+      - id: deploy-client-devices
+        name: Client Devices & Users
+        type: zone
+        description: Subscriber televisions, mobile devices, and web browsers running Netflix client applications, along with enterprise studio users.
+        confidence: documented
+        sources: [src-open-connect-overview, src-infoq-edge-evolution]
+        members: [netflix-member, studio-users, member-app]
+
+      - id: deploy-external
+        name: External Third-Party Services
+        type: zone
+        description: External third-party DNS and payment processing services outside Netflix's infrastructure boundary.
+        confidence: documented
+        sources: [src-infoq-edge-evolution, netflix-tech-blog]
+        members: [ultradns, payment-provider]
 
 connections:
   - id: member-to-client-app
@@ -1364,17 +1432,6 @@ connections:
     sources: [src-github-maestro]
     artifacts: [art-maestro-readme]
 
-  - id: platform-to-aws
-    name: Platform hosting infrastructure
-    from: runtime-platform
-    to: aws
-    interaction: sync
-    style: request-response
-    protocol: AWS APIs
-    confidence: documented
-    description: Netflix's runtime and delivery infrastructure uses AWS compute and associated cloud services. This is a container-level relationship representing hosting rather than a single application API call.
-    sources: [netflix-tech-blog, src-titus-overview]
-
   - id: member-to-payment
     name: Subscription billing
     from: member-service
@@ -1793,6 +1850,16 @@ sources:
     type: url
     title: Netflix Video Encoding Pipeline Modernisation (Translated Article)
     uri: https://habr.com/ru/articles/810903
+
+  - id: src-open-connect-deployment-guide
+    type: document
+    title: Netflix Open Connect Deployment Guide
+    uri: https://openconnect.netflix.com/deploymentguide.pdf
+
+  - id: src-netflix-cloud-infra
+    type: url
+    title: How Data Inspires Building a Scalable, Resilient and Secure Cloud Infrastructure at Netflix
+    uri: https://netflixtechblog.com/how-data-inspires-building-a-scalable-resilient-and-secure-cloud-infrastructure-at-netflix-c14ea9f2d00c
 
 artifacts:
   - id: platform-overview

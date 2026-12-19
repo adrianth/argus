@@ -10,7 +10,9 @@ describe('parseArchitecture', () => {
     const { architecture, diagnostics } = parseArchitecture(sample)
     expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([])
     expect(Object.keys(architecture!.components)).toContain('member-service')
-    expect(architecture!.components['member-service'].container).toBe('clients')
+    expect(architecture!.groups.clients.members).toContain('member-service')
+    expect(architecture!.perspectives.deployment).toBeDefined()
+    expect(architecture!.components.aws).toBeUndefined()
   })
 
   it('reports YAML syntax errors with a position and no architecture', () => {
