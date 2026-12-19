@@ -9,6 +9,7 @@ import {
   endpointSummary,
   estimateEdgeLabelSize,
   hasVisibleEdgeLabel,
+  isEdgeLabelInView,
   isEdgeLabelSelected,
   resolvedEdgeLabelPosition,
   type FloatingEdgeData,
@@ -284,6 +285,20 @@ describe('hover label positioning and endpoint summary', () => {
       (sx + tx) / 2,
       (sy + ty) / 2,
     ])
+  })
+
+  it('reports whether the default edge label is in view', () => {
+    const sr: Rect = { cx: 0, cy: 0, hw: 50, hh: 25 }
+    const tr: Rect = { cx: 200, cy: 0, hw: 50, hh: 25 }
+    const labeled: FloatingEdgeData = { connectionIds: ['c1'], label: 'HTTPS' }
+    const unlabeled: FloatingEdgeData = { connectionIds: ['c2'] }
+    const viewport = { x: 200, y: 200, zoom: 1 }
+    const size = { width: 800, height: 600 }
+
+    expect(isEdgeLabelInView(sr, tr, labeled, viewport, size)).toBe(true)
+    expect(isEdgeLabelInView(sr, tr, unlabeled, viewport, size)).toBe(false)
+    expect(isEdgeLabelInView(sr, tr, labeled, { x: -500, y: 200, zoom: 1 }, size)).toBe(false)
+    expect(isEdgeLabelInView(sr, tr, labeled, viewport, { width: 0, height: 600 })).toBe(false)
   })
 
   it('extracts component and group endpoint summaries', () => {

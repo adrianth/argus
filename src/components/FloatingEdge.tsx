@@ -57,7 +57,7 @@ export interface Rect {
   hh: number
 }
 
-function rectOf(n: InternalNode): Rect {
+export function rectOf(n: InternalNode): Rect {
   const w = n.measured.width ?? n.width ?? 0
   const h = n.measured.height ?? n.height ?? 0
   return { cx: n.internals.positionAbsolute.x + w / 2, cy: n.internals.positionAbsolute.y + h / 2, hw: w / 2, hh: h / 2 }
@@ -284,6 +284,25 @@ export function endpointSummary(node: { type?: string; data?: Record<string, unk
   }
   const data = node.data as ComponentData
   return { kind: 'component', name: data.label, componentType: data.type }
+}
+
+/** Returns true when the edge's default label box is fully inside the current viewport. */
+export function isEdgeLabelInView(
+  sr: Rect,
+  tr: Rect,
+  data: FloatingEdgeData,
+  viewport: { x: number; y: number; zoom: number },
+  size: { width: number; height: number },
+): boolean {
+  if (!hasVisibleEdgeLabel(data) || size.width <= 0 || size.height <= 0) return false
+  const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, data.hasReverse)
+  const [lx, ly] = edgeLabelPosition(sr, tr, sx, sy, tx, ty, data)
+  const { width, height } = estimateEdgeLabelSize(data, data.showLifecycleBadges, data.showConfidenceBadges)
+  const cx = lx * viewport.zoom + viewport.x
+  const cy = ly * viewport.zoom + viewport.y
+  const hw = (width * viewport.zoom) / 2
+  const hh = (height * viewport.zoom) / 2
+  return cx - hw >= 0 && cy - hh >= 0 && cx + hw <= size.width && cy + hh <= size.height
 }
 
 /** Returns the hover pointer position when active, or the default edge label position otherwise. */

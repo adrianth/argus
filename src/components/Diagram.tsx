@@ -29,7 +29,7 @@ import {
 } from '../history'
 import { EdgeLabelHoverContext, type Selection } from '../context'
 import { ComponentNode, ContainerNode, type ComponentData, type ContainerData } from './nodes'
-import { FloatingEdge, type EdgeLinkDirection, type FloatingEdgeData } from './FloatingEdge'
+import { FloatingEdge, isEdgeLabelInView, rectOf, type EdgeLinkDirection, type FloatingEdgeData } from './FloatingEdge'
 import { UiIcon } from '../icons'
 
 const SHOW_GRID_KEY = 'argus.showGrid'
@@ -1269,7 +1269,17 @@ export function Diagram({
         hoveredEdge,
         hoveredLabelEdgeId,
       })
-      const hoverPoint = hoverDetails ? hoveredEdge?.point : undefined
+      let hoverPoint: { x: number; y: number } | undefined
+      if (hoverDetails && hoveredEdge) {
+        const sNode = getInternalNode(e.source)
+        const tNode = getInternalNode(e.target)
+        const labelInView =
+          sNode &&
+          tNode &&
+          e.data &&
+          isEdgeLabelInView(rectOf(sNode), rectOf(tNode), e.data, getViewport(), store.viewportStore.getState())
+        if (!labelInView) hoverPoint = hoveredEdge.point
+      }
       // The arrow is a React Flow marker with its own color and size, so it must follow the selection and hover state alongside the line.
       const size = edgeArrowSize({ selected, hovered })
       const color = edgeStrokeColor({ linkDirection, selected, hovered })
@@ -1288,7 +1298,7 @@ export function Diagram({
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
-  }, [edges, nodes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredEdge, hoveredLabelEdgeId, flow, stepIndex, showLifecycleBadges, showConfidenceBadges])
+  }, [edges, nodes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredEdge, hoveredLabelEdgeId, flow, stepIndex, showLifecycleBadges, showConfidenceBadges, getInternalNode, getViewport, store])
 
   const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement)
   // The diagram point at the screen center. Saved on every move so it is still correct if full screen is exited with Esc.
