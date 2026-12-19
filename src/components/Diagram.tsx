@@ -27,7 +27,7 @@ import {
   type HistoryCommand,
   type NodeGeometryMap,
 } from '../history'
-import type { Selection } from '../context'
+import { EdgeLabelHoverContext, type Selection } from '../context'
 import { ComponentNode, ContainerNode, type ComponentData, type ContainerData } from './nodes'
 import { FloatingEdge, type EdgeLinkDirection, type FloatingEdgeData } from './FloatingEdge'
 import { UiIcon } from '../icons'
@@ -461,6 +461,49 @@ const SELECTED_ARROW_SIZE = 12
 type FlowNode = Node<ComponentData | ContainerData>
 type FlowEdge = Edge<FloatingEdgeData>
 
+/** Determines how the connection info box should appear when hovering over a connection line. */
+export function edgeHoverDetailsMode(options: {
+  shiftKey: boolean
+  sourceVisible: boolean
+  targetVisible: boolean
+}): 'immediate' | 'delayed' | 'none' {
+  if (options.shiftKey) return 'immediate'
+  if (!options.sourceVisible || !options.targetVisible) return 'delayed'
+  return 'none'
+}
+
+/** Computes whether an edge is hovered (via its line or label) and whether its info box should be shown. */
+export function resolveEdgeHoverState(options: {
+  edgeId: string
+  dimmed: boolean
+  hoveredEdge: { id: string; showDetails: boolean } | null
+  hoveredLabelEdgeId: string | null
+}): { hovered: boolean; hoverDetails: boolean } {
+  if (options.dimmed) return { hovered: false, hoverDetails: false }
+  const lineHovered = options.hoveredEdge?.id === options.edgeId
+  const labelHovered = options.hoveredLabelEdgeId === options.edgeId
+  return {
+    hovered: lineHovered || labelHovered,
+    hoverDetails: lineHovered && !!options.hoveredEdge?.showDetails,
+  }
+}
+
+/** Computes the stroke and arrow color for a connection from its link, selection, and hover state. */
+export function edgeStrokeColor({
+  linkDirection,
+  selected,
+  hovered = false,
+}: {
+  linkDirection?: EdgeLinkDirection
+  selected: boolean
+  hovered?: boolean
+}): string {
+  if (linkDirection) return `var(--edge-${linkDirection})`
+  if (selected) return 'var(--accent)'
+  if (hovered) return 'var(--text)'
+  return 'var(--edge)'
+}
+
 /** Computes the next panel selection after clicking a node, or undefined to leave it unchanged. */
 export function selectionAfterNodeClick(
   clickedNode: { id: string; selected?: boolean },
@@ -615,6 +658,11 @@ export function computeEdgeZIndex({
   if (linkDirection) return LINKED_EDGE_Z
   if (overContainer) return OVER_CONTAINER_EDGE_Z
   return EDGE_Z
+}
+
+/** Computes the arrow marker size for a connection based on its selected and hovered state. */
+export function edgeArrowSize({ selected, hovered = false }: { selected: boolean; hovered?: boolean }): number {
+  return selected || hovered ? SELECTED_ARROW_SIZE : ARROW_SIZE
 }
 
 export function Diagram({
@@ -1125,6 +1173,10 @@ export function Diagram({
     showDetails: boolean
     hideCursor: boolean
   } | null>(null)
+  const [hoveredLabelEdgeId, setHoveredLabelEdgeId] = useState<string | null>(null)
+  const handleEdgeLabelHover = useCallback((id: string, hovered: boolean) => {
+    setHoveredLabelEdgeId((curr) => (hovered ? id : curr === id ? null : curr))
+  }, [])
   const hoverDetailsTimerRef = useRef<number | null>(null)
   const clearHoverDetailsTimer = useCallback(() => {
     if (hoverDetailsTimerRef.current !== null) {
@@ -1144,7 +1196,12 @@ export function Diagram({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [hoveredEdge, clearHoverDetailsTimer])
   const handleEdgeHover = useCallback(
-    (id: string, hovered: boolean, clientPoint?: { x: number; y: number }, immediate = false) => {
+    (
+      id: string,
+      hovered: boolean,
+      clientPoint?: { x: number; y: number },
+      detailsMode: 'immediate' | 'delayed' | 'none' = 'none',
+    ) => {
       clearHoverDetailsTimer()
       if (!hovered) {
         setHoveredEdge((curr) => (curr?.id === id ? null : curr))
@@ -1152,8 +1209,9 @@ export function Diagram({
       }
       const cp = clientPoint ?? { x: 0, y: 0 }
       const point = clientPoint ? screenToFlowPosition(clientPoint) : { x: 0, y: 0 }
+      const immediate = detailsMode === 'immediate'
       setHoveredEdge({ id, point, clientPoint: cp, showDetails: immediate, hideCursor: immediate })
-      if (immediate) return
+      if (detailsMode !== 'delayed') return
       hoverDetailsTimerRef.current = window.setTimeout(() => {
         hoverDetailsTimerRef.current = null
         setHoveredEdge((curr) => (curr?.id === id ? { ...curr, showDetails: true, hideCursor: true } : curr))
@@ -1205,12 +1263,16 @@ export function Diagram({
       // Outgoing connections use blue, incoming use teal; an explicitly selected connection uses --accent with a thicker stroke.
       const linkDirection = edgeLinkDirection(e, selectedNodeIds, selected)
       const over = inActiveContainer(e.source) || inActiveContainer(e.target)
-      const hovered = hoveredEdge?.id === e.id && !dimmed
-      const hoverDetails = hovered && hoveredEdge.showDetails
-      const hoverPoint = hoverDetails ? hoveredEdge.point : undefined
-      // The arrow is a React Flow marker with its own color and size, so it must follow the selection alongside the line.
-      const size = selected ? SELECTED_ARROW_SIZE : ARROW_SIZE
-      const color = linkDirection ? `var(--edge-${linkDirection})` : selected ? 'var(--accent)' : hovered ? 'var(--text)' : 'var(--edge)'
+      const { hovered, hoverDetails } = resolveEdgeHoverState({
+        edgeId: e.id,
+        dimmed,
+        hoveredEdge,
+        hoveredLabelEdgeId,
+      })
+      const hoverPoint = hoverDetails ? hoveredEdge?.point : undefined
+      // The arrow is a React Flow marker with its own color and size, so it must follow the selection and hover state alongside the line.
+      const size = edgeArrowSize({ selected, hovered })
+      const color = edgeStrokeColor({ linkDirection, selected, hovered })
       const m = typeof e.markerEnd === 'object' ? e.markerEnd : undefined
       const activeStep =
         flow && selected && stepIndex !== undefined && e.data?.stepItems?.some((x) => x.n === stepIndex + 1)
@@ -1226,7 +1288,7 @@ export function Diagram({
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
-  }, [edges, nodes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredEdge, flow, stepIndex, showLifecycleBadges, showConfidenceBadges])
+  }, [edges, nodes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredEdge, hoveredLabelEdgeId, flow, stepIndex, showLifecycleBadges, showConfidenceBadges])
 
   const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement)
   // The diagram point at the screen center. Saved on every move so it is still correct if full screen is exited with Esc.
@@ -1408,7 +1470,8 @@ export function Diagram({
         }
       }}
     >
-      <ReactFlow
+      <EdgeLabelHoverContext.Provider value={handleEdgeLabelHover}>
+        <ReactFlow
         nodes={renderNodes}
         edges={renderEdges}
         nodeTypes={nodeTypes}
@@ -1436,7 +1499,12 @@ export function Diagram({
         onEdgeMouseEnter={(ev, e) => {
           if ((ev.target as Element | null)?.closest?.('.edge-labels')) return
           if (!(e.data as FloatingEdgeData | undefined)?.dimmed) {
-            handleEdgeHover(e.id, true, { x: ev.clientX, y: ev.clientY }, ev.shiftKey)
+            const detailsMode = edgeHoverDetailsMode({
+              shiftKey: ev.shiftKey,
+              sourceVisible: isFullyVisible(e.source),
+              targetVisible: isFullyVisible(e.target),
+            })
+            handleEdgeHover(e.id, true, { x: ev.clientX, y: ev.clientY }, detailsMode)
           }
         }}
         onEdgeMouseLeave={(ev, e) => {
@@ -1599,6 +1667,7 @@ export function Diagram({
           </Controls>
         )}
       </ReactFlow>
+      </EdgeLabelHoverContext.Provider>
     </div>
   )
 }

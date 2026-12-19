@@ -13,3 +13,7 @@ export const ActionsContext = createContext<Actions>({
 })
 
 export const useActions = () => useContext(ActionsContext)
+
+export const EdgeLabelHoverContext = createContext<(edgeId: string, hovered: boolean) => void>(() => {})
+
+export const useEdgeLabelHover = () => useContext(EdgeLabelHoverContext)

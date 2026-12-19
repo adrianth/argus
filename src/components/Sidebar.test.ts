@@ -9,10 +9,16 @@ import {
   isElementOverflowing,
   isMarkdownArtifact,
   isMermaidArtifact,
+  loadMermaid,
+  MERMAID_CDN_INTEGRITY,
+  MERMAID_CDN_URL,
+  MermaidLoadError,
   nextMermaidZoom,
   parseSvgDimensions,
   renderMarkdown,
+  resetMermaidLoaderForTest,
   UriLine,
+  type MermaidApi,
 } from './ArtifactViewer'
 
 function makeArch(): Architecture {
@@ -438,5 +444,109 @@ describe('ArtifactViewer actions and fullscreen helpers', () => {
     expect(nextMermaidZoom(1, -1)).toBe(0.75)
     expect(nextMermaidZoom(4, 1)).toBe(4)
     expect(nextMermaidZoom(0.25, -1)).toBe(0.25)
+  })
+})
+
+describe('loadMermaid lazy loader', () => {
+  it('fast-fails with MermaidLoadError when offline and allows retry once back online', async () => {
+    const origNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+    const origWin = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    resetMermaidLoaderForTest()
+
+    try {
+      Object.defineProperty(globalThis, 'navigator', { value: { onLine: false }, configurable: true })
+      Object.defineProperty(globalThis, 'window', { value: {}, configurable: true })
+
+      await expect(loadMermaid('light')).rejects.toThrow(MermaidLoadError)
+
+      const calls: Array<{ theme: string }> = []
+      const fakeApi: MermaidApi = {
+        initialize(cfg) {
+          calls.push({ theme: cfg.theme })
+        },
+        async render() {
+          return { svg: '<svg></svg>' }
+        },
+      }
+      Object.defineProperty(globalThis, 'navigator', { value: { onLine: true }, configurable: true })
+      Object.defineProperty(globalThis, 'window', { value: { mermaid: fakeApi }, configurable: true })
+
+      const api = await loadMermaid('light')
+      expect(api).toBe(fakeApi)
+      expect(calls).toEqual([{ theme: 'default' }])
+
+      await loadMermaid('light')
+      expect(calls).toHaveLength(1)
+
+      await loadMermaid('dark')
+      expect(calls).toEqual([{ theme: 'default' }, { theme: 'dark' }])
+    } finally {
+      resetMermaidLoaderForTest()
+      if (origNav) Object.defineProperty(globalThis, 'navigator', origNav)
+      else delete (globalThis as Record<string, unknown>).navigator
+      if (origWin) Object.defineProperty(globalThis, 'window', origWin)
+      else delete (globalThis as Record<string, unknown>).window
+    }
+  })
+
+  it('injects a pinned SRI script tag and clears failed loads for retry', async () => {
+    const origNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+    const origWin = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    const origDoc = Object.getOwnPropertyDescriptor(globalThis, 'document')
+    resetMermaidLoaderForTest()
+
+    try {
+      const fakeWin: { mermaid?: MermaidApi } = {}
+      const appended: Array<Record<string, unknown>> = []
+      const fakeDoc = {
+        createElement() {
+          const el: Record<string, unknown> = {
+            removed: false,
+            remove() {
+              el.removed = true
+            },
+          }
+          return el
+        },
+        head: {
+          appendChild(el: Record<string, unknown>) {
+            appended.push(el)
+            return el
+          },
+        },
+      }
+      Object.defineProperty(globalThis, 'navigator', { value: { onLine: true }, configurable: true })
+      Object.defineProperty(globalThis, 'window', { value: fakeWin, configurable: true })
+      Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true })
+
+      const first = loadMermaid('light')
+      expect(appended).toHaveLength(1)
+      expect(appended[0].src).toBe(MERMAID_CDN_URL)
+      expect(appended[0].integrity).toBe(MERMAID_CDN_INTEGRITY)
+      expect(appended[0].crossOrigin).toBe('anonymous')
+      ;(appended[0].onerror as () => void)()
+      await expect(first).rejects.toThrow(MermaidLoadError)
+      expect(appended[0].removed).toBe(true)
+
+      const fakeApi: MermaidApi = {
+        initialize() {},
+        async render() {
+          return { svg: '<svg></svg>' }
+        },
+      }
+      const second = loadMermaid('dark')
+      expect(appended).toHaveLength(2)
+      fakeWin.mermaid = fakeApi
+      ;(appended[1].onload as () => void)()
+      await expect(second).resolves.toBe(fakeApi)
+    } finally {
+      resetMermaidLoaderForTest()
+      if (origNav) Object.defineProperty(globalThis, 'navigator', origNav)
+      else delete (globalThis as Record<string, unknown>).navigator
+      if (origWin) Object.defineProperty(globalThis, 'window', origWin)
+      else delete (globalThis as Record<string, unknown>).window
+      if (origDoc) Object.defineProperty(globalThis, 'document', origDoc)
+      else delete (globalThis as Record<string, unknown>).document
+    }
   })
 })

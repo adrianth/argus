@@ -743,6 +743,9 @@ background-size: 14px 14px;
 .edge-labels.hovered {
   z-index: 2801;
 }
+.edge-labels.hovered .edge-label {
+  background: var(--panel);
+}
 .edge-labels.hover-details .edge-label {
   pointer-events: none;
 }
@@ -815,6 +818,7 @@ background-size: 14px 14px;
   display: block;
 }
 .edge-label.selected {
+  background: var(--panel);
   border-color: var(--accent);
   color: var(--accent);
 }

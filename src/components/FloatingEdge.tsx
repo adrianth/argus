@@ -8,7 +8,7 @@ import {
   type EdgeProps,
   type InternalNode,
 } from '@xyflow/react'
-import { useActions } from '../context'
+import { useActions, useEdgeLabelHover } from '../context'
 import { TypeIcon, UiIcon, typeClass } from '../icons'
 import type { Confidence, Interaction, Lifecycle } from '../model'
 import { ConfidenceBadge, LIFECYCLE_BADGE, LifecycleBadge, type ComponentData, type ContainerData } from './nodes'
@@ -304,6 +304,7 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
   const s = useInternalNode(source)
   const t = useInternalNode(target)
   const { selectEdge } = useActions()
+  const onEdgeLabelHover = useEdgeLabelHover()
 
   if (!s || !t || !data) return null
 
@@ -342,6 +343,10 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
           <div
             className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}${data.hovered ? ' hovered' : ''}${data.hoverDetails ? ' hover-details' : ''}${data.dimmed ? ' dimmed' : ''}`}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
+            onMouseEnter={() => {
+              if (!data.dimmed) onEdgeLabelHover(id, true)
+            }}
+            onMouseLeave={() => onEdgeLabelHover(id, false)}
           >
             {showLabel &&
               (items ?? [{ n: data.step, name: data.label, lifecycle: data.lifecycle, confidence: data.confidence }]).map((i) => {

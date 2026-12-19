@@ -92,18 +92,100 @@ function MarkdownView({ source }: { source: string }) {
   return <div className="markdown-view" dangerouslySetInnerHTML={{ __html: html }} />
 }
 
-let mermaidModule: Promise<typeof import('mermaid').default> | null = null
+export const MERMAID_CDN_URL = 'https://cdn.jsdelivr.net/npm/mermaid@12.4.0/dist/mermaid.min.js'
+export const MERMAID_CDN_INTEGRITY = 'sha384-n1jHfucCtiftsu9hl/KCcarRUTI3jLj33rYUj5vXdu3PkUfNVZh6p9TcXnwiHLv/'
+const MERMAID_LOAD_TIMEOUT_MS = 15_000
+
+export interface MermaidApi {
+  initialize(config: { startOnLoad: boolean; securityLevel: string; theme: string }): void
+  render(id: string, text: string): Promise<{ svg: string }>
+}
+
+export class MermaidLoadError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'MermaidLoadError'
+  }
+}
+
+declare global {
+  interface Window {
+    mermaid?: MermaidApi
+  }
+}
+
+let mermaidModule: Promise<MermaidApi> | null = null
 let initializedTheme: 'light' | 'dark' | null = null
 let counter = 0
 
-async function loadMermaid(theme: 'light' | 'dark') {
-  mermaidModule ??= import('mermaid').then((m) => m.default)
+function loadMermaidScript(): Promise<MermaidApi> {
+  const win = typeof window !== 'undefined' ? window : undefined
+  if (win?.mermaid) return Promise.resolve(win.mermaid)
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return Promise.reject(new MermaidLoadError('Offline — showing diagram source.'))
+  }
+  if (typeof document === 'undefined' || !document.head) {
+    return Promise.reject(new MermaidLoadError('Mermaid renderer unavailable — showing diagram source.'))
+  }
+
+  return new Promise<MermaidApi>((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = MERMAID_CDN_URL
+    script.async = true
+    script.crossOrigin = 'anonymous'
+    script.integrity = MERMAID_CDN_INTEGRITY
+
+    const fail = (message: string) => {
+      clearTimeout(timer)
+      script.onload = null
+      script.onerror = null
+      script.remove()
+      reject(new MermaidLoadError(message))
+    }
+
+    const timer = setTimeout(() => {
+      fail('Timed out loading Mermaid renderer — showing diagram source.')
+    }, MERMAID_LOAD_TIMEOUT_MS)
+
+    script.onload = () => {
+      clearTimeout(timer)
+      script.onload = null
+      script.onerror = null
+      const api = win?.mermaid
+      if (api) {
+        resolve(api)
+      } else {
+        script.remove()
+        reject(new MermaidLoadError('Mermaid renderer did not initialize — showing diagram source.'))
+      }
+    }
+
+    script.onerror = () => {
+      fail('Offline or unable to load Mermaid renderer — showing diagram source.')
+    }
+
+    document.head.appendChild(script)
+  })
+}
+
+export async function loadMermaid(theme: 'light' | 'dark'): Promise<MermaidApi> {
+  if (!mermaidModule) {
+    mermaidModule = loadMermaidScript().catch((err) => {
+      mermaidModule = null
+      throw err
+    })
+  }
   const mermaid = await mermaidModule
   if (initializedTheme !== theme) {
     mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: theme === 'dark' ? 'dark' : 'default' })
     initializedTheme = theme
   }
   return mermaid
+}
+
+export function resetMermaidLoaderForTest() {
+  mermaidModule = null
+  initializedTheme = null
 }
 
 const ZOOM_MIN = 0.25
@@ -172,7 +254,8 @@ function MermaidView({
       })
       .catch((e) => {
         if (cancelled) return
-        setError(e instanceof Error ? e.message : String(e))
+        const msg = e instanceof Error ? e.message : String(e)
+        setError(e instanceof MermaidLoadError ? msg : `Could not render diagram: ${msg.split('\n')[0]}`)
         onRenderStateRef.current?.({ ready: false, dims: null })
       })
     return () => {
@@ -189,7 +272,7 @@ function MermaidView({
   if (error) {
     return (
       <>
-        <div className="note warn">Could not render diagram: {error.split('\n')[0]}</div>
+        <div className="note warn">{error}</div>
         <pre className="code">{source}</pre>
       </>
     )

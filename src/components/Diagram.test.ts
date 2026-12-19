@@ -6,7 +6,10 @@ import {
   computeNodeZIndex,
   computeReadableFocusViewport,
   createFullscreenRecenterController,
+  edgeArrowSize,
+  edgeHoverDetailsMode,
   edgeLinkDirection,
+  edgeStrokeColor,
   filterNodeChangesForDrag,
   getConnectedNodeIds,
   getSelectedNodeState,
@@ -20,6 +23,7 @@ import {
   nodesAfterNodeClick,
   pinchViewport,
   selectionAfterNodeClick,
+  resolveEdgeHoverState,
   shouldAnimateLayoutTransition,
   viewportCenterInFlow,
   viewportKeepingCenter,
@@ -758,5 +762,76 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(selectedZ).toBeGreaterThan(linkedZ)
     expect(linkedZ).toBeGreaterThan(overContainerZ)
     expect(overContainerZ).toBeGreaterThan(defaultZ)
+  })
+
+  it('uses the selected arrow size for hovered connections', () => {
+    const defaultSize = edgeArrowSize({ selected: false, hovered: false })
+    const selectedSize = edgeArrowSize({ selected: true, hovered: false })
+    const hoveredSize = edgeArrowSize({ selected: false, hovered: true })
+    const bothSize = edgeArrowSize({ selected: true, hovered: true })
+
+    expect(hoveredSize).toBe(selectedSize)
+    expect(bothSize).toBe(selectedSize)
+    expect(selectedSize).not.toBe(defaultSize)
+  })
+})
+
+describe('edgeHoverDetailsMode', () => {
+  it('suppresses the connection info box when both connected nodes are in view and Shift is not pressed', () => {
+    expect(edgeHoverDetailsMode({ shiftKey: false, sourceVisible: true, targetVisible: true })).toBe('none')
+  })
+
+  it('schedules the connection info box when at least one connected node is out of view', () => {
+    expect(edgeHoverDetailsMode({ shiftKey: false, sourceVisible: false, targetVisible: true })).toBe('delayed')
+    expect(edgeHoverDetailsMode({ shiftKey: false, sourceVisible: true, targetVisible: false })).toBe('delayed')
+    expect(edgeHoverDetailsMode({ shiftKey: false, sourceVisible: false, targetVisible: false })).toBe('delayed')
+  })
+
+  it('shows the connection info box immediately when Shift is pressed regardless of node visibility', () => {
+    expect(edgeHoverDetailsMode({ shiftKey: true, sourceVisible: true, targetVisible: true })).toBe('immediate')
+    expect(edgeHoverDetailsMode({ shiftKey: true, sourceVisible: false, targetVisible: true })).toBe('immediate')
+  })
+})
+
+describe('resolveEdgeHoverState and edgeStrokeColor', () => {
+  it('highlights and elevates an unselected connection when hovering over its label without showing the info box', () => {
+    const state = resolveEdgeHoverState({
+      edgeId: 'e1',
+      dimmed: false,
+      hoveredEdge: null,
+      hoveredLabelEdgeId: 'e1',
+    })
+
+    expect(state).toEqual({ hovered: true, hoverDetails: false })
+    expect(edgeStrokeColor({ selected: false, hovered: state.hovered })).toBe('var(--text)')
+    expect(edgeStrokeColor({ selected: false, hovered: false })).toBe('var(--edge)')
+    expect(computeEdgeZIndex({ hovered: state.hovered, selected: false, overContainer: false })).toBeGreaterThan(
+      computeEdgeZIndex({ selected: true, overContainer: false }),
+    )
+    expect(edgeArrowSize({ selected: false, hovered: state.hovered })).toBe(
+      edgeArrowSize({ selected: true, hovered: false }),
+    )
+  })
+
+  it('does not hover a dimmed connection when its label is hovered', () => {
+    expect(
+      resolveEdgeHoverState({
+        edgeId: 'e1',
+        dimmed: true,
+        hoveredEdge: null,
+        hoveredLabelEdgeId: 'e1',
+      }),
+    ).toEqual({ hovered: false, hoverDetails: false })
+  })
+
+  it('shows the info box only when the connection line itself has showDetails active', () => {
+    expect(
+      resolveEdgeHoverState({
+        edgeId: 'e1',
+        dimmed: false,
+        hoveredEdge: { id: 'e1', showDetails: true },
+        hoveredLabelEdgeId: null,
+      }),
+    ).toEqual({ hovered: true, hoverDetails: true })
   })
 })
