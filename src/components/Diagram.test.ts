@@ -34,6 +34,7 @@ import {
   shouldAnimateLayoutTransition,
   shouldHideEdgeHoverCursor,
   viewportCenterInFlow,
+  viewportFittingBounds,
   viewportKeepingCenter,
   zoomViewportAtPoint,
   type FullscreenViewportStore,
@@ -220,6 +221,171 @@ describe('full screen viewport centering', () => {
       })
       resizeTo({ width: 1200, height: 900 })
       expect(viewport).toEqual(original)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('scales zoom to keep the visible diagram area across fullscreen aspect-ratio changes and restores on round-trip', () => {
+    vi.useFakeTimers()
+    try {
+      let size = { width: 800, height: 600 }
+      let viewport = { x: 100, y: 50, zoom: 1 }
+      const listeners = new Set<(s: typeof size, prev: typeof size) => void>()
+      const viewportStore: FullscreenViewportStore = {
+        getState: () => size,
+        subscribe: (fn) => {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        },
+      }
+      const resizeTo = (next: typeof size) => {
+        const prev = size
+        size = next
+        listeners.forEach((fn) => fn(size, prev))
+      }
+
+      const controller = createFullscreenRecenterController({
+        viewportStore,
+        getViewport: () => viewport,
+        setViewport: (next) => {
+          viewport = next
+        },
+      })
+
+      const original = { ...viewport }
+      const originalSize = { ...size }
+      const center = viewportCenterInFlow(viewport, size) // { x: 300, y: 250 }
+      const visibleLeftBefore = (0 - viewport.x) / viewport.zoom // -100
+      const visibleRightBefore = (size.width - viewport.x) / viewport.zoom // 700
+      const visibleTopBefore = (0 - viewport.y) / viewport.zoom // -50
+      const visibleBottomBefore = (size.height - viewport.y) / viewport.zoom // 550
+
+      // Enter fullscreen: 800x600 (4:3) -> 1920x1080 (16:9). Limiting ratio is 1080/600 = 1.8.
+      controller.onFullscreenChange(center, {
+        scaleFrom: { width: originalSize.width, height: originalSize.height, zoom: original.zoom },
+      })
+      resizeTo({ width: 1920, height: 1080 })
+
+      expect(viewport.zoom).toBeCloseTo(1.8, 6)
+      expect(viewportCenterInFlow(viewport, size).x).toBeCloseTo(center.x, 6)
+      expect(viewportCenterInFlow(viewport, size).y).toBeCloseTo(center.y, 6)
+      // Entire previous flow-space area remains visible inside the fullscreen viewport.
+      expect((0 - viewport.x) / viewport.zoom).toBeLessThanOrEqual(visibleLeftBefore + 1e-6)
+      expect((size.width - viewport.x) / viewport.zoom).toBeGreaterThanOrEqual(visibleRightBefore - 1e-6)
+      expect((0 - viewport.y) / viewport.zoom).toBeCloseTo(visibleTopBefore, 6)
+      expect((size.height - viewport.y) / viewport.zoom).toBeCloseTo(visibleBottomBefore, 6)
+
+      // Exit fullscreen without panning: exact restore returns to the original viewport.
+      controller.onFullscreenChange(center, {
+        scaleFrom: { width: originalSize.width, height: originalSize.height, zoom: original.zoom },
+        restore: { size: originalSize, viewport: original },
+      })
+      resizeTo({ width: 800, height: 600 })
+      expect(viewport).toEqual(original)
+
+      // If the user panned/zoomed in fullscreen, exiting scales down to keep the new fullscreen area visible across multi-step resizes.
+      size = { width: 1920, height: 1080 }
+      viewport = { x: -200, y: 120, zoom: 2 }
+      const fsCenter = viewportCenterInFlow(viewport, size)
+      const fsLeft = (0 - viewport.x) / viewport.zoom
+      const fsRight = (size.width - viewport.x) / viewport.zoom
+      const fsTop = (0 - viewport.y) / viewport.zoom
+      const fsBottom = (size.height - viewport.y) / viewport.zoom
+
+      controller.onFullscreenChange(fsCenter, {
+        scaleFrom: { width: 1920, height: 1080, zoom: 2 },
+      })
+      resizeTo({ width: 1920, height: 700 })
+      resizeTo({ width: 640, height: 700 })
+
+      // Limiting ratio is 640/1920 = 1/3 -> zoom = 2/3.
+      expect(viewport.zoom).toBeCloseTo(2 * (640 / 1920), 6)
+      expect(viewportCenterInFlow(viewport, size).x).toBeCloseTo(fsCenter.x, 6)
+      expect(viewportCenterInFlow(viewport, size).y).toBeCloseTo(fsCenter.y, 6)
+      expect((0 - viewport.x) / viewport.zoom).toBeCloseTo(fsLeft, 6)
+      expect((size.width - viewport.x) / viewport.zoom).toBeCloseTo(fsRight, 6)
+      expect((0 - viewport.y) / viewport.zoom).toBeLessThanOrEqual(fsTop + 1e-6)
+      expect((size.height - viewport.y) / viewport.zoom).toBeGreaterThanOrEqual(fsBottom - 1e-6)
+
+      // Clamps scaled zoom to [MIN_ZOOM, MAX_ZOOM].
+      size = { width: 400, height: 300 }
+      viewport = { x: 0, y: 0, zoom: MAX_ZOOM }
+      controller.onFullscreenChange(viewportCenterInFlow(viewport, size), {
+        scaleFrom: { width: 400, height: 300, zoom: MAX_ZOOM },
+      })
+      resizeTo({ width: 1920, height: 1080 })
+      expect(viewport.zoom).toBe(MAX_ZOOM)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('automatically fits view when going full screen would leave unused space around the full diagram, but keeps zoomed-in views', () => {
+    vi.useFakeTimers()
+    try {
+      let size = { width: 800, height: 600 }
+      const diagramBounds = { x: 0, y: 0, width: 2000, height: 600 }
+      // Non-fullscreen fitView on 800x600 is width-limited (~0.384), leaving vertical space above and below.
+      let viewport = viewportFittingBounds(diagramBounds, size)
+      const listeners = new Set<(s: typeof size, prev: typeof size) => void>()
+      const viewportStore: FullscreenViewportStore = {
+        getState: () => size,
+        subscribe: (fn) => {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        },
+      }
+      const resizeTo = (next: typeof size) => {
+        const prev = size
+        size = next
+        listeners.forEach((fn) => fn(size, prev))
+      }
+
+      const controller = createFullscreenRecenterController({
+        viewportStore,
+        getViewport: () => viewport,
+        setViewport: (next) => {
+          viewport = next
+        },
+      })
+
+      const original = { ...viewport }
+      const originalSize = { ...size }
+
+      // Entering 1920x1080 fullscreen: pure proportional scaling would give ~0.6912 with unused space on all sides,
+      // so it automatically snaps to fitView (~0.9216, centered on diagramBounds).
+      controller.onFullscreenChange(viewportCenterInFlow(viewport, size), {
+        scaleFrom: { width: size.width, height: size.height, zoom: viewport.zoom },
+        fitBounds: diagramBounds,
+      })
+      resizeTo({ width: 1920, height: 1080 })
+      const expectedFit = viewportFittingBounds(diagramBounds, size)
+      expect(viewport.zoom).toBeCloseTo(expectedFit.zoom, 6)
+      expect(viewport.x).toBeCloseTo(expectedFit.x, 6)
+      expect(viewport.y).toBeCloseTo(expectedFit.y, 6)
+
+      // Exiting fullscreen without moving still restores the exact original viewport.
+      controller.onFullscreenChange(viewportCenterInFlow(original, originalSize), {
+        scaleFrom: { width: originalSize.width, height: originalSize.height, zoom: original.zoom },
+        restore: { size: originalSize, viewport: original },
+        fitBounds: diagramBounds,
+      })
+      resizeTo(originalSize)
+      expect(viewport).toEqual(original)
+
+      // When zoomed in on a detail (zoom=1.5), entering fullscreen preserves the zoomed-in region instead of zooming out to fitView.
+      size = { width: 800, height: 600 }
+      viewport = { x: -300, y: -150, zoom: 1.5 }
+      const detailCenter = viewportCenterInFlow(viewport, size)
+      controller.onFullscreenChange(detailCenter, {
+        scaleFrom: { width: 800, height: 600, zoom: 1.5 },
+        fitBounds: diagramBounds,
+      })
+      resizeTo({ width: 1920, height: 1080 })
+      expect(viewport.zoom).toBeCloseTo(1.5 * 1.8, 6)
+      expect(viewportCenterInFlow(viewport, size).x).toBeCloseTo(detailCenter.x, 6)
+      expect(viewportCenterInFlow(viewport, size).y).toBeCloseTo(detailCenter.y, 6)
     } finally {
       vi.useRealTimers()
     }

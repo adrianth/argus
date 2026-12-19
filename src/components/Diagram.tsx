@@ -110,6 +110,25 @@ export function viewportKeepingCenter(center: { x: number; y: number }, size: { 
   }
 }
 
+const FIT_PADDING_RATIO = 0.02
+
+/** Returns the viewport that fits `bounds` centered inside `size` with screen-relative padding matching `FIT_PADDING`. */
+export function viewportFittingBounds(
+  bounds: { x: number; y: number; width: number; height: number },
+  size: { width: number; height: number },
+  {
+    paddingRatio = FIT_PADDING_RATIO,
+    minZoom = MIN_ZOOM,
+    maxZoom = MAX_ZOOM,
+  }: { paddingRatio?: number; minZoom?: number; maxZoom?: number } = {},
+): Viewport {
+  const availW = Math.max(1, size.width * (1 - paddingRatio * 2))
+  const availH = Math.max(1, size.height * (1 - paddingRatio * 2))
+  const fitZoom = Math.min(availW / Math.max(1, bounds.width), availH / Math.max(1, bounds.height))
+  const zoom = Math.min(maxZoom, Math.max(minZoom, fitZoom))
+  return viewportKeepingCenter({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }, size, zoom)
+}
+
 export interface FullscreenDocument {
   fullscreenElement?: Element | null
   webkitFullscreenElement?: Element | null
@@ -192,25 +211,38 @@ export function createFullscreenRecenterController({
   maxZoom?: number
 }) {
   let activeCenter: { x: number; y: number } | null = null
-  let activeScaleFrom: { height: number; zoom: number } | null = null
+  let activeScaleFrom: { width?: number; height: number; zoom: number } | null = null
   let activeRestore: { size: { width: number; height: number }; viewport: Viewport } | null = null
+  let activeFitBounds: { x: number; y: number; width: number; height: number } | null = null
   let unsubscribe: (() => void) | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let applying = false
 
+  const computeZoom = (size: { width: number; height: number }, currentZoom: number) => {
+    if (!activeScaleFrom || activeScaleFrom.height <= 0) return currentZoom
+    const scale =
+      activeScaleFrom.width !== undefined && activeScaleFrom.width > 0
+        ? Math.min(size.width / activeScaleFrom.width, size.height / activeScaleFrom.height)
+        : size.height / activeScaleFrom.height
+    return Math.min(maxZoom, Math.max(minZoom, activeScaleFrom.zoom * scale))
+  }
+
   const apply = (center: { x: number; y: number }, size: { width: number; height: number }) => {
     if (size.width <= 0 || size.height <= 0) return
     const current = getViewport()
-    const next =
-      activeRestore && size.width === activeRestore.size.width && size.height === activeRestore.size.height
-        ? activeRestore.viewport
-        : viewportKeepingCenter(
-            center,
-            size,
-            activeScaleFrom && activeScaleFrom.height > 0
-              ? Math.min(maxZoom, Math.max(minZoom, activeScaleFrom.zoom * (size.height / activeScaleFrom.height)))
-              : current.zoom,
-          )
+    let next: Viewport
+    if (activeRestore && size.width === activeRestore.size.width && size.height === activeRestore.size.height) {
+      next = activeRestore.viewport
+    } else {
+      const scaled = viewportKeepingCenter(center, size, computeZoom(size, current.zoom))
+      if (activeFitBounds && activeFitBounds.width > 0 && activeFitBounds.height > 0) {
+        const fitted = viewportFittingBounds(activeFitBounds, size, { minZoom, maxZoom })
+        // When the full diagram would still have unused space around it at the scaled zoom, snap to fit view.
+        next = scaled.zoom <= fitted.zoom + 1e-6 ? fitted : scaled
+      } else {
+        next = scaled
+      }
+    }
     if (
       Math.abs(current.x - next.x) < 1e-6 &&
       Math.abs(current.y - next.y) < 1e-6 &&
@@ -230,6 +262,7 @@ export function createFullscreenRecenterController({
     activeCenter = null
     activeScaleFrom = null
     activeRestore = null
+    activeFitBounds = null
     if (unsubscribe) {
       unsubscribe()
       unsubscribe = null
@@ -243,8 +276,9 @@ export function createFullscreenRecenterController({
   const onFullscreenChange = (
     center: { x: number; y: number } | null,
     options?: {
-      scaleFrom?: { height: number; zoom: number }
+      scaleFrom?: { width?: number; height: number; zoom: number }
       restore?: { size: { width: number; height: number }; viewport: Viewport }
+      fitBounds?: { x: number; y: number; width: number; height: number }
     },
   ) => {
     cancel()
@@ -252,6 +286,7 @@ export function createFullscreenRecenterController({
     activeCenter = center
     activeScaleFrom = options?.scaleFrom ?? null
     activeRestore = options?.restore ?? null
+    activeFitBounds = options?.fitBounds ?? null
     apply(center, viewportStore.getState())
     unsubscribe = viewportStore.subscribe((state, prevState) => {
       if (!activeCenter) return
@@ -1015,6 +1050,7 @@ export function Diagram({
   const applyFocus = useCallback(
     (req: FocusRequest) => {
       fullscreenRecenterRef.current?.cancel()
+      savedFullscreenViewRef.current = null
       focusFrameIdRef.current++
       if (req.onlyIfHidden && req.ids.every(isFullyVisible)) return
       const targetNodes = req.ids.map((id) => getInternalNode(id)).filter((n): n is NonNullable<typeof n> => n != null)
@@ -1462,15 +1498,68 @@ export function Diagram({
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(() => !!getFullscreenElement(document))
   const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false)
   const isFullscreen = isNativeFullscreen || isPseudoFullscreen
-  // The diagram point at the screen center. Saved on every move so it is still correct if full screen is exited with Esc.
-  const viewCenterRef = useRef<{ x: number; y: number } | null>(null)
+  // The visible diagram area (center, size, viewport). Saved on every move so it is still accurate if full screen is exited with Esc.
+  const viewSnapshotRef = useRef<{
+    center: { x: number; y: number }
+    size: { width: number; height: number }
+    viewport: Viewport
+  } | null>(null)
+  const savedFullscreenViewRef = useRef<{
+    size: { width: number; height: number }
+    viewport: Viewport
+  } | null>(null)
   const fullscreenRecenterRef = useRef<ReturnType<typeof createFullscreenRecenterController> | null>(null)
-  const captureViewCenter = useCallback(
+  const captureViewSnapshot = useCallback(
     (viewport: Viewport = getViewport()) => {
       const { width, height } = store.viewportStore.getState()
-      return width > 0 && height > 0 ? viewportCenterInFlow(viewport, { width, height }) : null
+      if (width <= 0 || height <= 0) return null
+      return {
+        center: viewportCenterInFlow(viewport, { width, height }),
+        size: { width, height },
+        viewport,
+      }
     },
     [getViewport, store],
+  )
+  const captureDiagramBounds = useCallback(() => {
+    const visible = getNodes().filter((n) => !n.hidden)
+    if (visible.length === 0) return undefined
+    const bounds = getNodesBounds(visible)
+    return bounds.width > 0 && bounds.height > 0 ? bounds : undefined
+  }, [getNodes, getNodesBounds])
+  const beginFullscreenTransition = useCallback(
+    (entering: boolean) => {
+      const controller = fullscreenRecenterRef.current
+      if (!controller) return
+      const fitBounds = captureDiagramBounds()
+      if (entering) {
+        const snapshot = viewSnapshotRef.current ?? captureViewSnapshot()
+        if (!snapshot) return
+        savedFullscreenViewRef.current = { size: snapshot.size, viewport: snapshot.viewport }
+        controller.onFullscreenChange(snapshot.center, {
+          scaleFrom: { width: snapshot.size.width, height: snapshot.size.height, zoom: snapshot.viewport.zoom },
+          fitBounds,
+        })
+        return
+      }
+      const saved = savedFullscreenViewRef.current
+      savedFullscreenViewRef.current = null
+      if (saved) {
+        controller.onFullscreenChange(viewportCenterInFlow(saved.viewport, saved.size), {
+          scaleFrom: { width: saved.size.width, height: saved.size.height, zoom: saved.viewport.zoom },
+          restore: saved,
+          fitBounds,
+        })
+        return
+      }
+      const snapshot = viewSnapshotRef.current ?? captureViewSnapshot()
+      if (!snapshot) return
+      controller.onFullscreenChange(snapshot.center, {
+        scaleFrom: { width: snapshot.size.width, height: snapshot.size.height, zoom: snapshot.viewport.zoom },
+        fitBounds,
+      })
+    },
+    [captureDiagramBounds, captureViewSnapshot],
   )
   useEffect(() => {
     const controller = createFullscreenRecenterController({
@@ -1483,7 +1572,7 @@ export function Diagram({
       const active = !!getFullscreenElement(document)
       setIsNativeFullscreen(active)
       if (active) setIsPseudoFullscreen(false)
-      controller.onFullscreenChange(viewCenterRef.current)
+      beginFullscreenTransition(active)
     }
     document.addEventListener('fullscreenchange', onChange)
     document.addEventListener('webkitfullscreenchange', onChange)
@@ -1493,7 +1582,7 @@ export function Diagram({
       controller.cancel()
       fullscreenRecenterRef.current = null
     }
-  }, [getViewport, setViewport, store])
+  }, [beginFullscreenTransition, getViewport, setViewport, store])
   useEffect(() => {
     if (!isPseudoFullscreen) {
       delete document.documentElement.dataset.diagramFullscreen
@@ -1510,13 +1599,13 @@ export function Diagram({
       if (e.defaultPrevented || e.key !== 'Escape') return
       if (isEditableTarget(e.target as HTMLElement | null)) return
       e.preventDefault()
-      viewCenterRef.current = captureViewCenter()
+      viewSnapshotRef.current = captureViewSnapshot()
       setIsPseudoFullscreen(false)
-      fullscreenRecenterRef.current?.onFullscreenChange(viewCenterRef.current)
+      beginFullscreenTransition(false)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isPseudoFullscreen, captureViewCenter])
+  }, [isPseudoFullscreen, captureViewSnapshot, beginFullscreenTransition])
   const prevToolbarInLayoutRef = useRef(toolbarInLayout)
   const savedToolbarViewRef = useRef<{
     toolbarInLayout: boolean
@@ -1530,7 +1619,7 @@ export function Diagram({
     // Capture the flow center and baseline height/zoom before ResizeObserver updates viewportStore.
     const size = store.viewportStore.getState()
     const viewport = getViewport()
-    const center = size.width > 0 && size.height > 0 ? viewportCenterInFlow(viewport, size) : viewCenterRef.current
+    const center = size.width > 0 && size.height > 0 ? viewportCenterInFlow(viewport, size) : viewSnapshotRef.current?.center ?? null
     const saved = savedToolbarViewRef.current
     const restore = saved && saved.toolbarInLayout === toolbarInLayout ? { size: saved.size, viewport: saved.viewport } : undefined
     savedToolbarViewRef.current =
@@ -1538,7 +1627,9 @@ export function Diagram({
         ? { toolbarInLayout: prevToolbarInLayout, size: { width: size.width, height: size.height }, viewport }
         : null
     if (center) {
-      viewCenterRef.current = center
+      if (size.width > 0 && size.height > 0) {
+        viewSnapshotRef.current = { center, size: { width: size.width, height: size.height }, viewport }
+      }
       fullscreenRecenterRef.current?.onFullscreenChange(center, {
         scaleFrom: size.height > 0 ? { height: size.height, zoom: viewport.zoom } : undefined,
         restore,
@@ -1546,25 +1637,26 @@ export function Diagram({
     }
   }, [toolbarInLayout, getViewport, store])
   const toggleFullscreen = useCallback(() => {
-    viewCenterRef.current = captureViewCenter()
+    viewSnapshotRef.current = captureViewSnapshot()
     if (getFullscreenElement(document)) {
       void exitNativeFullscreen(document)
       return
     }
     if (isPseudoFullscreen) {
       setIsPseudoFullscreen(false)
-      fullscreenRecenterRef.current?.onFullscreenChange(viewCenterRef.current)
+      beginFullscreenTransition(false)
       return
     }
     void requestNativeFullscreen(document, document.documentElement).then((entered) => {
       if (entered) return
       setIsPseudoFullscreen(true)
-      fullscreenRecenterRef.current?.onFullscreenChange(viewCenterRef.current)
+      beginFullscreenTransition(true)
     })
-  }, [captureViewCenter, isPseudoFullscreen])
+  }, [captureViewSnapshot, beginFullscreenTransition, isPseudoFullscreen])
 
   const handleFitView = useCallback(() => {
     fullscreenRecenterRef.current?.cancel()
+    savedFullscreenViewRef.current = null
     void fitView({ duration: 300, padding: FIT_PADDING })
   }, [fitView])
 
@@ -1791,17 +1883,19 @@ export function Diagram({
           if (event || !fullscreenRecenterRef.current?.isApplying()) {
             fullscreenRecenterRef.current?.cancel()
             savedToolbarViewRef.current = null
+            savedFullscreenViewRef.current = null
           }
         }}
         onMove={(event, viewport) => {
           if (event || !fullscreenRecenterRef.current?.isApplying()) {
             fullscreenRecenterRef.current?.cancel()
             savedToolbarViewRef.current = null
+            savedFullscreenViewRef.current = null
           }
-          viewCenterRef.current = captureViewCenter(viewport)
+          viewSnapshotRef.current = captureViewSnapshot(viewport)
         }}
         onMoveEnd={(_, viewport) => {
-          viewCenterRef.current = captureViewCenter(viewport)
+          viewSnapshotRef.current = captureViewSnapshot(viewport)
         }}
         panOnScroll
         panOnScrollSpeed={1}
