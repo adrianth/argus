@@ -746,7 +746,7 @@ background-size: 14px 14px;
 .edge-labels.hovered .edge-label {
   background: var(--panel);
 }
-.edge-labels.hover-details .edge-label {
+.edge-labels.hover-relocated .edge-label {
   pointer-events: none;
 }
 .edge-labels.dimmed {

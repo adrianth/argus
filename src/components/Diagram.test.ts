@@ -23,8 +23,9 @@ import {
   MIN_ZOOM,
   nodesAfterNodeClick,
   pinchViewport,
-  selectionAfterNodeClick,
+  resolveEdgeHoverPoint,
   resolveEdgeHoverState,
+  selectionAfterNodeClick,
   shouldAnimateLayoutTransition,
   viewportCenterInFlow,
   viewportKeepingCenter,
@@ -795,12 +796,11 @@ describe('edgeHoverDetailsMode', () => {
 })
 
 describe('resolveEdgeHoverState and edgeStrokeColor', () => {
-  it('highlights and elevates an unselected connection when hovering over its label without showing the info box', () => {
+  it('highlights and elevates an unselected connection when hovered before details are shown', () => {
     const state = resolveEdgeHoverState({
       edgeId: 'e1',
       dimmed: false,
-      hoveredEdge: null,
-      hoveredLabelEdgeId: 'e1',
+      hoveredEdge: { id: 'e1', showDetails: false },
     })
 
     expect(state).toEqual({ hovered: true, hoverDetails: false })
@@ -814,26 +814,62 @@ describe('resolveEdgeHoverState and edgeStrokeColor', () => {
     )
   })
 
-  it('does not hover a dimmed connection when its label is hovered', () => {
+  it('does not hover or show details for a dimmed connection', () => {
     expect(
       resolveEdgeHoverState({
         edgeId: 'e1',
         dimmed: true,
-        hoveredEdge: null,
-        hoveredLabelEdgeId: 'e1',
+        hoveredEdge: { id: 'e1', showDetails: true },
       }),
     ).toEqual({ hovered: false, hoverDetails: false })
   })
 
-  it('shows the info box only when the connection line itself has showDetails active', () => {
+  it('shows the info box when the hovered connection has showDetails active', () => {
     expect(
       resolveEdgeHoverState({
         edgeId: 'e1',
         dimmed: false,
         hoveredEdge: { id: 'e1', showDetails: true },
-        hoveredLabelEdgeId: null,
       }),
     ).toEqual({ hovered: true, hoverDetails: true })
+  })
+})
+
+describe('resolveEdgeHoverPoint', () => {
+  const point = { x: 120, y: 80 }
+
+  it('relocates the label to the pointer only when hovering the line and the default label is out of view', () => {
+    expect(
+      resolveEdgeHoverPoint({
+        hoverDetails: true,
+        hoveredEdge: { origin: 'line', point },
+        labelInView: false,
+      }),
+    ).toEqual(point)
+    expect(
+      resolveEdgeHoverPoint({
+        hoverDetails: true,
+        hoveredEdge: { origin: 'line', point },
+        labelInView: true,
+      }),
+    ).toBeUndefined()
+  })
+
+  it('never relocates the label when hovering the label itself', () => {
+    expect(
+      resolveEdgeHoverPoint({
+        hoverDetails: true,
+        hoveredEdge: { origin: 'label', point },
+        labelInView: false,
+      }),
+    ).toBeUndefined()
+    expect(
+      resolveEdgeHoverPoint({
+        hoverDetails: true,
+        hoveredEdge: { origin: 'label', point },
+        labelInView: true,
+      }),
+    ).toBeUndefined()
   })
 })
 

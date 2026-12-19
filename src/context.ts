@@ -14,6 +14,15 @@ export const ActionsContext = createContext<Actions>({
 
 export const useActions = () => useContext(ActionsContext)
 
-export const EdgeLabelHoverContext = createContext<(edgeId: string, hovered: boolean) => void>(() => {})
+export interface EdgeLabelHoverInfo {
+  source: string
+  target: string
+  clientPoint: { x: number; y: number }
+  shiftKey: boolean
+}
+
+export const EdgeLabelHoverContext = createContext<
+  (edgeId: string, hovered: boolean, info?: EdgeLabelHoverInfo) => void
+>(() => {})
 
 export const useEdgeLabelHover = () => useContext(EdgeLabelHoverContext)

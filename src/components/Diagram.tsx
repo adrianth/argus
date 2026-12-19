@@ -27,7 +27,7 @@ import {
   type HistoryCommand,
   type NodeGeometryMap,
 } from '../history'
-import { EdgeLabelHoverContext, type Selection } from '../context'
+import { EdgeLabelHoverContext, type EdgeLabelHoverInfo, type Selection } from '../context'
 import { isEditableTarget } from '../clipboard'
 import { ComponentNode, ContainerNode, type ComponentData, type ContainerData } from './nodes'
 import { FloatingEdge, isEdgeLabelInView, rectOf, type EdgeLinkDirection, type FloatingEdgeData } from './FloatingEdge'
@@ -462,7 +462,9 @@ const SELECTED_ARROW_SIZE = 12
 type FlowNode = Node<ComponentData | ContainerData>
 type FlowEdge = Edge<FloatingEdgeData>
 
-/** Determines how the connection info box should appear when hovering over a connection line. */
+export type EdgeHoverOrigin = 'line' | 'label'
+
+/** Determines how the connection info box should appear when hovering over a connection line or label. */
 export function edgeHoverDetailsMode(options: {
   shiftKey: boolean
   sourceVisible: boolean
@@ -478,15 +480,24 @@ export function resolveEdgeHoverState(options: {
   edgeId: string
   dimmed: boolean
   hoveredEdge: { id: string; showDetails: boolean } | null
-  hoveredLabelEdgeId: string | null
 }): { hovered: boolean; hoverDetails: boolean } {
   if (options.dimmed) return { hovered: false, hoverDetails: false }
-  const lineHovered = options.hoveredEdge?.id === options.edgeId
-  const labelHovered = options.hoveredLabelEdgeId === options.edgeId
+  const isHovered = options.hoveredEdge?.id === options.edgeId
   return {
-    hovered: lineHovered || labelHovered,
-    hoverDetails: lineHovered && !!options.hoveredEdge?.showDetails,
+    hovered: isHovered,
+    hoverDetails: isHovered && !!options.hoveredEdge?.showDetails,
   }
+}
+
+/** Returns the pointer location to relocate the edge label to when hovering a line whose label is out of view. */
+export function resolveEdgeHoverPoint(options: {
+  hoverDetails: boolean
+  hoveredEdge: { origin: EdgeHoverOrigin; point: { x: number; y: number } } | null
+  labelInView: boolean
+}): { x: number; y: number } | undefined {
+  if (!options.hoverDetails || !options.hoveredEdge) return undefined
+  if (options.hoveredEdge.origin !== 'line' || options.labelInView) return undefined
+  return options.hoveredEdge.point
 }
 
 /** Computes the stroke and arrow color for a connection from its link, selection, and hover state. */
@@ -1183,15 +1194,14 @@ export function Diagram({
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
   const [hoveredEdge, setHoveredEdge] = useState<{
     id: string
+    origin: EdgeHoverOrigin
     point: { x: number; y: number }
     clientPoint: { x: number; y: number }
     showDetails: boolean
     hideCursor: boolean
   } | null>(null)
-  const [hoveredLabelEdgeId, setHoveredLabelEdgeId] = useState<string | null>(null)
-  const handleEdgeLabelHover = useCallback((id: string, hovered: boolean) => {
-    setHoveredLabelEdgeId((curr) => (hovered ? id : curr === id ? null : curr))
-  }, [])
+  const hoveredEdgeRef = useRef(hoveredEdge)
+  hoveredEdgeRef.current = hoveredEdge
   const hoverDetailsTimerRef = useRef<number | null>(null)
   const clearHoverDetailsTimer = useCallback(() => {
     if (hoverDetailsTimerRef.current !== null) {
@@ -1205,7 +1215,12 @@ export function Diagram({
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key !== 'Shift') return
       clearHoverDetailsTimer()
-      setHoveredEdge((curr) => (curr && !curr.showDetails ? { ...curr, showDetails: true, hideCursor: true } : curr))
+      setHoveredEdge((curr) => {
+        if (!curr || curr.showDetails) return curr
+        const updated = { ...curr, showDetails: true, hideCursor: curr.origin === 'line' }
+        hoveredEdgeRef.current = updated
+        return updated
+      })
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -1214,25 +1229,59 @@ export function Diagram({
     (
       id: string,
       hovered: boolean,
+      origin: EdgeHoverOrigin,
       clientPoint?: { x: number; y: number },
       detailsMode: 'immediate' | 'delayed' | 'none' = 'none',
     ) => {
-      clearHoverDetailsTimer()
       if (!hovered) {
-        setHoveredEdge((curr) => (curr?.id === id ? null : curr))
+        const curr = hoveredEdgeRef.current
+        if (!curr || curr.id !== id || curr.origin !== origin) return
+        clearHoverDetailsTimer()
+        hoveredEdgeRef.current = null
+        setHoveredEdge(null)
         return
       }
+      clearHoverDetailsTimer()
       const cp = clientPoint ?? { x: 0, y: 0 }
       const point = clientPoint ? screenToFlowPosition(clientPoint) : { x: 0, y: 0 }
       const immediate = detailsMode === 'immediate'
-      setHoveredEdge({ id, point, clientPoint: cp, showDetails: immediate, hideCursor: immediate })
+      const next = {
+        id,
+        origin,
+        point,
+        clientPoint: cp,
+        showDetails: immediate,
+        hideCursor: immediate && origin === 'line',
+      }
+      hoveredEdgeRef.current = next
+      setHoveredEdge(next)
       if (detailsMode !== 'delayed') return
       hoverDetailsTimerRef.current = window.setTimeout(() => {
         hoverDetailsTimerRef.current = null
-        setHoveredEdge((curr) => (curr?.id === id ? { ...curr, showDetails: true, hideCursor: true } : curr))
+        setHoveredEdge((curr) => {
+          if (!curr || curr.id !== id || curr.origin !== origin) return curr
+          const updated = { ...curr, showDetails: true, hideCursor: curr.origin === 'line' }
+          hoveredEdgeRef.current = updated
+          return updated
+        })
       }, EDGE_HOVER_DETAILS_DELAY_MS)
     },
     [clearHoverDetailsTimer, screenToFlowPosition],
+  )
+  const handleEdgeLabelHover = useCallback(
+    (id: string, hovered: boolean, info?: EdgeLabelHoverInfo) => {
+      if (!hovered || !info) {
+        handleEdgeHover(id, false, 'label')
+        return
+      }
+      const detailsMode = edgeHoverDetailsMode({
+        shiftKey: info.shiftKey,
+        sourceVisible: isFullyVisible(info.source),
+        targetVisible: isFullyVisible(info.target),
+      })
+      handleEdgeHover(id, true, 'label', info.clientPoint, detailsMode)
+    },
+    [handleEdgeHover, isFullyVisible],
   )
 
   const entityIdOf = (n: FlowNode) => (n.type === 'component' ? ((n.data as ComponentData).componentId ?? n.id) : n.id)
@@ -1282,19 +1331,16 @@ export function Diagram({
         edgeId: e.id,
         dimmed,
         hoveredEdge,
-        hoveredLabelEdgeId,
       })
-      let hoverPoint: { x: number; y: number } | undefined
-      if (hoverDetails && hoveredEdge) {
-        const sNode = getInternalNode(e.source)
-        const tNode = getInternalNode(e.target)
-        const labelInView =
-          sNode &&
-          tNode &&
-          e.data &&
-          isEdgeLabelInView(rectOf(sNode), rectOf(tNode), e.data, getViewport(), store.viewportStore.getState())
-        if (!labelInView) hoverPoint = hoveredEdge.point
-      }
+      const sNode = hoverDetails && hoveredEdge?.origin === 'line' ? getInternalNode(e.source) : undefined
+      const tNode = hoverDetails && hoveredEdge?.origin === 'line' ? getInternalNode(e.target) : undefined
+      const labelInView = !!(
+        sNode &&
+        tNode &&
+        e.data &&
+        isEdgeLabelInView(rectOf(sNode), rectOf(tNode), e.data, getViewport(), store.viewportStore.getState())
+      )
+      const hoverPoint = resolveEdgeHoverPoint({ hoverDetails, hoveredEdge, labelInView })
       // The arrow is a React Flow marker with its own color and size, so it must follow the selection and hover state alongside the line.
       const size = edgeArrowSize({ selected, hovered })
       const color = edgeStrokeColor({ linkDirection, selected, hovered })
@@ -1313,7 +1359,7 @@ export function Diagram({
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
-  }, [edges, nodes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredEdge, hoveredLabelEdgeId, flow, stepIndex, showLifecycleBadges, showConfidenceBadges, getInternalNode, getViewport, store])
+  }, [edges, nodes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredEdge, flow, stepIndex, showLifecycleBadges, showConfidenceBadges, getInternalNode, getViewport, store])
 
   const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement)
   // The diagram point at the screen center. Saved on every move so it is still correct if full screen is exited with Esc.
@@ -1495,18 +1541,30 @@ export function Diagram({
             hoveredEdge.hideCursor &&
             (ev.clientX !== hoveredEdge.clientPoint.x || ev.clientY !== hoveredEdge.clientPoint.y)
           ) {
-            setHoveredEdge((curr) => (curr && curr.hideCursor ? { ...curr, hideCursor: false } : curr))
+            setHoveredEdge((curr) => {
+              if (!curr || !curr.hideCursor) return curr
+              const updated = { ...curr, hideCursor: false }
+              hoveredEdgeRef.current = updated
+              return updated
+            })
           }
           return
         }
         const clientPoint = { x: ev.clientX, y: ev.clientY }
         const point = screenToFlowPosition(clientPoint)
         if (ev.shiftKey) clearHoverDetailsTimer()
-        setHoveredEdge((curr) =>
-          curr && !curr.showDetails
-            ? { ...curr, point, clientPoint, showDetails: ev.shiftKey, hideCursor: ev.shiftKey }
-            : curr,
-        )
+        setHoveredEdge((curr) => {
+          if (!curr || curr.showDetails) return curr
+          const updated = {
+            ...curr,
+            point,
+            clientPoint,
+            showDetails: ev.shiftKey,
+            hideCursor: ev.shiftKey && curr.origin === 'line',
+          }
+          hoveredEdgeRef.current = updated
+          return updated
+        })
       }}
       onPointerDownCapture={(e) => {
         if ((e.target as HTMLElement | null)?.closest('.react-flow__node')) {
@@ -1548,12 +1606,12 @@ export function Diagram({
               sourceVisible: isFullyVisible(e.source),
               targetVisible: isFullyVisible(e.target),
             })
-            handleEdgeHover(e.id, true, { x: ev.clientX, y: ev.clientY }, detailsMode)
+            handleEdgeHover(e.id, true, 'line', { x: ev.clientX, y: ev.clientY }, detailsMode)
           }
         }}
         onEdgeMouseLeave={(ev, e) => {
           if ((ev.target as Element | null)?.closest?.('.edge-labels')) return
-          handleEdgeHover(e.id, false)
+          handleEdgeHover(e.id, false, 'line')
         }}
         onNodeClick={(ev, n) => {
           fullscreenRecenterRef.current?.cancel()

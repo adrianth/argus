@@ -360,10 +360,17 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
       {(showLabel || data.hoverDetails) && (
         <EdgeLabelRenderer>
           <div
-            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}${data.hovered ? ' hovered' : ''}${data.hoverDetails ? ' hover-details' : ''}${data.dimmed ? ' dimmed' : ''}`}
+            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}${data.hovered ? ' hovered' : ''}${data.hoverDetails ? ' hover-details' : ''}${data.hoverDetails && data.hoverPoint ? ' hover-relocated' : ''}${data.dimmed ? ' dimmed' : ''}`}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
-            onMouseEnter={() => {
-              if (!data.dimmed) onEdgeLabelHover(id, true)
+            onMouseEnter={(ev) => {
+              if (!data.dimmed) {
+                onEdgeLabelHover(id, true, {
+                  source,
+                  target,
+                  clientPoint: { x: ev.clientX, y: ev.clientY },
+                  shiftKey: ev.shiftKey,
+                })
+              }
             }}
             onMouseLeave={() => onEdgeLabelHover(id, false)}
           >
