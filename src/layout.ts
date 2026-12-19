@@ -39,7 +39,6 @@ function snapUpToGrid(value: number, grid = GRID_SIZE): number {
 
 const TITLE_LINE_HEIGHT = 24
 const TITLE_FONT = '600 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
-const BADGE_FONT = '12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
 // Keeps a title that barely fits on one line from wrapping because of font rounding.
 const TITLE_FIT_SLACK = 8
 
@@ -55,47 +54,95 @@ function textWidth(text: string, font: string): number {
   return measureCtx.measureText(text).width
 }
 
-/** Top padding that clears a container header: one title line, or two when the title wraps at this width. */
-export function containerTopPadding(label: string, width: number, memberCount: number): number {
+/** Top padding that clears an expanded container header: one title line, or two when the title wraps at this width. */
+export function containerTopPadding(
+  label: string,
+  width: number,
+  memberCount: number,
+  measure: (text: string, font: string) => number = textWidth,
+): number {
   const chevron = memberCount > 0 ? 32 : 0 // 24px button and 8px gap
-  const badge = textWidth(String(memberCount), BADGE_FONT) + 14 // 7px padding on each side
-  // Header is a flex row of [chevron] title [badge]: minus borders, header padding, and the gap before the badge.
-  const available = width - 3 - 24 - chevron - 8 - badge
-  const oneLine = textWidth(label, TITLE_FONT) <= available - TITLE_FIT_SLACK
+  // Header is a flex row of [chevron] title (expanded containers omit the member-count badge):
+  // subtract horizontal borders (3px) and header padding (24px).
+  const available = width - 3 - 24 - chevron
+  const oneLine = measure(label, TITLE_FONT) <= available - TITLE_FIT_SLACK
   return snapUpToGrid(CONTAINER_PADDING.top + (oneLine ? 0 : TITLE_LINE_HEIGHT))
 }
 
 const elk = new ELK()
 
-// Leaf containers are arranged top-down so their contents stay compact; parent containers that hold
-// child groups alternate direction by depth (RIGHT at even depths, DOWN at odd) to avoid tall 1-column towers.
-const INNER_DOWN = optionsFor('layered-down')
-const INNER_RIGHT = optionsFor('layered-right')
+interface LayeredSpacing {
+  nodeNode: number
+  nodeNodeBetweenLayers: number
+  edgeNode: number
+  edgeNodeBetweenLayers: number
+  componentComponent: number
+}
 
-function optionsFor(kind: LayoutKind): Record<string, string> {
+function layeredOptions(direction: 'DOWN' | 'RIGHT', s: LayeredSpacing): Record<string, string> {
+  return {
+    'elk.algorithm': 'layered',
+    'elk.direction': direction,
+    'elk.spacing.nodeNode': String(s.nodeNode),
+    'elk.spacing.edgeNode': String(s.edgeNode),
+    'elk.spacing.edgeEdge': '0',
+    'elk.layered.spacing.nodeNodeBetweenLayers': String(s.nodeNodeBetweenLayers),
+    'elk.layered.spacing.edgeNodeBetweenLayers': String(s.edgeNodeBetweenLayers),
+    'elk.layered.spacing.edgeEdgeBetweenLayers': '0',
+    'elk.spacing.componentComponent': String(s.componentComponent),
+    'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
+  }
+}
+
+function lerpInt(a: number, b: number, t: number): number {
+  return Math.round(a + (b - a) * t)
+}
+
+function innerLayeredOptions(direction: 'DOWN' | 'RIGHT', t: number): Record<string, string> {
+  // Leaf containers in large non-layered diagrams stay compact so outer stress/force/tree layouts don't bloat;
+  // small graphs / focused flows get extra breathing room so edge & step labels don't collide.
+  return layeredOptions(direction, {
+    nodeNode: lerpInt(25, direction === 'DOWN' ? 90 : 75, t),
+    nodeNodeBetweenLayers: lerpInt(50, direction === 'DOWN' ? 105 : 150, t),
+    edgeNode: lerpInt(10, 25, t),
+    edgeNodeBetweenLayers: lerpInt(10, 25, t),
+    componentComponent: lerpInt(30, 75, t),
+  })
+}
+
+function smallGraphFactor(leafCount: number): number {
+  return Math.max(0, Math.min(1, (18 - leafCount) / 12))
+}
+
+function optionsFor(kind: LayoutKind, leafCount = 18): Record<string, string> {
+  const t = smallGraphFactor(leafCount)
   switch (kind) {
     case 'layered-down':
-    case 'layered-right':
-      return {
-        'elk.algorithm': 'layered',
-        'elk.direction': kind === 'layered-down' ? 'DOWN' : 'RIGHT',
-        'elk.spacing.nodeNode': '25',
-        'elk.spacing.edgeNode': '10',
-        'elk.spacing.edgeEdge': '0',
-        'elk.layered.spacing.nodeNodeBetweenLayers': '50',
-        'elk.layered.spacing.edgeNodeBetweenLayers': '10',
-        'elk.layered.spacing.edgeEdgeBetweenLayers': '0',
-        'elk.spacing.componentComponent': '30',
-        'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
-      }
+    case 'layered-right': {
+      const down = kind === 'layered-down'
+      return layeredOptions(down ? 'DOWN' : 'RIGHT', {
+        nodeNode: lerpInt(45, down ? 90 : 75, t),
+        nodeNodeBetweenLayers: lerpInt(down ? 75 : 105, down ? 105 : 150, t),
+        edgeNode: lerpInt(15, 25, t),
+        edgeNodeBetweenLayers: lerpInt(15, 25, t),
+        componentComponent: lerpInt(45, 75, t),
+      })
+    }
     case 'force':
       return { 'elk.algorithm': 'force', 'elk.spacing.nodeNode': '40', 'elk.force.iterations': '600', 'elk.force.repulsion': '7' }
     case 'stress':
       return { 'elk.algorithm': 'stress', 'elk.stress.desiredEdgeLength': '300', 'elk.spacing.nodeNode': '80' }
     case 'radial':
-      return { 'elk.algorithm': 'radial', 'elk.spacing.nodeNode': '25', 'elk.radial.radius': '80' }
+      return {
+        'elk.algorithm': 'radial',
+        'elk.spacing.nodeNode': String(lerpInt(35, 75, t)),
+        'elk.radial.radius': String(lerpInt(100, 200, t)),
+      }
     case 'mrtree':
-      return { 'elk.algorithm': 'mrtree', 'elk.spacing.nodeNode': '60' }
+      return {
+        'elk.algorithm': 'mrtree',
+        'elk.spacing.nodeNode': String(lerpInt(60, 105, t)),
+      }
   }
 }
 
@@ -107,14 +154,19 @@ function buildElkGraph(nodes: GNode[], edges: GEdge[], kind: LayoutKind, tops: M
     list.push(n)
     childrenOf.set(n.parentId, list)
   }
-  const opts = optionsFor(kind)
+  const leafCount = nodes.filter((n) => n.kind === 'component' || n.collapsed).length
+  const t = smallGraphFactor(leafCount)
+  const opts = optionsFor(kind, leafCount)
+  const innerDown = innerLayeredOptions('DOWN', t)
+  const innerRight = innerLayeredOptions('RIGHT', t)
   const layered = kind === 'layered-down' || kind === 'layered-right'
 
   const build = (n: GNode): ElkNode => {
     const kids = childrenOf.get(n.id)
     if (n.kind === 'group' && !n.collapsed) {
       const hasChildGroups = kids?.some((k) => k.kind === 'group') ?? false
-      const innerOpts = hasChildGroups && (n.depth ?? 0) % 2 === 0 ? INNER_RIGHT : INNER_DOWN
+      // Parent containers alternate direction by depth (RIGHT at even depths, DOWN at odd) to avoid 1-column towers.
+      const innerOpts = hasChildGroups && (n.depth ?? 0) % 2 === 0 ? innerRight : innerDown
       return {
         id: n.id,
         layoutOptions: {

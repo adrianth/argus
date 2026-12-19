@@ -6,6 +6,7 @@ import {
   computeNodeZIndex,
   computeReadableFocusViewport,
   createFullscreenRecenterController,
+  diagramShortcutAction,
   edgeArrowSize,
   edgeHoverDetailsMode,
   edgeLinkDirection,
@@ -833,5 +834,23 @@ describe('resolveEdgeHoverState and edgeStrokeColor', () => {
         hoveredLabelEdgeId: null,
       }),
     ).toEqual({ hovered: true, hoverDetails: true })
+  })
+})
+
+describe('diagramShortcutAction', () => {
+  it('maps F to fullscreen and Shift+F to fitView regardless of letter case', () => {
+    expect(diagramShortcutAction({ key: 'f', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe('fullscreen')
+    expect(diagramShortcutAction({ key: 'F', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe('fullscreen')
+    expect(diagramShortcutAction({ key: 'F', metaKey: false, ctrlKey: false, shiftKey: true, altKey: false })).toBe('fitView')
+    expect(diagramShortcutAction({ key: 'f', metaKey: false, ctrlKey: false, shiftKey: true, altKey: false })).toBe('fitView')
+  })
+
+  it('ignores modified shortcuts, repeated keydowns, and unrelated keys', () => {
+    expect(diagramShortcutAction({ key: 'f', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
+    expect(diagramShortcutAction({ key: 'f', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false })).toBeNull()
+    expect(diagramShortcutAction({ key: 'f', metaKey: false, ctrlKey: false, shiftKey: false, altKey: true })).toBeNull()
+    expect(diagramShortcutAction({ key: 'F', metaKey: true, ctrlKey: false, shiftKey: true, altKey: false })).toBeNull()
+    expect(diagramShortcutAction({ key: 'f', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, repeat: true })).toBeNull()
+    expect(diagramShortcutAction({ key: 'g', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
   })
 })

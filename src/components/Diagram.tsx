@@ -28,6 +28,7 @@ import {
   type NodeGeometryMap,
 } from '../history'
 import { EdgeLabelHoverContext, type Selection } from '../context'
+import { isEditableTarget } from '../clipboard'
 import { ComponentNode, ContainerNode, type ComponentData, type ContainerData } from './nodes'
 import { FloatingEdge, isEdgeLabelInView, rectOf, type EdgeLinkDirection, type FloatingEdgeData } from './FloatingEdge'
 import { UiIcon } from '../icons'
@@ -663,6 +664,20 @@ export function computeEdgeZIndex({
 /** Computes the arrow marker size for a connection based on its selected and hovered state. */
 export function edgeArrowSize({ selected, hovered = false }: { selected: boolean; hovered?: boolean }): number {
   return selected || hovered ? SELECTED_ARROW_SIZE : ARROW_SIZE
+}
+
+/** Maps plain F / Shift+F key events to diagram viewport actions. */
+export function diagramShortcutAction(e: {
+  key: string
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  repeat?: boolean
+}): 'fullscreen' | 'fitView' | null {
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return null
+  if (e.key.toLowerCase() !== 'f') return null
+  return e.shiftKey ? 'fitView' : 'fullscreen'
 }
 
 export function Diagram({
@@ -1357,11 +1372,30 @@ export function Diagram({
       })
     }
   }, [toolbarInLayout, getViewport, store])
-  const toggleFullscreen = () => {
+  const toggleFullscreen = useCallback(() => {
     viewCenterRef.current = captureViewCenter()
     if (document.fullscreenElement) void document.exitFullscreen()
     else void document.documentElement.requestFullscreen()
-  }
+  }, [captureViewCenter])
+
+  const handleFitView = useCallback(() => {
+    fullscreenRecenterRef.current?.cancel()
+    void fitView({ duration: 300, padding: FIT_PADDING })
+  }, [fitView])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
+      const action = diagramShortcutAction(e)
+      if (!action) return
+      if (isEditableTarget(e.target as HTMLElement | null)) return
+      e.preventDefault()
+      if (action === 'fullscreen') toggleFullscreen()
+      else handleFitView()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [toggleFullscreen, handleFitView])
 
   const diagramRef = useRef<HTMLDivElement>(null)
   const savePng = async () => {
@@ -1616,11 +1650,8 @@ export function Diagram({
         {showControls && (
           <Controls showInteractive={false} showFitView={false} showZoom={false}>
             <ControlButton
-              onClick={() => {
-                fullscreenRecenterRef.current?.cancel()
-                void fitView({ duration: 300, padding: FIT_PADDING })
-              }}
-              title="Fit view"
+              onClick={handleFitView}
+              title="Fit view (Shift+F)"
               aria-label="Fit view"
             >
               <UiIcon name="scan" size={19} />
@@ -1669,7 +1700,7 @@ export function Diagram({
             </ControlButton>
             <ControlButton
               onClick={toggleFullscreen}
-              title={isFullscreen ? 'Exit full screen' : 'Full screen'}
+              title={isFullscreen ? 'Exit full screen (F)' : 'Full screen (F)'}
               aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
             >
               <UiIcon name={isFullscreen ? 'minimize' : 'maximize'} size={19} />

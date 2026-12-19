@@ -63,6 +63,16 @@ describe('computeLayout grid alignment', () => {
     expect(containerTopPadding('Very Long Container Title That Wraps', 100, 10) % GRID_SIZE).toBe(0)
   })
 
+  it('does not reserve badge width when measuring expanded container titles', () => {
+    // At width 226 with a chevron (memberCount > 0), available title width is 226 - 3 - 24 - 32 = 167px (159px with slack).
+    // A 145px title fits on one line now that expanded containers omit the member-count badge.
+    expect(containerTopPadding('Online Data Services', 226, 1, () => 145)).toBe(CONTAINER_PADDING.top)
+    // A title exceeding the available width minus slack still reserves two lines, snapped up to the grid.
+    expect(containerTopPadding('Online Data Services Extended', 226, 1, () => 165)).toBe(75)
+    // Without a chevron (memberCount = 0), available width increases by 32px to 199px (191px with slack).
+    expect(containerTopPadding('Empty Container Title', 226, 0, () => 185)).toBe(CONTAINER_PADDING.top)
+  })
+
   it('lays out cyclic and disconnected graphs in radial without falling back to layered', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const nodes: GNode[] = [
@@ -104,5 +114,67 @@ describe('computeLayout grid alignment', () => {
         expect(overlaps).toBe(false)
       }
     }
+  })
+
+  it('gives small graphs generous spacing between layers and sibling nodes in layered layouts', async () => {
+    const nodes: GNode[] = [
+      { id: 'group', kind: 'group', label: 'Media Processing', memberCount: 4, depth: 0 },
+      { id: 'api', kind: 'component', parentId: 'group' },
+      { id: 'queue', kind: 'component', parentId: 'group' },
+      { id: 'worker-a', kind: 'component', parentId: 'group' },
+      { id: 'worker-b', kind: 'component', parentId: 'group' },
+    ]
+    const edges: GEdge[] = [
+      { id: 'e1', source: 'api', target: 'queue', connectionIds: ['c1'] },
+      { id: 'e2', source: 'queue', target: 'worker-a', connectionIds: ['c2'] },
+      { id: 'e3', source: 'queue', target: 'worker-b', connectionIds: ['c3'] },
+    ]
+
+    const down = await computeLayout(nodes, edges, 'layered-down')
+    const queueDown = down.get('queue')!
+    const aDown = down.get('worker-a')!
+    const bDown = down.get('worker-b')!
+    const verticalGap = Math.min(aDown.y, bDown.y) - (queueDown.y + queueDown.height)
+    const horizontalGap = Math.max(aDown.x, bDown.x) - (Math.min(aDown.x, bDown.x) + aDown.width)
+    expect(verticalGap).toBeGreaterThanOrEqual(90)
+    expect(horizontalGap).toBeGreaterThanOrEqual(75)
+
+    const right = await computeLayout(nodes, edges, 'layered-right')
+    const queueRight = right.get('queue')!
+    const aRight = right.get('worker-a')!
+    const bRight = right.get('worker-b')!
+    const layerGapX = Math.min(aRight.x, bRight.x) - (queueRight.x + queueRight.width)
+    const siblingGapY = Math.max(aRight.y, bRight.y) - (Math.min(aRight.y, bRight.y) + aRight.height)
+    expect(layerGapX).toBeGreaterThanOrEqual(135)
+    expect(siblingGapY).toBeGreaterThanOrEqual(60)
+  })
+
+  it('gives small graphs generous spacing in radial and mrtree layouts', async () => {
+    const nodes: GNode[] = [
+      { id: 'api', kind: 'component' },
+      { id: 'queue', kind: 'component' },
+      { id: 'worker-a', kind: 'component' },
+      { id: 'worker-b', kind: 'component' },
+    ]
+    const edges: GEdge[] = [
+      { id: 'e1', source: 'api', target: 'queue', connectionIds: ['c1'] },
+      { id: 'e2', source: 'queue', target: 'worker-a', connectionIds: ['c2'] },
+      { id: 'e3', source: 'queue', target: 'worker-b', connectionIds: ['c3'] },
+    ]
+
+    const tree = await computeLayout(nodes, edges, 'mrtree')
+    const queueTree = tree.get('queue')!
+    const aTree = tree.get('worker-a')!
+    const bTree = tree.get('worker-b')!
+    const treeGapY = Math.min(aTree.y, bTree.y) - (queueTree.y + queueTree.height)
+    const treeGapX = Math.max(aTree.x, bTree.x) - (Math.min(aTree.x, bTree.x) + aTree.width)
+    expect(treeGapY).toBeGreaterThanOrEqual(90)
+    expect(treeGapX).toBeGreaterThanOrEqual(90)
+
+    const rad = await computeLayout(nodes, edges, 'radial')
+    const queueRad = rad.get('queue')!
+    const aRad = rad.get('worker-a')!
+    const dist = Math.hypot(aRad.x - queueRad.x, aRad.y - queueRad.y)
+    expect(dist).toBeGreaterThanOrEqual(180)
   })
 })
