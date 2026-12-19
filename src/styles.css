@@ -115,6 +115,18 @@ button.primary {
 .app--bordered {
   border: 1px solid var(--border);
 }
+:root[data-diagram-fullscreen] .app {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: var(--bg);
+}
+:root[data-diagram-fullscreen] .app--bordered {
+  border: none;
+}
+:root[data-diagram-fullscreen] .toolbar-host {
+  display: none;
+}
 .toolbar-host {
   flex: none;
 }
@@ -868,7 +880,9 @@ background-size: 14px 14px;
   transition: transform 0.4s ease;
 }
 .diagram.hide-cursor,
-.diagram.hide-cursor * {
+.diagram.hide-cursor *,
+.diagram.hide-cursor *::before,
+.diagram.hide-cursor *::after {
   cursor: none !important;
 }
 

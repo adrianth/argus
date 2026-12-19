@@ -30,7 +30,7 @@ import {
 import { EdgeLabelHoverContext, type EdgeLabelHoverInfo, type Selection } from '../context'
 import { isEditableTarget } from '../clipboard'
 import { ComponentNode, ContainerNode, type ComponentData, type ContainerData } from './nodes'
-import { FloatingEdge, isEdgeLabelInView, rectOf, type EdgeLinkDirection, type FloatingEdgeData } from './FloatingEdge'
+import { FloatingEdge, isPointInEdgeLabelBox, rectOf, type EdgeLinkDirection, type FloatingEdgeData } from './FloatingEdge'
 import { UiIcon } from '../icons'
 
 const SHOW_GRID_KEY = 'argus.showGrid'
@@ -108,6 +108,59 @@ export function viewportKeepingCenter(center: { x: number; y: number }, size: { 
     y: size.height / 2 - center.y * zoom,
     zoom,
   }
+}
+
+export interface FullscreenDocument {
+  fullscreenElement?: Element | null
+  webkitFullscreenElement?: Element | null
+  fullscreenEnabled?: boolean
+  webkitFullscreenEnabled?: boolean
+  exitFullscreen?: () => Promise<void> | void
+  webkitExitFullscreen?: () => Promise<void> | void
+}
+
+export interface FullscreenElement {
+  requestFullscreen?: () => Promise<void> | void
+  webkitRequestFullscreen?: () => Promise<void> | void
+}
+
+export function getFullscreenElement(doc: FullscreenDocument): Element | null {
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null
+}
+
+export function isNativeFullscreenSupported(doc: FullscreenDocument, el: FullscreenElement): boolean {
+  if (typeof el.requestFullscreen === 'function') return doc.fullscreenEnabled !== false
+  if (typeof el.webkitRequestFullscreen === 'function') return doc.webkitFullscreenEnabled !== false
+  return false
+}
+
+export async function requestNativeFullscreen(doc: FullscreenDocument, el: FullscreenElement): Promise<boolean> {
+  if (!isNativeFullscreenSupported(doc, el)) return false
+  const fn = typeof el.requestFullscreen === 'function' ? el.requestFullscreen : el.webkitRequestFullscreen
+  if (!fn) return false
+  try {
+    const result = fn.call(el)
+    if (result && typeof (result as Promise<void>).then === 'function') await result
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function exitNativeFullscreen(doc: FullscreenDocument): Promise<boolean> {
+  try {
+    if (doc.fullscreenElement && typeof doc.exitFullscreen === 'function') {
+      await doc.exitFullscreen()
+      return true
+    }
+    if (doc.webkitFullscreenElement && typeof doc.webkitExitFullscreen === 'function') {
+      await doc.webkitExitFullscreen()
+      return true
+    }
+  } catch {
+    return false
+  }
+  return false
 }
 
 export interface FullscreenViewportStore {
@@ -464,6 +517,48 @@ type FlowEdge = Edge<FloatingEdgeData>
 
 export type EdgeHoverOrigin = 'line' | 'label'
 
+export interface HoveredEdgeState {
+  id: string
+  origin: EdgeHoverOrigin
+  point: { x: number; y: number }
+  clientPoint: { x: number; y: number }
+  showDetails: boolean
+  hideCursor: boolean
+}
+
+/** Updates hovered-edge state on pointer movement, keeping the cursor hidden while Shift is held. */
+export function advanceEdgeHoverOnMove(
+  curr: HoveredEdgeState,
+  move: { clientPoint: { x: number; y: number }; point: { x: number; y: number }; shiftKey: boolean },
+): HoveredEdgeState {
+  if (curr.showDetails) {
+    if (move.shiftKey) {
+      if (
+        curr.hideCursor &&
+        move.clientPoint.x === curr.clientPoint.x &&
+        move.clientPoint.y === curr.clientPoint.y
+      ) {
+        return curr
+      }
+      return { ...curr, clientPoint: move.clientPoint, hideCursor: true }
+    }
+    if (
+      curr.hideCursor &&
+      (move.clientPoint.x !== curr.clientPoint.x || move.clientPoint.y !== curr.clientPoint.y)
+    ) {
+      return { ...curr, hideCursor: false }
+    }
+    return curr
+  }
+  return {
+    ...curr,
+    point: move.point,
+    clientPoint: move.clientPoint,
+    showDetails: move.shiftKey,
+    hideCursor: move.shiftKey,
+  }
+}
+
 /** Determines how the connection info box should appear when hovering over a connection line or label. */
 export function edgeHoverDetailsMode(options: {
   shiftKey: boolean
@@ -489,15 +584,24 @@ export function resolveEdgeHoverState(options: {
   }
 }
 
-/** Returns the pointer location to relocate the edge label to when hovering a line whose label is out of view. */
+/** Returns the pointer location to relocate the edge label to when hovering a line outside the label's bounding box. */
 export function resolveEdgeHoverPoint(options: {
   hoverDetails: boolean
   hoveredEdge: { origin: EdgeHoverOrigin; point: { x: number; y: number } } | null
-  labelInView: boolean
+  pointInLabelBox: boolean
 }): { x: number; y: number } | undefined {
   if (!options.hoverDetails || !options.hoveredEdge) return undefined
-  if (options.hoveredEdge.origin !== 'line' || options.labelInView) return undefined
+  if (options.hoveredEdge.origin !== 'line' || options.pointInLabelBox) return undefined
   return options.hoveredEdge.point
+}
+
+/** Returns true when the mouse cursor should be hidden because it is positioned over the hovered edge label. */
+export function shouldHideEdgeHoverCursor(options: {
+  hoveredEdge: { origin: EdgeHoverOrigin; showDetails: boolean; hideCursor: boolean } | null
+  hasRelocatedLabel: boolean
+}): boolean {
+  if (!options.hoveredEdge?.showDetails || !options.hoveredEdge.hideCursor) return false
+  return options.hoveredEdge.origin === 'label' || options.hasRelocatedLabel
 }
 
 /** Computes the stroke and arrow color for a connection from its link, selection, and hover state. */
@@ -1192,14 +1296,7 @@ export function Diagram({
   )
 
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
-  const [hoveredEdge, setHoveredEdge] = useState<{
-    id: string
-    origin: EdgeHoverOrigin
-    point: { x: number; y: number }
-    clientPoint: { x: number; y: number }
-    showDetails: boolean
-    hideCursor: boolean
-  } | null>(null)
+  const [hoveredEdge, setHoveredEdge] = useState<HoveredEdgeState | null>(null)
   const hoveredEdgeRef = useRef(hoveredEdge)
   hoveredEdgeRef.current = hoveredEdge
   const hoverDetailsTimerRef = useRef<number | null>(null)
@@ -1211,13 +1308,13 @@ export function Diagram({
   }, [])
   useEffect(() => clearHoverDetailsTimer, [clearHoverDetailsTimer])
   useEffect(() => {
-    if (!hoveredEdge || hoveredEdge.showDetails) return
+    if (!hoveredEdge || (hoveredEdge.showDetails && hoveredEdge.hideCursor)) return
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key !== 'Shift') return
       clearHoverDetailsTimer()
       setHoveredEdge((curr) => {
-        if (!curr || curr.showDetails) return curr
-        const updated = { ...curr, showDetails: true, hideCursor: curr.origin === 'line' }
+        if (!curr || (curr.showDetails && curr.hideCursor)) return curr
+        const updated = { ...curr, showDetails: true, hideCursor: true }
         hoveredEdgeRef.current = updated
         return updated
       })
@@ -1251,7 +1348,7 @@ export function Diagram({
         point,
         clientPoint: cp,
         showDetails: immediate,
-        hideCursor: immediate && origin === 'line',
+        hideCursor: immediate,
       }
       hoveredEdgeRef.current = next
       setHoveredEdge(next)
@@ -1260,7 +1357,7 @@ export function Diagram({
         hoverDetailsTimerRef.current = null
         setHoveredEdge((curr) => {
           if (!curr || curr.id !== id || curr.origin !== origin) return curr
-          const updated = { ...curr, showDetails: true, hideCursor: curr.origin === 'line' }
+          const updated = { ...curr, showDetails: true, hideCursor: true }
           hoveredEdgeRef.current = updated
           return updated
         })
@@ -1334,13 +1431,14 @@ export function Diagram({
       })
       const sNode = hoverDetails && hoveredEdge?.origin === 'line' ? getInternalNode(e.source) : undefined
       const tNode = hoverDetails && hoveredEdge?.origin === 'line' ? getInternalNode(e.target) : undefined
-      const labelInView = !!(
+      const pointInLabelBox = !!(
         sNode &&
         tNode &&
         e.data &&
-        isEdgeLabelInView(rectOf(sNode), rectOf(tNode), e.data, getViewport(), store.viewportStore.getState())
+        hoveredEdge &&
+        isPointInEdgeLabelBox(rectOf(sNode), rectOf(tNode), e.data, hoveredEdge.point)
       )
-      const hoverPoint = resolveEdgeHoverPoint({ hoverDetails, hoveredEdge, labelInView })
+      const hoverPoint = resolveEdgeHoverPoint({ hoverDetails, hoveredEdge, pointInLabelBox })
       // The arrow is a React Flow marker with its own color and size, so it must follow the selection and hover state alongside the line.
       const size = edgeArrowSize({ selected, hovered })
       const color = edgeStrokeColor({ linkDirection, selected, hovered })
@@ -1361,7 +1459,9 @@ export function Diagram({
     })
   }, [edges, nodes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredEdge, flow, stepIndex, showLifecycleBadges, showConfidenceBadges, getInternalNode, getViewport, store])
 
-  const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement)
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(() => !!getFullscreenElement(document))
+  const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false)
+  const isFullscreen = isNativeFullscreen || isPseudoFullscreen
   // The diagram point at the screen center. Saved on every move so it is still correct if full screen is exited with Esc.
   const viewCenterRef = useRef<{ x: number; y: number } | null>(null)
   const fullscreenRecenterRef = useRef<ReturnType<typeof createFullscreenRecenterController> | null>(null)
@@ -1380,16 +1480,43 @@ export function Diagram({
     })
     fullscreenRecenterRef.current = controller
     const onChange = () => {
-      setIsFullscreen(!!document.fullscreenElement)
+      const active = !!getFullscreenElement(document)
+      setIsNativeFullscreen(active)
+      if (active) setIsPseudoFullscreen(false)
       controller.onFullscreenChange(viewCenterRef.current)
     }
     document.addEventListener('fullscreenchange', onChange)
+    document.addEventListener('webkitfullscreenchange', onChange)
     return () => {
       document.removeEventListener('fullscreenchange', onChange)
+      document.removeEventListener('webkitfullscreenchange', onChange)
       controller.cancel()
       fullscreenRecenterRef.current = null
     }
   }, [getViewport, setViewport, store])
+  useEffect(() => {
+    if (!isPseudoFullscreen) {
+      delete document.documentElement.dataset.diagramFullscreen
+      return
+    }
+    document.documentElement.dataset.diagramFullscreen = 'true'
+    return () => {
+      delete document.documentElement.dataset.diagramFullscreen
+    }
+  }, [isPseudoFullscreen])
+  useEffect(() => {
+    if (!isPseudoFullscreen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== 'Escape') return
+      if (isEditableTarget(e.target as HTMLElement | null)) return
+      e.preventDefault()
+      viewCenterRef.current = captureViewCenter()
+      setIsPseudoFullscreen(false)
+      fullscreenRecenterRef.current?.onFullscreenChange(viewCenterRef.current)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isPseudoFullscreen, captureViewCenter])
   const prevToolbarInLayoutRef = useRef(toolbarInLayout)
   const savedToolbarViewRef = useRef<{
     toolbarInLayout: boolean
@@ -1420,9 +1547,21 @@ export function Diagram({
   }, [toolbarInLayout, getViewport, store])
   const toggleFullscreen = useCallback(() => {
     viewCenterRef.current = captureViewCenter()
-    if (document.fullscreenElement) void document.exitFullscreen()
-    else void document.documentElement.requestFullscreen()
-  }, [captureViewCenter])
+    if (getFullscreenElement(document)) {
+      void exitNativeFullscreen(document)
+      return
+    }
+    if (isPseudoFullscreen) {
+      setIsPseudoFullscreen(false)
+      fullscreenRecenterRef.current?.onFullscreenChange(viewCenterRef.current)
+      return
+    }
+    void requestNativeFullscreen(document, document.documentElement).then((entered) => {
+      if (entered) return
+      setIsPseudoFullscreen(true)
+      fullscreenRecenterRef.current?.onFullscreenChange(viewCenterRef.current)
+    })
+  }, [captureViewCenter, isPseudoFullscreen])
 
   const handleFitView = useCallback(() => {
     fullscreenRecenterRef.current?.cancel()
@@ -1530,39 +1669,45 @@ export function Diagram({
     [setNodes, onRecordCommand],
   )
 
+  const hideEdgeHoverCursor = useMemo(
+    () =>
+      shouldHideEdgeHoverCursor({
+        hoveredEdge,
+        hasRelocatedLabel: !!hoveredEdge && renderEdges.some((e) => e.id === hoveredEdge.id && !!e.data?.hoverPoint),
+      }),
+    [hoveredEdge, renderEdges],
+  )
+
   return (
     <div
       ref={diagramRef}
-      className={`diagram${animate ? ' animate' : ''}${hoveredEdge?.showDetails && hoveredEdge.hideCursor ? ' hide-cursor' : ''}`}
+      className={`diagram${animate ? ' animate' : ''}${hideEdgeHoverCursor ? ' hide-cursor' : ''}`}
       onMouseMove={(ev) => {
         if (!hoveredEdge) return
+        if (ev.shiftKey) clearHoverDetailsTimer()
+        const clientPoint = { x: ev.clientX, y: ev.clientY }
         if (hoveredEdge.showDetails) {
-          if (
-            hoveredEdge.hideCursor &&
-            (ev.clientX !== hoveredEdge.clientPoint.x || ev.clientY !== hoveredEdge.clientPoint.y)
-          ) {
-            setHoveredEdge((curr) => {
-              if (!curr || !curr.hideCursor) return curr
-              const updated = { ...curr, hideCursor: false }
-              hoveredEdgeRef.current = updated
-              return updated
+          setHoveredEdge((curr) => {
+            if (!curr) return curr
+            const updated = advanceEdgeHoverOnMove(curr, {
+              clientPoint,
+              point: curr.point,
+              shiftKey: ev.shiftKey,
             })
-          }
+            if (updated !== curr) hoveredEdgeRef.current = updated
+            return updated
+          })
           return
         }
-        const clientPoint = { x: ev.clientX, y: ev.clientY }
         const point = screenToFlowPosition(clientPoint)
-        if (ev.shiftKey) clearHoverDetailsTimer()
         setHoveredEdge((curr) => {
-          if (!curr || curr.showDetails) return curr
-          const updated = {
-            ...curr,
-            point,
+          if (!curr) return curr
+          const updated = advanceEdgeHoverOnMove(curr, {
             clientPoint,
-            showDetails: ev.shiftKey,
-            hideCursor: ev.shiftKey && curr.origin === 'line',
-          }
-          hoveredEdgeRef.current = updated
+            point,
+            shiftKey: ev.shiftKey,
+          })
+          if (updated !== curr) hoveredEdgeRef.current = updated
           return updated
         })
       }}

@@ -1,6 +1,7 @@
 import { NodeChangeset } from '@xyflow/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  advanceEdgeHoverOnMove,
   attachViewportGestures,
   computeEdgeZIndex,
   computeNodeZIndex,
@@ -11,22 +12,27 @@ import {
   edgeHoverDetailsMode,
   edgeLinkDirection,
   edgeStrokeColor,
+  exitNativeFullscreen,
   filterNodeChangesForDrag,
   getConnectedNodeIds,
+  getFullscreenElement,
   getSelectedNodeState,
   isEdgeDimmedBySelection,
   isEdgeSelected,
   isIosPlatform,
   isMacPlatform,
+  isNativeFullscreenSupported,
   isZoomWheelModifier,
   MAX_ZOOM,
   MIN_ZOOM,
   nodesAfterNodeClick,
   pinchViewport,
+  requestNativeFullscreen,
   resolveEdgeHoverPoint,
   resolveEdgeHoverState,
   selectionAfterNodeClick,
   shouldAnimateLayoutTransition,
+  shouldHideEdgeHoverCursor,
   viewportCenterInFlow,
   viewportKeepingCenter,
   zoomViewportAtPoint,
@@ -838,19 +844,19 @@ describe('resolveEdgeHoverState and edgeStrokeColor', () => {
 describe('resolveEdgeHoverPoint', () => {
   const point = { x: 120, y: 80 }
 
-  it('relocates the label to the pointer only when hovering the line and the default label is out of view', () => {
+  it('relocates the label to the pointer only when hovering the line outside the label bounding box', () => {
     expect(
       resolveEdgeHoverPoint({
         hoverDetails: true,
         hoveredEdge: { origin: 'line', point },
-        labelInView: false,
+        pointInLabelBox: false,
       }),
     ).toEqual(point)
     expect(
       resolveEdgeHoverPoint({
         hoverDetails: true,
         hoveredEdge: { origin: 'line', point },
-        labelInView: true,
+        pointInLabelBox: true,
       }),
     ).toBeUndefined()
   })
@@ -860,16 +866,108 @@ describe('resolveEdgeHoverPoint', () => {
       resolveEdgeHoverPoint({
         hoverDetails: true,
         hoveredEdge: { origin: 'label', point },
-        labelInView: false,
+        pointInLabelBox: false,
       }),
     ).toBeUndefined()
     expect(
       resolveEdgeHoverPoint({
         hoverDetails: true,
         hoveredEdge: { origin: 'label', point },
-        labelInView: true,
+        pointInLabelBox: true,
       }),
     ).toBeUndefined()
+  })
+})
+
+describe('advanceEdgeHoverOnMove', () => {
+  const baseLineHover = {
+    id: 'e1',
+    origin: 'line' as const,
+    point: { x: 100, y: 100 },
+    clientPoint: { x: 200, y: 200 },
+    showDetails: true,
+    hideCursor: true,
+  }
+
+  it('keeps the cursor hidden while moving over a connection line with Shift pressed', () => {
+    const next = advanceEdgeHoverOnMove(baseLineHover, {
+      clientPoint: { x: 205, y: 202 },
+      point: { x: 105, y: 102 },
+      shiftKey: true,
+    })
+
+    expect(next.showDetails).toBe(true)
+    expect(next.hideCursor).toBe(true)
+    expect(next.clientPoint).toEqual({ x: 205, y: 202 })
+  })
+
+  it('re-hides the cursor when Shift is pressed during movement after the cursor was shown', () => {
+    const next = advanceEdgeHoverOnMove(
+      { ...baseLineHover, hideCursor: false },
+      { clientPoint: { x: 205, y: 202 }, point: { x: 105, y: 102 }, shiftKey: true },
+    )
+
+    expect(next.hideCursor).toBe(true)
+  })
+
+  it('reveals the cursor when moving without Shift after details are shown', () => {
+    const next = advanceEdgeHoverOnMove(baseLineHover, {
+      clientPoint: { x: 205, y: 202 },
+      point: { x: 105, y: 102 },
+      shiftKey: false,
+    })
+
+    expect(next.hideCursor).toBe(false)
+  })
+
+  it('keeps the cursor hidden when hovering a connection label with Shift pressed', () => {
+    const next = advanceEdgeHoverOnMove(
+      { ...baseLineHover, origin: 'label', hideCursor: false },
+      { clientPoint: { x: 205, y: 202 }, point: { x: 105, y: 102 }, shiftKey: true },
+    )
+
+    expect(next.hideCursor).toBe(true)
+  })
+})
+
+describe('shouldHideEdgeHoverCursor', () => {
+  it('hides the cursor when hovering a relocated label on the line', () => {
+    expect(
+      shouldHideEdgeHoverCursor({
+        hoveredEdge: { origin: 'line', showDetails: true, hideCursor: true },
+        hasRelocatedLabel: true,
+      }),
+    ).toBe(true)
+    expect(
+      shouldHideEdgeHoverCursor({
+        hoveredEdge: { origin: 'line', showDetails: true, hideCursor: true },
+        hasRelocatedLabel: false,
+      }),
+    ).toBe(false)
+  })
+
+  it('hides the cursor when hovering the connection label at its original position', () => {
+    expect(
+      shouldHideEdgeHoverCursor({
+        hoveredEdge: { origin: 'label', showDetails: true, hideCursor: true },
+        hasRelocatedLabel: false,
+      }),
+    ).toBe(true)
+  })
+
+  it('does not hide the cursor when details are not shown or hideCursor is false', () => {
+    expect(
+      shouldHideEdgeHoverCursor({
+        hoveredEdge: { origin: 'label', showDetails: true, hideCursor: false },
+        hasRelocatedLabel: false,
+      }),
+    ).toBe(false)
+    expect(
+      shouldHideEdgeHoverCursor({
+        hoveredEdge: { origin: 'line', showDetails: false, hideCursor: true },
+        hasRelocatedLabel: true,
+      }),
+    ).toBe(false)
   })
 })
 
@@ -888,5 +986,61 @@ describe('diagramShortcutAction', () => {
     expect(diagramShortcutAction({ key: 'F', metaKey: true, ctrlKey: false, shiftKey: true, altKey: false })).toBeNull()
     expect(diagramShortcutAction({ key: 'f', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, repeat: true })).toBeNull()
     expect(diagramShortcutAction({ key: 'g', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
+  })
+})
+
+describe('native fullscreen helpers', () => {
+  it('reads standard and webkit fullscreen elements', () => {
+    const el = {} as Element
+    expect(getFullscreenElement({})).toBeNull()
+    expect(getFullscreenElement({ fullscreenElement: el })).toBe(el)
+    expect(getFullscreenElement({ webkitFullscreenElement: el })).toBe(el)
+  })
+
+  it('detects support across standard, webkit, and unsupported mobile/iOS environments', () => {
+    expect(isNativeFullscreenSupported({ fullscreenEnabled: false }, {})).toBe(false)
+    expect(isNativeFullscreenSupported({ fullscreenEnabled: false }, { requestFullscreen: async () => {} })).toBe(false)
+    expect(isNativeFullscreenSupported({ fullscreenEnabled: true }, { requestFullscreen: async () => {} })).toBe(true)
+    expect(isNativeFullscreenSupported({ webkitFullscreenEnabled: true }, { webkitRequestFullscreen: () => {} })).toBe(true)
+    expect(isNativeFullscreenSupported({ webkitFullscreenEnabled: false }, { webkitRequestFullscreen: () => {} })).toBe(false)
+  })
+
+  it('returns false without throwing when native fullscreen is unsupported or rejects', async () => {
+    expect(await requestNativeFullscreen({ fullscreenEnabled: false }, {})).toBe(false)
+    expect(
+      await requestNativeFullscreen(
+        { fullscreenEnabled: true },
+        { requestFullscreen: async () => { throw new Error('NotAllowedError') } },
+      ),
+    ).toBe(false)
+
+    const standardReq = vi.fn(async () => {})
+    expect(await requestNativeFullscreen({ fullscreenEnabled: true }, { requestFullscreen: standardReq })).toBe(true)
+    expect(standardReq).toHaveBeenCalledOnce()
+
+    const webkitReq = vi.fn(() => {})
+    expect(await requestNativeFullscreen({}, { webkitRequestFullscreen: webkitReq })).toBe(true)
+    expect(webkitReq).toHaveBeenCalledOnce()
+  })
+
+  it('exits standard or webkit fullscreen and handles errors safely', async () => {
+    const el = {} as Element
+    const exit = vi.fn(async () => {})
+    expect(await exitNativeFullscreen({ fullscreenElement: el, exitFullscreen: exit })).toBe(true)
+    expect(exit).toHaveBeenCalledOnce()
+
+    const webkitExit = vi.fn(() => {})
+    expect(await exitNativeFullscreen({ webkitFullscreenElement: el, webkitExitFullscreen: webkitExit })).toBe(true)
+    expect(webkitExit).toHaveBeenCalledOnce()
+
+    expect(
+      await exitNativeFullscreen({
+        fullscreenElement: el,
+        exitFullscreen: async () => {
+          throw new Error('failed')
+        },
+      }),
+    ).toBe(false)
+    expect(await exitNativeFullscreen({})).toBe(false)
   })
 })

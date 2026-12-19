@@ -286,6 +286,22 @@ export function endpointSummary(node: { type?: string; data?: Record<string, unk
   return { kind: 'component', name: data.label, componentType: data.type }
 }
 
+/** Returns true when `point` (in flow coordinates) falls inside the edge's default label bounding box. */
+export function isPointInEdgeLabelBox(
+  sr: Rect,
+  tr: Rect,
+  data: FloatingEdgeData,
+  point: { x: number; y: number },
+): boolean {
+  if (!hasVisibleEdgeLabel(data)) return false
+  const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, data.hasReverse)
+  const [lx, ly] = edgeLabelPosition(sr, tr, sx, sy, tx, ty, data)
+  const { width, height } = estimateEdgeLabelSize(data, data.showLifecycleBadges, data.showConfidenceBadges)
+  const hw = width / 2
+  const hh = height / 2
+  return point.x >= lx - hw && point.x <= lx + hw && point.y >= ly - hh && point.y <= ly + hh
+}
+
 /** Returns true when the edge's default label box is fully inside the current viewport. */
 export function isEdgeLabelInView(
   sr: Rect,

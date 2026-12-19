@@ -43,22 +43,28 @@ describe('parseConfigureMessage', () => {
     expect(parseConfigureMessage({ type: 'other' })).toBeNull()
   })
 
-  it('parses embed, border, controls, and toolbar object options', () => {
+  it('parses embed, border, controls, theme, and toolbar object options', () => {
     expect(
       parseConfigureMessage({
         type: CONFIGURE_MESSAGE_TYPE,
         embed: true,
         border: true,
         controls: false,
+        theme: 'dark',
         toolbar: { visible: false, autoHide: true },
       }),
     ).toEqual({
       embed: true,
       border: true,
       controls: false,
+      theme: 'dark',
       toolbarVisible: false,
       toolbarAutoHide: true,
     })
+
+    expect(parseConfigureMessage({ type: CONFIGURE_MESSAGE_TYPE, theme: 'light' })).toEqual({ theme: 'light' })
+    expect(parseConfigureMessage({ type: CONFIGURE_MESSAGE_TYPE, theme: 'auto' })).toEqual({ theme: 'auto' })
+    expect(parseConfigureMessage({ type: CONFIGURE_MESSAGE_TYPE, theme: 'sepia' })).toEqual({})
   })
 
   it('parses per-item toolbar flags and ignores non-boolean or unknown fields', () => {

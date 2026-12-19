@@ -158,8 +158,11 @@ export default function App() {
   const toolbarRef = useRef<HTMLElement>(null)
   const toolbarMetricsRef = useRef<ToolbarMetrics | null>(null)
   const [toolbarFit, setToolbarFit] = useState<ToolbarFit>('full')
-  const [themeMode, setThemeMode] = useThemeMode()
   const [uiConfig, setUiConfig] = useState<UiConfig>(DEFAULT_UI_CONFIG)
+  const [themeMode, setThemeMode] = useThemeMode({
+    embed: uiConfig.embed,
+    configuredTheme: uiConfig.theme,
+  })
   const [toolbarHovered, setToolbarHovered] = useState(false)
   const [toolbarControlFocused, setToolbarControlFocused] = useState(false)
 

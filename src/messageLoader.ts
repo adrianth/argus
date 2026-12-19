@@ -27,10 +27,13 @@ export const EMBED_HIDDEN_TOOLBAR_ITEMS: readonly ToolbarItemKey[] = [
 
 const EMBED_HIDDEN_SET = new Set<ToolbarItemKey>(EMBED_HIDDEN_TOOLBAR_ITEMS)
 
+export type EmbedThemeOption = 'light' | 'dark' | 'auto'
+
 export interface UiConfig {
   embed: boolean
   border?: boolean
   controls: boolean
+  theme?: EmbedThemeOption
   toolbarVisible: boolean
   toolbarAutoHide?: boolean
   toolbarItems: Partial<Record<ToolbarItemKey, boolean>>
@@ -47,6 +50,7 @@ export interface ConfigureMessagePatch {
   embed?: boolean
   border?: boolean
   controls?: boolean
+  theme?: EmbedThemeOption
   toolbarVisible?: boolean
   toolbarAutoHide?: boolean
   toolbarItems?: Partial<Record<ToolbarItemKey, boolean>>
@@ -68,13 +72,23 @@ export function parseYamlMessage(data: unknown): LoadedYaml | null {
  */
 export function parseConfigureMessage(data: unknown): ConfigureMessagePatch | null {
   if (!data || typeof data !== 'object') return null
-  const message = data as { type?: unknown; embed?: unknown; border?: unknown; controls?: unknown; toolbar?: unknown }
+  const message = data as {
+    type?: unknown
+    embed?: unknown
+    border?: unknown
+    controls?: unknown
+    theme?: unknown
+    toolbar?: unknown
+  }
   if (message.type !== CONFIGURE_MESSAGE_TYPE) return null
 
   const patch: ConfigureMessagePatch = {}
   if (typeof message.embed === 'boolean') patch.embed = message.embed
   if (typeof message.border === 'boolean') patch.border = message.border
   if (typeof message.controls === 'boolean') patch.controls = message.controls
+  if (message.theme === 'light' || message.theme === 'dark' || message.theme === 'auto') {
+    patch.theme = message.theme
+  }
 
   if (message.toolbar && typeof message.toolbar === 'object' && !Array.isArray(message.toolbar)) {
     const toolbar = message.toolbar as Record<string, unknown>
@@ -100,6 +114,7 @@ export function mergeUiConfig(prev: UiConfig, patch: ConfigureMessagePatch): UiC
     embed: patch.embed ?? prev.embed,
     border: patch.border ?? prev.border,
     controls: patch.controls ?? prev.controls,
+    theme: patch.theme ?? prev.theme,
     toolbarVisible: patch.toolbarVisible ?? prev.toolbarVisible,
     toolbarAutoHide: patch.toolbarAutoHide ?? prev.toolbarAutoHide,
     toolbarItems: patch.toolbarItems
