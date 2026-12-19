@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import type { EmbedThemeOption } from './messageLoader'
 
 export type ThemeMode = 'light' | 'dark'
@@ -173,6 +173,19 @@ export function resolveEffectiveTheme(params: {
   return params.userTheme
 }
 
+/** Matches an unmodified `t` key press (ignoring key repeat and modifier combos like Cmd/Ctrl+T). */
+export function isThemeToggleShortcut(e: {
+  key: string
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  repeat?: boolean
+}): boolean {
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return false
+  return e.key.toLowerCase() === 't'
+}
+
 /** Resolved light/dark theme currently in effect, for components that need it outside the toolbar (e.g. Mermaid). */
 export const ThemeContext = createContext<ResolvedTheme>('light')
 export const useResolvedTheme = () => useContext(ThemeContext)
@@ -241,14 +254,17 @@ export function useThemeMode(options?: {
     document.documentElement.dataset.theme = mode
   }, [mode])
 
-  const update = (next: ThemeMode) => {
-    if (embed) {
-      setManualEmbedTheme(next)
-    } else {
-      saveThemeMode(next)
-      setUserTheme(next)
-    }
-  }
+  const update = useCallback(
+    (next: ThemeMode) => {
+      if (embed) {
+        setManualEmbedTheme(next)
+      } else {
+        saveThemeMode(next)
+        setUserTheme(next)
+      }
+    },
+    [embed],
+  )
 
   return [mode, update]
 }

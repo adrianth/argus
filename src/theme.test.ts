@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   detectDocumentTheme,
+  isThemeToggleShortcut,
   parseColorLuminance,
   resolveEffectiveTheme,
   type ThemeDocumentLike,
@@ -134,5 +135,21 @@ describe('resolveEffectiveTheme', () => {
         embeddingTheme: 'light',
       }),
     ).toBe('dark')
+  })
+})
+
+describe('isThemeToggleShortcut', () => {
+  it('matches unmodified t regardless of letter case', () => {
+    expect(isThemeToggleShortcut({ key: 't', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe(true)
+    expect(isThemeToggleShortcut({ key: 'T', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe(true)
+  })
+
+  it('ignores modified shortcuts, repeated keydowns, and unrelated keys', () => {
+    expect(isThemeToggleShortcut({ key: 't', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false })).toBe(false)
+    expect(isThemeToggleShortcut({ key: 't', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false })).toBe(false)
+    expect(isThemeToggleShortcut({ key: 't', metaKey: false, ctrlKey: false, shiftKey: true, altKey: false })).toBe(false)
+    expect(isThemeToggleShortcut({ key: 't', metaKey: false, ctrlKey: false, shiftKey: false, altKey: true })).toBe(false)
+    expect(isThemeToggleShortcut({ key: 't', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, repeat: true })).toBe(false)
+    expect(isThemeToggleShortcut({ key: 'f', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe(false)
   })
 })

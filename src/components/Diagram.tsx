@@ -1597,9 +1597,10 @@ export function Diagram({
     paths.forEach((p) => (p.style.stroke = getComputedStyle(p).stroke))
     // Render only the viewport layer (no background or controls), re-positioned so the entities' bounds fill the image.
     // The blob is passed to ClipboardItem as a promise so the write stays within the click's user gesture (required by Safari).
+    const backgroundColor = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#ffffff'
     const blob = toPng(el, {
       pixelRatio: 2,
-      backgroundColor: '#ffffff',
+      backgroundColor,
       width,
       height,
       filter: (node) => !(node instanceof Element && node.classList.contains('edge-flow-dot')),

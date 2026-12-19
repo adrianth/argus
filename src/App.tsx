@@ -35,7 +35,7 @@ import { Diagram, type DiagramHistoryHandle, type FocusRequest } from './compone
 import { Sidebar } from './components/Sidebar'
 import { DiagnosticsPanel } from './components/DiagnosticsPanel'
 import { Search } from './components/Search'
-import { ThemeContext, useThemeMode, type ThemeMode } from './theme'
+import { isThemeToggleShortcut, ThemeContext, useThemeMode, type ThemeMode } from './theme'
 import { UiIcon } from './icons'
 import {
   computeToolbarFit,
@@ -488,6 +488,20 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [arch, step])
 
+  // Plain `t` toggles between light and dark theme when not inside an editable field or select.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
+      if (!isThemeToggleShortcut(e)) return
+      const target = e.target as HTMLElement | null
+      if (isEditableTarget(target) || target?.tagName === 'SELECT') return
+      e.preventDefault()
+      setThemeMode(NEXT_THEME[themeMode])
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [themeMode, setThemeMode])
+
   const canBack = history.index > 0
   const canForward = history.index < history.items.length - 1
 
@@ -882,7 +896,7 @@ export default function App() {
             {toolbarVisibility.theme && (
               <button
                 className="toolbar-button"
-                title={`Theme: ${themeMode} (click to change)`}
+                title={`Theme: ${themeMode} (T)`}
                 aria-label="Toggle color theme"
                 onClick={() => setThemeMode(NEXT_THEME[themeMode])}
               >
