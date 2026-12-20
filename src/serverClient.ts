@@ -1,0 +1,142 @@
+import type { Architecture } from './model'
+import type { Selection } from './context'
+import { URL_QUERY_PARAM } from './urlLoader'
+
+export const SERVER_META_NAME = 'argus-server'
+export const FILE_QUERY_PARAM = 'file'
+
+export interface ServerCapabilities {
+  version: string
+  mode: 'file' | 'directory'
+  target: string
+  defaultFile: string | null
+  capabilities: {
+    liveReload: boolean
+    fileList: boolean
+  }
+}
+
+export interface ServerFilePayload {
+  path: string
+  yaml: string
+  mtimeMs: number
+}
+
+export type LiveStatus = 'off' | 'connecting' | 'live' | 'reconnecting' | 'paused'
+
+/** Returns true when the page was served with the Argus server `<meta>` hint. */
+export function hasServerHint(doc: Pick<Document, 'querySelector'> | null = typeof document !== 'undefined' ? document : null): boolean {
+  if (!doc) return false
+  return doc.querySelector(`meta[name="${SERVER_META_NAME}"]`) !== null
+}
+
+/** Extracts the `?file=` query parameter from a URL search string, or returns null if absent/empty. */
+export function getServerFileParam(search: string): string | null {
+  const raw = new URLSearchParams(search).get(FILE_QUERY_PARAM)?.trim()
+  return raw ? raw : null
+}
+
+/** Updates `?file=` in a URL search string (removing `?url=` when selecting a watched server file). */
+export function buildFileUrlSearch(currentSearch: string, filePath: string | null): string {
+  const params = new URLSearchParams(currentSearch)
+  if (filePath) {
+    params.set(FILE_QUERY_PARAM, filePath)
+    params.delete(URL_QUERY_PARAM)
+  } else {
+    params.delete(FILE_QUERY_PARAM)
+  }
+  const encoded = params.toString()
+  return encoded ? `?${encoded}` : ''
+}
+
+export async function fetchCapabilities(
+  signal?: AbortSignal,
+  fetchFn: typeof fetch = fetch,
+): Promise<ServerCapabilities | null> {
+  const response = await fetchFn('/api/capabilities', { signal, cache: 'no-store' })
+  if (!response.ok) return null
+  const data = (await response.json()) as Partial<ServerCapabilities>
+  if (!data || (data.mode !== 'file' && data.mode !== 'directory') || !data.capabilities) {
+    return null
+  }
+  return data as ServerCapabilities
+}
+
+export async function fetchServerFiles(
+  signal?: AbortSignal,
+  fetchFn: typeof fetch = fetch,
+): Promise<string[]> {
+  const response = await fetchFn('/api/files', { signal, cache: 'no-store' })
+  if (!response.ok) {
+    throw new Error(`Failed to list diagram files (${response.status}).`)
+  }
+  const data = (await response.json()) as { files?: unknown }
+  return Array.isArray(data.files) ? data.files.filter((f): f is string => typeof f === 'string') : []
+}
+
+export async function fetchServerFile(
+  filePath: string,
+  signal?: AbortSignal,
+  fetchFn: typeof fetch = fetch,
+): Promise<ServerFilePayload> {
+  const response = await fetchFn(`/api/file?path=${encodeURIComponent(filePath)}`, { signal, cache: 'no-store' })
+  if (!response.ok) {
+    throw new Error(`Failed to load "${filePath}" (${response.status}).`)
+  }
+  return (await response.json()) as ServerFilePayload
+}
+
+export interface HotReloadViewState {
+  perspectiveId: string | undefined
+  flowId: string
+  stepIndex: number
+  collapsed: ReadonlySet<string>
+  selection: Selection | null
+}
+
+function entityExists(arch: Architecture, id: string): boolean {
+  return Boolean(arch.components[id] || arch.groups[id] || arch.connections[id] || arch.flows[id])
+}
+
+/**
+ * Reconciles interactive view state across a hot-reload update, preserving perspective, flow,
+ * collapsed groups, and selection whenever their IDs still exist in the updated architecture.
+ */
+export function reconcileHotReloadViewState(
+  nextArch: Architecture,
+  prev: HotReloadViewState,
+): HotReloadViewState {
+  let perspectiveId: string | undefined
+  if (prev.perspectiveId === '') {
+    perspectiveId = ''
+  } else if (prev.perspectiveId && nextArch.perspectives[prev.perspectiveId]) {
+    perspectiveId = prev.perspectiveId
+  }
+
+  let flowId = ''
+  let stepIndex = 0
+  if (prev.flowId && nextArch.flows[prev.flowId]) {
+    flowId = prev.flowId
+    const maxStep = Math.max(0, nextArch.flows[flowId].steps.length - 1)
+    stepIndex = Math.min(Math.max(0, prev.stepIndex), maxStep)
+  }
+
+  const collapsed = new Set<string>()
+  for (const id of prev.collapsed) {
+    if (nextArch.groups[id]) collapsed.add(id)
+  }
+
+  let selection: Selection | null = null
+  if (prev.selection?.type === 'entity') {
+    selection = entityExists(nextArch, prev.selection.id) ? prev.selection : null
+  } else if (prev.selection?.type === 'bundle') {
+    const remaining = prev.selection.connectionIds.filter((id) => Boolean(nextArch.connections[id]))
+    if (remaining.length === 1) {
+      selection = { type: 'entity', id: remaining[0] }
+    } else if (remaining.length > 1) {
+      selection = { ...prev.selection, connectionIds: remaining }
+    }
+  }
+
+  return { perspectiveId, flowId, stepIndex, collapsed, selection }
+}

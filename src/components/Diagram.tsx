@@ -525,6 +525,7 @@ interface Props {
   historyHandleRef?: RefObject<DiagramHistoryHandle | null>
   showControls?: boolean
   toolbarInLayout?: boolean
+  documentKey?: number
 }
 
 // React Flow 13 reads a numeric padding as pixels, so use a string for a screen-relative margin.
@@ -845,6 +846,7 @@ export function Diagram({
   historyHandleRef,
   showControls = true,
   toolbarInLayout = true,
+  documentKey,
 }: Props) {
   const { fitView, setViewport, getViewport, getInternalNode, getNodes, getNodesBounds, screenToFlowPosition } = useReactFlow()
   const store = useReactFlowStoreApi()
@@ -1027,7 +1029,7 @@ export function Diagram({
 
   useEffect(() => {
     fitAllNext.current = true
-  }, [arch, layout, perspectiveId])
+  }, [documentKey ?? arch, flow, layout, perspectiveId])
 
   const isFullyVisible = useCallback(
     (id: string) => {

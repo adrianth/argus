@@ -1787,3 +1787,58 @@ li.sev-info .sev-dot {
   opacity: 0.6;
   margin-top: 6px;
 }
+
+/* Local server live reload */
+.live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  background: var(--control-bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.live-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--muted);
+}
+.live-status--live .live-status-dot {
+  background: #16a34a;
+}
+.live-status--connecting .live-status-dot,
+.live-status--reconnecting .live-status-dot {
+  background: #f59e0b;
+}
+.live-status--paused {
+  color: var(--muted);
+}
+.live-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  background: color-mix(in srgb, var(--danger) 12%, var(--panel));
+  border-top: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  color: var(--danger);
+  font-size: 13px;
+}
+.live-error-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.live-error-dismiss {
+  flex: none;
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  color: inherit;
+}
+

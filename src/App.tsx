@@ -20,6 +20,17 @@ import {
 } from './history'
 import { fetchYamlFromUrl, getYamlUrlParam } from './urlLoader'
 import {
+  buildFileUrlSearch,
+  fetchCapabilities,
+  fetchServerFile,
+  fetchServerFiles,
+  getServerFileParam,
+  hasServerHint,
+  reconcileHotReloadViewState,
+  type LiveStatus,
+  type ServerCapabilities,
+} from './serverClient'
+import {
   DEFAULT_UI_CONFIG,
   mergeUiConfig,
   parseConfigureMessage,
@@ -149,6 +160,13 @@ export default function App() {
   const [downloadOpen, setDownloadOpen] = useState(false)
   const [urlLoading, setUrlLoading] = useState(false)
   const [urlError, setUrlError] = useState<string | null>(null)
+  const [documentKey, setDocumentKey] = useState(0)
+  const [serverCaps, setServerCaps] = useState<ServerCapabilities | null>(null)
+  const [serverFiles, setServerFiles] = useState<string[]>([])
+  const [activeServerFile, setActiveServerFile] = useState<string | null>(null)
+  const [liveStatus, setLiveStatus] = useState<LiveStatus>('off')
+  const [livePaused, setLivePaused] = useState(false)
+  const [liveError, setLiveError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const pasteSink = useRef<HTMLDivElement>(null)
   const downloadMenuRef = useRef<HTMLDivElement>(null)
@@ -212,8 +230,10 @@ export default function App() {
     const parsed = parseArchitecture(yaml)
     const init = computeInitialDefaults(parsed.architecture)
     setLoaded({ fileName, yaml, result: parsed })
+    setDocumentKey((k) => k + 1)
     setUrlError(null)
     setUrlLoading(false)
+    setLiveError(null)
     setSelection(null)
     setHistory({ items: [], index: -1 })
     commandHistoryRef.current = clearHistory(commandHistoryRef.current)
@@ -237,6 +257,71 @@ export default function App() {
     )
   }, [])
 
+  const viewStateRef = useRef({
+    perspectiveId,
+    flowId,
+    stepIndex,
+    collapsed,
+    selection,
+    hasValidArch: !!arch,
+  })
+  viewStateRef.current = {
+    perspectiveId,
+    flowId,
+    stepIndex,
+    collapsed,
+    selection,
+    hasValidArch: !!arch,
+  }
+  const livePausedRef = useRef(livePaused)
+  livePausedRef.current = livePaused
+
+  const applyHotReload = useCallback((fileName: string, yaml: string) => {
+    const parsed = parseArchitecture(yaml)
+    if (parsed.architecture) {
+      const reconciled = reconcileHotReloadViewState(parsed.architecture, viewStateRef.current)
+      setLoaded({ fileName, yaml, result: parsed })
+      setLiveError(null)
+      setPerspectiveId(reconciled.perspectiveId)
+      setFlowId(reconciled.flowId)
+      setStepIndex(reconciled.stepIndex)
+      setCollapsed(reconciled.collapsed)
+      setSelection(reconciled.selection)
+      return
+    }
+    const firstErr = parsed.diagnostics.find((d) => d.severity === 'error') ?? parsed.diagnostics[0]
+    const loc = firstErr?.line !== undefined ? ` (line ${firstErr.line}, col ${firstErr.column ?? 1})` : ''
+    const message = firstErr ? `${firstErr.message}${loc}` : 'Invalid YAML architecture file.'
+    if (viewStateRef.current.hasValidArch) {
+      setLiveError(`Live reload paused on syntax error in ${fileName}: ${message}`)
+    } else {
+      setLoaded({ fileName, yaml, result: parsed })
+      setLiveError(null)
+    }
+  }, [])
+
+  const syncFileQueryParam = useCallback((filePath: string | null) => {
+    if (typeof window === 'undefined') return
+    const nextSearch = buildFileUrlSearch(window.location.search, filePath)
+    if (nextSearch !== window.location.search) {
+      window.history.replaceState(null, '', `${window.location.pathname}${nextSearch}${window.location.hash}`)
+    }
+  }, [])
+
+  const openServerFile = useCallback(
+    async (filePath: string, syncUrl = true) => {
+      try {
+        const payload = await fetchServerFile(filePath)
+        setActiveServerFile(payload.path)
+        if (syncUrl) syncFileQueryParam(payload.path)
+        applyLoaded(payload.path, payload.yaml)
+      } catch (err: unknown) {
+        setLiveError(err instanceof Error ? err.message : `Failed to load ${filePath}.`)
+      }
+    },
+    [applyLoaded, syncFileQueryParam],
+  )
+
   const recordCommand = useCallback((command: HistoryCommand) => {
     commandHistoryRef.current = pushCommand(commandHistoryRef.current, command)
   }, [])
@@ -252,9 +337,12 @@ export default function App() {
   const loadText = useCallback(
     (fileName: string, yaml: string) => {
       manualLoadRef.current = true
+      setActiveServerFile(null)
+      setLiveError(null)
+      syncFileQueryParam(null)
       applyLoaded(fileName, yaml)
     },
-    [applyLoaded],
+    [applyLoaded, syncFileQueryParam],
   )
 
   const loadFile = useCallback(
@@ -505,6 +593,108 @@ export default function App() {
   const canBack = history.index > 0
   const canForward = history.index < history.items.length - 1
 
+  // Discover Argus local server capabilities only when the serve-time meta hint is present.
+  useEffect(() => {
+    if (embedded || !hasServerHint()) return
+    const controller = new AbortController()
+
+    void fetchCapabilities(controller.signal)
+      .then(async (caps) => {
+        if (controller.signal.aborted || !caps) return
+        setServerCaps(caps)
+
+        if (caps.capabilities.fileList) {
+          try {
+            const files = await fetchServerFiles(controller.signal)
+            if (!controller.signal.aborted) setServerFiles(files)
+          } catch {
+            // File list will still update via SSE when available.
+          }
+        }
+
+        if (manualLoadRef.current || getYamlUrlParam(window.location.search)) return
+        if (caps.mode === 'file' && caps.defaultFile) {
+          await openServerFile(caps.defaultFile, false)
+        } else if (caps.mode === 'directory') {
+          const requestedFile = getServerFileParam(window.location.search)
+          if (requestedFile) {
+            await openServerFile(requestedFile, false)
+          }
+        }
+      })
+      .catch(() => {
+        // Server unavailable; stay in static viewer mode.
+      })
+
+    return () => controller.abort()
+  }, [openServerFile])
+
+  // Maintain SSE connection for live reload and directory file-list updates while in server mode.
+  useEffect(() => {
+    if (!serverCaps?.capabilities.liveReload) {
+      setLiveStatus('off')
+      return
+    }
+    if (!activeServerFile && !serverCaps.capabilities.fileList) {
+      setLiveStatus('off')
+      return
+    }
+    if (typeof EventSource === 'undefined') return
+
+    const url = activeServerFile ? `/api/events?file=${encodeURIComponent(activeServerFile)}` : '/api/events'
+    setLiveStatus(activeServerFile ? 'connecting' : 'off')
+    const es = new EventSource(url)
+
+    es.addEventListener('ready', () => {
+      if (activeServerFile) setLiveStatus('live')
+    })
+
+    es.addEventListener('files-updated', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent<string>).data) as { files?: unknown }
+        if (Array.isArray(data.files)) {
+          setServerFiles(data.files.filter((f): f is string => typeof f === 'string'))
+        }
+      } catch {
+        // Ignore malformed payloads.
+      }
+    })
+
+    es.addEventListener('file-changed', (event) => {
+      if (livePausedRef.current) return
+      try {
+        const data = JSON.parse((event as MessageEvent<string>).data) as { path?: string; yaml?: string }
+        if (data.path && typeof data.yaml === 'string' && data.path === activeServerFile) {
+          applyHotReload(data.path, data.yaml)
+        }
+      } catch {
+        // Ignore malformed payloads.
+      }
+    })
+
+    es.onerror = () => {
+      if (activeServerFile) setLiveStatus('reconnecting')
+    }
+
+    return () => {
+      es.close()
+    }
+  }, [serverCaps, activeServerFile, applyHotReload])
+
+  const toggleLivePaused = useCallback(() => {
+    setLivePaused((prev) => {
+      const next = !prev
+      if (!next && activeServerFile) {
+        void fetchServerFile(activeServerFile)
+          .then((payload) => applyHotReload(payload.path, payload.yaml))
+          .catch(() => {})
+      }
+      return next
+    })
+  }, [activeServerFile, applyHotReload])
+
+  const effectiveLiveStatus: LiveStatus = activeServerFile ? (livePaused ? 'paused' : liveStatus) : 'off'
+
   useEffect(() => {
     if (embedded) return
     const rawUrl = getYamlUrlParam(window.location.search)
@@ -698,7 +888,19 @@ export default function App() {
 
   useLayoutEffect(() => {
     if (showToolbar) syncToolbarFit(true)
-  }, [syncToolbarFit, arch, perspectives, flows, loaded, showToolbar, toolbarVisibility])
+  }, [
+    syncToolbarFit,
+    arch,
+    perspectives,
+    flows,
+    loaded,
+    showToolbar,
+    toolbarVisibility,
+    serverCaps,
+    serverFiles,
+    activeServerFile,
+    effectiveLiveStatus,
+  ])
 
   useEffect(() => {
     const el = toolbarRef.current
@@ -775,6 +977,28 @@ export default function App() {
                 </a>
               </div>
             )}
+            {serverCaps?.capabilities.fileList && (
+              <label className="control control-shrinkable" title={`Watched directory: ${serverCaps.target}`}>
+                <span className="control-label">File</span>
+                <select
+                  aria-label="Watched diagram file"
+                  value={activeServerFile ?? ''}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    if (next) void openServerFile(next, true)
+                  }}
+                >
+                  <option value="">
+                    {serverFiles.length > 0 ? 'Select diagram…' : 'No YAML files'}
+                  </option>
+                  {serverFiles.map((file) => (
+                    <option key={file} value={file}>
+                      {file}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {arch && (
               <>
                 {toolbarVisibility.search && (
@@ -825,6 +1049,29 @@ export default function App() {
               </>
             )}
             <div className="spacer" />
+            {effectiveLiveStatus !== 'off' && (
+              <button
+                className={`live-status live-status--${effectiveLiveStatus}`}
+                title={
+                  effectiveLiveStatus === 'paused'
+                    ? `Live reload paused for ${activeServerFile} — click to resume`
+                    : effectiveLiveStatus === 'reconnecting'
+                      ? `Reconnecting to Argus server for ${activeServerFile}…`
+                      : `Live reload active for ${activeServerFile} — click to pause`
+                }
+                aria-label="Toggle live reload"
+                onClick={toggleLivePaused}
+              >
+                <span className="live-status-dot" aria-hidden="true" />
+                <span>
+                  {effectiveLiveStatus === 'paused'
+                    ? 'Paused'
+                    : effectiveLiveStatus === 'reconnecting'
+                      ? 'Reconnecting'
+                      : 'Live'}
+                </span>
+              </button>
+            )}
             {toolbarVisibility.open && (
               <button
                 className="toolbar-button"
@@ -938,6 +1185,7 @@ export default function App() {
                   historyHandleRef={diagramHistoryRef}
                   showControls={uiConfig.controls}
                   toolbarInLayout={toolbarInLayout}
+                  documentKey={documentKey}
                 />
               </ReactFlowProvider>
               {selection && (
@@ -986,7 +1234,7 @@ export default function App() {
                   {result.diagnostics.map((d, i) => (
                     <li key={i}>
                       {d.message}
-                      {d.line !== undefined && ` (line ${d.line}, col ${d.column})`}
+                      {d.line !== undefined && ` (line ${d.line}${d.column !== undefined ? `, col ${d.column}` : ''})`}
                     </li>
                   ))}
                 </ul>
@@ -995,6 +1243,14 @@ export default function App() {
           )}
         </main>
 
+        {liveError && (
+          <div className="live-error-banner" role="alert">
+            <span className="live-error-text">{liveError}</span>
+            <button className="live-error-dismiss" aria-label="Dismiss error" onClick={() => setLiveError(null)}>
+              ✕
+            </button>
+          </div>
+        )}
         {result && arch && <DiagnosticsPanel diagnostics={result.diagnostics} arch={arch} onNavigate={navigate} />}
         {allowDropAndPaste && <div ref={pasteSink} className="paste-sink" contentEditable suppressContentEditableWarning tabIndex={-1} aria-hidden="true" />}
         {dragging && allowDropAndPaste && <div className="drop-overlay">Drop YAML file to open</div>}

@@ -435,4 +435,43 @@ document:
     expect(nonMapping.architecture!.document?.defaults).toBeUndefined()
     expect(nonMapping.diagnostics.some((d) => /toolbar must be a mapping/.test(d.message))).toBe(true)
   })
+
+  it('reports line and column numbers for schema, reference, enum, and defaults diagnostics', () => {
+    const yaml = [
+      'schemaVersion: "2.0"', // 1
+      'document:', // 2
+      '  id: d', // 3
+      '  name: D', // 4
+      '  defaults:', // 5
+      '    unknownProp:', // 6
+      '      - a', // 7
+      '    focus:', // 8
+      '      - missing-focus', // 9
+      'components:', // 10
+      '  - id: Bad_Id', // 11
+      '    name: Bad', // 12
+      '    lifecycle: bogus', // 13
+      '  - id: Bad_Id', // 14
+      '    name: Dup', // 15
+      'connections:', // 16
+      '  - id: c1', // 17
+      '    from: Bad_Id', // 18
+      '    to: missing-comp', // 19
+      'flows:', // 20
+      '  - id: f1', // 21
+      '    steps:', // 22
+      '      - connection: missing-conn', // 23
+    ].join('\n')
+
+    const { diagnostics } = parseArchitecture(yaml)
+    const byMsg = (re: RegExp) => diagnostics.find((d) => re.test(d.message))
+
+    expect(byMsg(/unknown property "unknownProp"/)).toMatchObject({ line: 6, column: 5 })
+    expect(byMsg(/focus "missing-focus" does not exist/)).toMatchObject({ line: 9, column: 9 })
+    expect(byMsg(/ID "Bad_Id" does not match/)).toMatchObject({ line: 11, column: 9 })
+    expect(byMsg(/unknown lifecycle "bogus"/)).toMatchObject({ line: 13, column: 16 })
+    expect(byMsg(/Duplicate component "Bad_Id"/)).toMatchObject({ line: 14, column: 9 })
+    expect(byMsg(/c1: to "missing-comp" does not exist/)).toMatchObject({ line: 19, column: 9 })
+    expect(byMsg(/Flow "f1": connection "missing-conn" does not exist/)).toMatchObject({ line: 23, column: 21 })
+  })
 })
