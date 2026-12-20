@@ -304,6 +304,12 @@ const UI_ICON_PATHS = {
       <path d="M9 18c-4.51 2-5-2-7-2" />
     </>
   ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="8" />
+      <path d="m21 21-4.3-4.3" />
+    </>
+  ),
 }
 
 export function UiIcon({

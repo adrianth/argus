@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { parseArchitecture } from './parse'
 import {
   buildFileUrlSearch,
+  fetchServerFiles,
   getServerFileParam,
   hasServerHint,
   reconcileHotReloadViewState,
+  sortDiagramFiles,
 } from './serverClient'
 
 describe('serverClient URL helpers', () => {
@@ -90,5 +92,23 @@ flows:
     expect(pruned.stepIndex).toBe(0)
     expect([...pruned.collapsed]).toEqual([])
     expect(pruned.selection).toBeNull()
+  })
+})
+
+describe('sortDiagramFiles', () => {
+  it('places files in each directory before folders and sorts both alphabetically', () => {
+    expect(
+      sortDiagramFiles(['beta/a.yaml', 'alpha/sub/c.yaml', 'alpha/b.yaml', 'z.yaml', 'a.yaml']),
+    ).toEqual(['a.yaml', 'z.yaml', 'alpha/b.yaml', 'alpha/sub/c.yaml', 'beta/a.yaml'])
+  })
+
+  it('sorts files returned by fetchServerFiles', async () => {
+    const mockFetch = (async () =>
+      new Response(JSON.stringify({ files: ['dir/a.yaml', 'root.yaml'] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as unknown as typeof fetch
+
+    await expect(fetchServerFiles(undefined, mockFetch)).resolves.toEqual(['root.yaml', 'dir/a.yaml'])
   })
 })

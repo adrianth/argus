@@ -320,6 +320,48 @@ background-repeat: no-repeat;
 background-position: right 9px center;
 background-size: 14px 14px;
 }
+.file-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  background: var(--control-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 14px 14px;
+}
+.file-select-wrap:has(.file-select:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.file-select-value {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  padding: 5px 28px 5px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-select-value--selected {
+  direction: rtl;
+  text-align: left;
+}
+.file-select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .main {
   position: relative;
   flex: 1;
@@ -336,9 +378,18 @@ background-size: 14px 14px;
   position: relative;
   flex: 0 0 230px;
 }
+.search-icon {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
 .search input {
   width: 100%;
   min-width: 0;
+  padding-left: 28px;
 }
 
 /* Responsive toolbar tiers */
@@ -356,7 +407,6 @@ background-size: 14px 14px;
 .toolbar[data-fit='compact'] .control-shrinkable {
   flex: 0 1 auto;
   min-width: 90px;
-  overflow: hidden;
 }
 .toolbar[data-fit='compact'] .control-shrinkable select {
   flex: 0 1 auto;
@@ -364,6 +414,11 @@ background-size: 14px 14px;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.toolbar[data-fit='compact'] .control-shrinkable .file-select-wrap {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(300px, 100%);
 }
 .search-results {
   position: absolute;
@@ -395,6 +450,9 @@ background-size: 14px 14px;
   border: none;
   text-align: left;
   overflow: hidden;
+}
+.search-results button.active {
+  background: color-mix(in srgb, var(--accent) 14%, var(--control-bg));
 }
 .search-results button .kind {
   display: inline-block;

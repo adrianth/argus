@@ -62,6 +62,31 @@ export async function fetchCapabilities(
   return data as ServerCapabilities
 }
 
+/**
+ * Compares two relative POSIX diagram paths so files in a directory appear before
+ * subdirectories, with both groups sorted alphabetically at every nesting level.
+ */
+export function compareDiagramFilePaths(a: string, b: string): number {
+  const aParts = a.split('/')
+  const bParts = b.split('/')
+  const len = Math.min(aParts.length, bParts.length)
+  for (let i = 0; i < len; i++) {
+    const aIsFile = i === aParts.length - 1
+    const bIsFile = i === bParts.length - 1
+    if (aIsFile !== bIsFile) {
+      return aIsFile ? -1 : 1
+    }
+    const cmp = aParts[i].localeCompare(bParts[i])
+    if (cmp !== 0) return cmp
+  }
+  return aParts.length - bParts.length
+}
+
+/** Returns a new array of relative diagram paths sorted files-first, then folders alphabetically. */
+export function sortDiagramFiles(files: readonly string[]): string[] {
+  return [...files].sort(compareDiagramFilePaths)
+}
+
 export async function fetchServerFiles(
   signal?: AbortSignal,
   fetchFn: typeof fetch = fetch,
@@ -71,7 +96,9 @@ export async function fetchServerFiles(
     throw new Error(`Failed to list diagram files (${response.status}).`)
   }
   const data = (await response.json()) as { files?: unknown }
-  return Array.isArray(data.files) ? data.files.filter((f): f is string => typeof f === 'string') : []
+  return Array.isArray(data.files)
+    ? sortDiagramFiles(data.files.filter((f): f is string => typeof f === 'string'))
+    : []
 }
 
 export async function fetchServerFile(

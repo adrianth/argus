@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { isEditableTarget } from '../clipboard'
 import type { Architecture } from '../model'
 import { displayName } from '../model'
-import { TypeIcon, typeClass } from '../icons'
+import { TypeIcon, UiIcon, typeClass } from '../icons'
 
 export interface SearchHit {
   id: string
@@ -17,6 +18,30 @@ const KIND_ORDER: Record<SearchHit['kind'], number> = {
   flow: 2,
   group: 3,
 }
+
+const COMPONENT_TYPE_ORDER: Record<string, number> = {
+  service: 0,
+  api: 1,
+  ui: 2,
+  database: 3,
+  storage: 4,
+  queue: 5,
+  topic: 6,
+  stream: 7,
+  serverless: 8,
+  external: 9,
+  user: 10,
+  module: 11,
+  library: 12,
+  interface: 13,
+  function: 14,
+  class: 15,
+  file: 16,
+  other: 17,
+}
+
+const componentTypeRank = (type?: string): number =>
+  type !== undefined && type in COMPONENT_TYPE_ORDER ? COMPONENT_TYPE_ORDER[type] : Number.MAX_SAFE_INTEGER
 
 const KIND_LABEL: Record<string, string> = {
   component: 'comp',
@@ -42,18 +67,61 @@ export function parseSearchTerms(query: string): string[] {
 export function searchEntities(arch: Architecture, query: string): SearchHit[] {
   const terms = parseSearchTerms(query)
   if (terms.length === 0) return []
-  const all: SearchHit[] = [
-    ...Object.values(arch.groups).map((e) => ({ id: e.id, kind: 'group' as const, label: displayName(e), aliases: [], type: e.type })),
-    ...Object.values(arch.components).map((e) => ({ id: e.id, kind: 'component' as const, label: displayName(e), aliases: e.aliases, type: e.type })),
-    ...Object.values(arch.connections).map((e) => ({ id: e.id, kind: 'connection' as const, label: displayName(e), aliases: [] })),
-    ...Object.values(arch.flows).map((f) => ({ id: f.id, kind: 'flow' as const, label: f.name || f.id, aliases: [] })),
+  const all: Array<{ hit: SearchHit; name: string }> = [
+    ...Object.values(arch.groups).map((e) => ({
+      hit: { id: e.id, kind: 'group' as const, label: displayName(e), aliases: [], type: e.type },
+      name: e.name ?? '',
+    })),
+    ...Object.values(arch.components).map((e) => ({
+      hit: { id: e.id, kind: 'component' as const, label: displayName(e), aliases: e.aliases, type: e.type },
+      name: e.name ?? '',
+    })),
+    ...Object.values(arch.connections).map((e) => ({
+      hit: { id: e.id, kind: 'connection' as const, label: displayName(e), aliases: [] },
+      name: e.name ?? '',
+    })),
+    ...Object.values(arch.flows).map((f) => ({
+      hit: { id: f.id, kind: 'flow' as const, label: f.name || f.id, aliases: [] },
+      name: f.name ?? '',
+    })),
   ]
   return all
-    .filter((h) => {
-      const fields = [h.label.toLowerCase(), h.id.toLowerCase(), ...h.aliases.map((a) => a.toLowerCase())]
-      return terms.every((t) => fields.some((f) => f.includes(t)))
+    .flatMap(({ hit, name }) => {
+      const nameLower = name.toLowerCase()
+      const fields = [nameLower, hit.id.toLowerCase(), ...hit.aliases.map((a) => a.toLowerCase())]
+      if (!terms.every((t) => fields.some((f) => f.includes(t)))) return []
+      // Rank name matches ahead of alias/ID-only matches:
+      // 0 = all terms in name, 1 = some terms in name, 2 = only in aliases or ID.
+      const rank = terms.every((t) => nameLower.includes(t))
+        ? 0
+        : terms.some((t) => nameLower.includes(t))
+          ? 1
+          : 2
+      const pos = nameLower.indexOf(terms[0])
+      const firstTermNamePos = pos >= 0 ? pos : Number.POSITIVE_INFINITY
+      return [{ hit, rank, firstTermNamePos }]
     })
-    .sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.label.localeCompare(b.label))
+    .sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        KIND_ORDER[a.hit.kind] - KIND_ORDER[b.hit.kind] ||
+        componentTypeRank(a.hit.type) - componentTypeRank(b.hit.type) ||
+        a.firstTermNamePos - b.firstTermNamePos ||
+        a.hit.label.localeCompare(b.hit.label),
+    )
+    .map((entry) => entry.hit)
+}
+
+/** Returns true when a keyboard event is the unmodified `/` shortcut to focus search. */
+export function isSearchFocusShortcut(e: {
+  key: string
+  metaKey: boolean
+  ctrlKey: boolean
+  altKey: boolean
+  repeat?: boolean
+}): boolean {
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return false
+  return e.key === '/'
 }
 
 export function Search({
@@ -67,8 +135,10 @@ export function Search({
 }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
+  const [selectedIndex, setSelectedIndex] = useState(0)
   const [shrunk, setShrunk] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLUListElement>(null)
 
   useEffect(() => {
     const el = inputRef.current
@@ -83,18 +153,40 @@ export function Search({
     return () => ro.disconnect()
   }, [])
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
+      if (!isSearchFocusShortcut(e)) return
+      const target = e.target as HTMLElement | null
+      if (isEditableTarget(target) || target?.tagName === 'SELECT') return
+      e.preventDefault()
+      inputRef.current?.focus()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   const hits = useMemo<SearchHit[]>(() => searchEntities(arch, query), [arch, query])
+  const activeIndex = hits.length > 0 ? Math.min(selectedIndex, hits.length - 1) : -1
+
+  useEffect(() => {
+    if (!open || activeIndex < 0) return
+    const item = listRef.current?.children[activeIndex] as HTMLElement | undefined
+    item?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeIndex, open])
 
   const pick = (h: SearchHit) => {
     if (h.kind === 'flow') onPickFlow(h.id)
     else onPick(h.id)
     setQuery('')
+    setSelectedIndex(0)
     setOpen(false)
     inputRef.current?.blur()
   }
 
   return (
     <div className="search">
+      <UiIcon name="search" size={14} className="search-icon" />
       <input
         ref={inputRef}
         type="search"
@@ -102,21 +194,41 @@ export function Search({
         value={query}
         onChange={(e) => {
           setQuery(e.target.value)
+          setSelectedIndex(0)
           setOpen(true)
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={() => {
+          setSelectedIndex(0)
+          setOpen(true)
+        }}
         onBlur={() => setTimeout(() => setOpen(false), 120)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && hits[0]) pick(hits[0])
-          if (e.key === 'Escape') setOpen(false)
+          if (e.key === 'ArrowDown' && open && hits.length > 0) {
+            e.preventDefault()
+            setSelectedIndex((i) => (i + 1) % hits.length)
+          } else if (e.key === 'ArrowUp' && open && hits.length > 0) {
+            e.preventDefault()
+            setSelectedIndex((i) => (i - 1 + hits.length) % hits.length)
+          } else if (e.key === 'Enter' && hits.length > 0) {
+            e.preventDefault()
+            pick(hits[activeIndex >= 0 ? activeIndex : 0])
+          } else if (e.key === 'Escape') {
+            setOpen(false)
+          }
         }}
       />
       {open && query.trim() && (
-        <ul className="search-results">
+        <ul className="search-results" ref={listRef}>
           {hits.length === 0 && <li className="muted">No matches</li>}
-          {hits.map((h) => (
+          {hits.map((h, i) => (
             <li key={`${h.kind}:${h.id}`}>
-              <button onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h)}>
+              <button
+                className={i === activeIndex ? 'active' : undefined}
+                aria-selected={i === activeIndex}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => setSelectedIndex(i)}
+                onClick={() => pick(h)}
+              >
                 <span className={`kind kind-${h.kind}`}>{KIND_LABEL[h.kind] ?? h.kind}</span>
                 {h.kind === 'component' && (
                   <span className={`entity-type-icon ${typeClass(h.type)}`}>

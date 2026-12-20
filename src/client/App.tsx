@@ -27,6 +27,7 @@ import {
   getServerFileParam,
   hasServerHint,
   reconcileHotReloadViewState,
+  sortDiagramFiles,
   type LiveStatus,
   type ServerCapabilities,
 } from './serverClient'
@@ -653,7 +654,7 @@ export default function App() {
       try {
         const data = JSON.parse((event as MessageEvent<string>).data) as { files?: unknown }
         if (Array.isArray(data.files)) {
-          setServerFiles(data.files.filter((f): f is string => typeof f === 'string'))
+          setServerFiles(sortDiagramFiles(data.files.filter((f): f is string => typeof f === 'string')))
         }
       } catch {
         // Ignore malformed payloads.
@@ -980,23 +981,43 @@ export default function App() {
             {serverCaps?.capabilities.fileList && (
               <label className="control control-shrinkable" title={`Watched directory: ${serverCaps.target}`}>
                 <span className="control-label">File</span>
-                <select
-                  aria-label="Watched diagram file"
-                  value={activeServerFile ?? ''}
-                  onChange={(e) => {
-                    const next = e.target.value
-                    if (next) void openServerFile(next, true)
-                  }}
-                >
-                  <option value="">
-                    {serverFiles.length > 0 ? 'Select diagram…' : 'No YAML files'}
-                  </option>
-                  {serverFiles.map((file) => (
-                    <option key={file} value={file}>
-                      {file}
+                <div className="file-select-wrap">
+                  <span
+                    className={
+                      activeServerFile
+                        ? 'file-select-value file-select-value--selected'
+                        : 'file-select-value'
+                    }
+                    aria-hidden="true"
+                  >
+                    {activeServerFile ? (
+                      <span dir="ltr">{activeServerFile}</span>
+                    ) : serverFiles.length > 0 ? (
+                      'Select diagram…'
+                    ) : (
+                      'No YAML files'
+                    )}
+                  </span>
+                  <select
+                    aria-label="Watched diagram file"
+                    className="file-select"
+                    title={activeServerFile ?? `Watched directory: ${serverCaps.target}`}
+                    value={activeServerFile ?? ''}
+                    onChange={(e) => {
+                      const next = e.target.value
+                      if (next) void openServerFile(next, true)
+                    }}
+                  >
+                    <option value="">
+                      {serverFiles.length > 0 ? 'Select diagram…' : 'No YAML files'}
                     </option>
-                  ))}
-                </select>
+                    {serverFiles.map((file) => (
+                      <option key={file} value={file}>
+                        {file}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </label>
             )}
             {arch && (
@@ -1057,7 +1078,7 @@ export default function App() {
                     ? `Live reload paused for ${activeServerFile} — click to resume`
                     : effectiveLiveStatus === 'reconnecting'
                       ? `Reconnecting to Argus server for ${activeServerFile}…`
-                      : `Live reload active for ${activeServerFile} — click to pause`
+                      : `Live reload active for ${activeServerFile} (click to pause)`
                 }
                 aria-label="Toggle live reload"
                 onClick={toggleLivePaused}

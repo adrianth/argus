@@ -19,6 +19,26 @@ export function toPosixRelative(rootDir: string, absPath: string): string {
 }
 
 /**
+ * Compares two relative POSIX diagram paths so files in a directory appear before
+ * subdirectories, with both groups sorted alphabetically at every nesting level.
+ */
+export function compareDiagramFilePaths(a: string, b: string): number {
+  const aParts = a.split('/')
+  const bParts = b.split('/')
+  const len = Math.min(aParts.length, bParts.length)
+  for (let i = 0; i < len; i++) {
+    const aIsFile = i === aParts.length - 1
+    const bIsFile = i === bParts.length - 1
+    if (aIsFile !== bIsFile) {
+      return aIsFile ? -1 : 1
+    }
+    const cmp = aParts[i].localeCompare(bParts[i])
+    if (cmp !== 0) return cmp
+  }
+  return aParts.length - bParts.length
+}
+
+/**
  * Resolves a user-supplied relative YAML path strictly within `rootDir`.
  * Returns `null` if the path escapes `rootDir`, contains null bytes, targets an ignored segment, or is not YAML.
  */

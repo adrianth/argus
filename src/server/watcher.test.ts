@@ -25,9 +25,12 @@ afterEach(async () => {
 describe('DiagramWatcher', () => {
   it('lists nested YAML files, ignores hidden/non-YAML files, and pushes live edits in directory mode', async () => {
     const dir = await makeTempDir()
+    await fs.mkdir(path.join(dir, 'alpha'), { recursive: true })
     await fs.mkdir(path.join(dir, 'nested'), { recursive: true })
     await fs.mkdir(path.join(dir, '.hidden'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'z.yaml'), 'schemaVersion: "2.0"\n', 'utf8')
     await fs.writeFile(path.join(dir, 'a.yaml'), 'schemaVersion: "2.0"\n', 'utf8')
+    await fs.writeFile(path.join(dir, 'alpha', 'c.yaml'), 'schemaVersion: "2.0"\n', 'utf8')
     await fs.writeFile(path.join(dir, 'nested', 'b.yml'), 'schemaVersion: "2.0"\n', 'utf8')
     await fs.writeFile(path.join(dir, 'notes.txt'), 'ignored', 'utf8')
     await fs.writeFile(path.join(dir, '.hidden', 'secret.yaml'), 'ignored', 'utf8')
@@ -37,7 +40,7 @@ describe('DiagramWatcher', () => {
     await watcher.start()
 
     expect(watcher.mode).toBe('directory')
-    expect(watcher.listFiles()).toEqual(['a.yaml', 'nested/b.yml'])
+    expect(watcher.listFiles()).toEqual(['a.yaml', 'z.yaml', 'alpha/c.yaml', 'nested/b.yml'])
 
     const initial = await watcher.readFile('a.yaml')
     expect(initial?.yaml).toContain('schemaVersion: "2.0"')

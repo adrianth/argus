@@ -1,6 +1,12 @@
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { isYamlFile, resolveSafeFilePath, shouldIgnoreRelativePath, toPosixRelative } from './paths.js'
+import {
+  compareDiagramFilePaths,
+  isYamlFile,
+  resolveSafeFilePath,
+  shouldIgnoreRelativePath,
+  toPosixRelative,
+} from './paths.js'
 
 describe('isYamlFile', () => {
   it('accepts .yaml and .yml case-insensitively', () => {
@@ -48,5 +54,26 @@ describe('toPosixRelative', () => {
   it('returns forward-slash relative paths', () => {
     const root = path.resolve('/tmp/argus-root')
     expect(toPosixRelative(root, path.join(root, 'a', 'b.yaml'))).toBe('a/b.yaml')
+  })
+})
+
+describe('compareDiagramFilePaths', () => {
+  it('sorts files in a directory before folders, both alphabetically at each level', () => {
+    const input = [
+      'z-dir/b.yaml',
+      'a-dir/sub/x.yaml',
+      'a-dir/z.yaml',
+      'a-dir/a.yaml',
+      'z.yaml',
+      'a.yaml',
+    ]
+    expect([...input].sort(compareDiagramFilePaths)).toEqual([
+      'a.yaml',
+      'z.yaml',
+      'a-dir/a.yaml',
+      'a-dir/z.yaml',
+      'a-dir/sub/x.yaml',
+      'z-dir/b.yaml',
+    ])
   })
 })

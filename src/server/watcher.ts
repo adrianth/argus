@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import chokidar, { type FSWatcher } from 'chokidar'
-import { isYamlFile, resolveSafeFilePath, shouldIgnoreRelativePath, toPosixRelative } from './paths.js'
+import { compareDiagramFilePaths, isYamlFile, resolveSafeFilePath, shouldIgnoreRelativePath, toPosixRelative } from './paths.js'
 
 export type WatchMode = 'file' | 'directory'
 
@@ -114,7 +114,7 @@ export class DiagramWatcher {
   }
 
   listFiles(): string[] {
-    return Array.from(this.files).sort((a, b) => a.localeCompare(b))
+    return Array.from(this.files).sort(compareDiagramFilePaths)
   }
 
   async readFile(relPath: string): Promise<FilePayload | null> {
