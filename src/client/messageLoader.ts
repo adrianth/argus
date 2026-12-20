@@ -11,6 +11,9 @@ export const YAML_MESSAGE_TYPE = 'argus:load-yaml'
 /** `type` value a `window.postMessage()` payload must carry to configure the viewer UI. */
 export const CONFIGURE_MESSAGE_TYPE = 'argus:configure'
 
+/** `type` value Argus posts to `window.parent` once its `message` listener is attached. */
+export const READY_MESSAGE_TYPE = 'argus:ready'
+
 const DEFAULT_FILE_NAME = 'message.yaml'
 
 export { TOOLBAR_ITEM_KEYS, type ToolbarItemKey }

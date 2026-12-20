@@ -33,6 +33,7 @@ import {
 } from './serverClient'
 import {
   DEFAULT_UI_CONFIG,
+  READY_MESSAGE_TYPE,
   mergeUiConfig,
   parseConfigureMessage,
   parseYamlMessage,
@@ -755,6 +756,8 @@ export default function App() {
     }
   }, [allowDropAndPaste])
 
+  const readySentRef = useRef(false)
+
   // Lets another page or frame load YAML (`argus:load-yaml`) or configure the viewer UI (`argus:configure`).
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
@@ -769,6 +772,10 @@ export default function App() {
       loadText(loadedYaml.fileName, loadedYaml.yaml)
     }
     window.addEventListener('message', onMessage)
+    if (!readySentRef.current && window.parent !== window) {
+      readySentRef.current = true
+      window.parent.postMessage({ type: READY_MESSAGE_TYPE }, '*')
+    }
     return () => window.removeEventListener('message', onMessage)
   }, [loadText])
 
