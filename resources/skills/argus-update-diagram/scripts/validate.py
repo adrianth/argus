@@ -2,7 +2,7 @@
 """Standalone validator for Argus architecture YAML files.
 
 Mirrors the structural, uniqueness, reference, enum, and document.defaults
-checks in Argus's src/parse.ts so diagrams can be validated from any workspace.
+checks in Argus's src/client/parse.ts so diagrams can be validated from any workspace.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def load_yaml_docs(path: Path) -> tuple[list[Any] | None, str | None]:
     if not text.strip():
         return [], None
 
-    # 1. Prefer Node's `yaml` package (YAML 1.2, identical to Argus's src/parse.ts).
+    # 1. Prefer Node's `yaml` package (YAML 1.2, identical to Argus's src/client/parse.ts).
     archx_yaml_pkg = Path(__file__).resolve().parents[4] / "node_modules" / "yaml"
     node_script = (
         "const fs = require('fs'); "

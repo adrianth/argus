@@ -33,7 +33,7 @@ jobs:
       if: github.ref == 'refs/heads/main' && github.event_name == 'push'
       uses: actions/upload-pages-artifact@v5
       with:
-        path: dist
+        path: dist-client
 
   deploy:
     needs: build

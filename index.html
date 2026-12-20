@@ -6,7 +6,7 @@
     <link rel="icon" type="image/svg+xml" href="data:," />
     <title>Argus</title>
     <script>
-      // Applied before paint so the page never flashes the wrong theme; src/theme.ts keeps it in sync afterwards.
+      // Applied before paint so the page never flashes the wrong theme; src/client/theme.ts keeps it in sync afterwards.
       (function () {
         try {
           var stored = localStorage.getItem('argus.theme')
@@ -18,6 +18,6 @@
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/client/main.tsx"></script>
   </body>
 </html>

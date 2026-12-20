@@ -88,7 +88,7 @@ async function main() {
   }
 
   const here = path.dirname(fileURLToPath(import.meta.url))
-  const htmlPath = path.resolve(here, '..', 'dist', 'index.html')
+  const htmlPath = path.resolve(here, '..', 'dist-client', 'index.html')
   if (!fs.existsSync(htmlPath)) {
     console.error(`Error: built viewer not found at ${htmlPath}. Run "npm run build" first.`)
     process.exit(1)

@@ -24,7 +24,7 @@ npm install
 npm run build
 ```
 
-Then load `dist/index.html` in your browser.
+Then load `dist-client/index.html` in your browser.
 
 ### Local server & live reload
 

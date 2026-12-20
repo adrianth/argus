@@ -7,14 +7,14 @@
   },
   "scripts": {
     "dev": "vite",
-    "dev:server": "tsx server/dev.ts",
+    "dev:server": "tsx src/server/dev.ts",
     "build:client": "tsc --noEmit && vite build",
-    "build:server": "tsc -p server/tsconfig.json",
+    "build:server": "tsc -p src/server/tsconfig.json",
     "build": "npm run build:client && npm run build:server",
     "serve": "node dist-server/cli.js",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit && tsc -p server/tsconfig.json --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p src/server/tsconfig.json --noEmit"
   },
   "type": "module",
   "dependencies": {

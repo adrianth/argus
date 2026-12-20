@@ -20,7 +20,7 @@ export interface ServerCapabilitiesResponse {
 export interface CreateServerAppOptions {
   watcher: DiagramWatcher
   targetLabel: string
-  /** Path to the built standalone `dist/index.html`. Omit in API-only dev proxy mode. */
+  /** Path to the built standalone `dist-client/index.html`. Omit in API-only dev proxy mode. */
   htmlPath?: string
   /** Keep-alive interval in ms for SSE connections (defaults to 25000). */
   sseKeepAliveMs?: number
@@ -129,7 +129,7 @@ export function createServerApp(options: CreateServerAppOptions): Hono {
         return c.html(injectServerMeta(raw))
       } catch {
         return c.html(
-          '<h1>Argus viewer build not found</h1><p>Run <code>npm run build</code> first to build <code>dist/index.html</code>.</p>',
+          '<h1>Argus viewer build not found</h1><p>Run <code>npm run build</code> first to build <code>dist-client/index.html</code>.</p>',
           500,
         )
       }

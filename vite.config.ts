@@ -30,6 +30,7 @@ export default defineConfig({
       }
     : undefined,
   build: {
+    outDir: 'dist-client',
     target: 'es2020',
     chunkSizeWarningLimit: 10000,
     rollupOptions: {
