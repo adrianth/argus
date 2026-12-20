@@ -3,7 +3,7 @@ import { ReactFlowProvider } from '@xyflow/react'
 import { parseArchitecture, type ParseResult } from './parse'
 import { defaultPerspectiveId, displayName, type Architecture, type Flow } from './model'
 import { filterByFlow, resolveFocusNodeIds, resolveNavigationTarget } from './graph'
-import { LAYOUTS, type LayoutKind } from './layout'
+import { DEFAULT_NODE_SPACING, LAYOUTS, clampNodeSpacing, type LayoutKind } from './layout'
 import { ActionsContext, type Actions, type Selection } from './context'
 import { canExport, downloadExport, readEmbeddedPayload, type ExportPayload } from './exporter'
 import {
@@ -68,6 +68,7 @@ const embedded: ExportPayload | null = readEmbeddedPayload()
 // Flow view and regular view remember their layouts separately.
 const REGULAR_LAYOUT_KEY = 'argus.layout.regular'
 const FLOW_LAYOUT_KEY = 'argus.layout.flow'
+const NODE_SPACING_KEY = 'argus.nodeSpacing'
 
 function loadLayout(key: string, fallback: LayoutKind): LayoutKind {
   try {
@@ -82,6 +83,24 @@ function loadLayout(key: string, fallback: LayoutKind): LayoutKind {
 function saveLayout(key: string, kind: LayoutKind) {
   try {
     localStorage.setItem(key, kind)
+  } catch {
+    // Storage may be unavailable; the choice just won't persist.
+  }
+}
+
+function loadNodeSpacing(): number {
+  try {
+    const stored = localStorage.getItem(NODE_SPACING_KEY)
+    if (stored !== null) return clampNodeSpacing(Number(stored))
+  } catch {
+    // Storage may be unavailable; fall back to the default spacing.
+  }
+  return DEFAULT_NODE_SPACING
+}
+
+function saveNodeSpacing(value: number) {
+  try {
+    localStorage.setItem(NODE_SPACING_KEY, String(clampNodeSpacing(value)))
   } catch {
     // Storage may be unavailable; the choice just won't persist.
   }
@@ -147,6 +166,12 @@ export default function App() {
   const [flowLayout, setFlowLayout] = useState<LayoutKind>(
     () => (embedded && embeddedFlow ? embedded.view.layout : loadLayout(FLOW_LAYOUT_KEY, 'layered-down')),
   )
+  const [nodeSpacing, setNodeSpacing] = useState<number>(() => loadNodeSpacing())
+  const changeNodeSpacing = useCallback((value: number) => {
+    const next = clampNodeSpacing(value)
+    setNodeSpacing(next)
+    saveNodeSpacing(next)
+  }, [])
   const [perspectiveId, setPerspectiveId] = useState<string | undefined>(() => (embedded ? embeddedPerspectiveId : undefined))
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => embeddedCollapsed)
   const [selection, setSelection] = useState<Selection | null>(null)
@@ -513,7 +538,7 @@ export default function App() {
   // View/layout switches discard canvas-scoped geometry commands while preserving future document-level edits.
   useEffect(() => {
     commandHistoryRef.current = invalidateScope(commandHistoryRef.current, 'canvas')
-  }, [viewArch, effectivePerspectiveId, layout, activeFlow, collapsed])
+  }, [viewArch, effectivePerspectiveId, layout, activeFlow, collapsed, nodeSpacing])
 
   // Global Undo/Redo shortcuts; yield to native browser undo inside editable inputs.
   useEffect(() => {
@@ -1196,6 +1221,8 @@ export default function App() {
                   perspectiveId={effectivePerspectiveId}
                   collapsed={collapsed}
                   layout={layout}
+                  spacing={nodeSpacing}
+                  onSpacingChange={changeNodeSpacing}
                   selection={selection}
                   focus={focus}
                   flow={activeFlow}

@@ -23,6 +23,17 @@ export interface Box {
 
 export const GRID_SIZE = 15
 
+export const DEFAULT_NODE_SPACING = 1
+export const MIN_NODE_SPACING = 0.5
+export const MAX_NODE_SPACING = 2.5
+export const NODE_SPACING_STEP = 0.1
+
+export function clampNodeSpacing(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_NODE_SPACING
+  const clamped = Math.min(MAX_NODE_SPACING, Math.max(MIN_NODE_SPACING, value))
+  return Math.round(clamped * 10) / 10
+}
+
 export const COMPONENT_SIZE = { width: 196, height: 64 }
 export const COLLAPSED_SIZE = { width: 228, height: 72 }
 export const EMPTY_CONTAINER_SIZE = { width: 220, height: 96 }
@@ -98,15 +109,19 @@ function lerpInt(a: number, b: number, t: number): number {
   return Math.round(a + (b - a) * t)
 }
 
-function innerLayeredOptions(direction: 'DOWN' | 'RIGHT', t: number): Record<string, string> {
+function scaleSpacing(px: number, spacing: number): number {
+  return Math.max(1, Math.round(px * spacing))
+}
+
+function innerLayeredOptions(direction: 'DOWN' | 'RIGHT', t: number, spacing: number): Record<string, string> {
   // Leaf containers in large non-layered diagrams stay compact so outer stress/force/tree layouts don't bloat;
   // small graphs / focused flows get extra breathing room so edge & step labels don't collide.
   return layeredOptions(direction, {
-    nodeNode: lerpInt(25, direction === 'DOWN' ? 90 : 75, t),
-    nodeNodeBetweenLayers: lerpInt(50, direction === 'DOWN' ? 105 : 150, t),
-    edgeNode: lerpInt(10, 25, t),
-    edgeNodeBetweenLayers: lerpInt(10, 25, t),
-    componentComponent: lerpInt(30, 75, t),
+    nodeNode: scaleSpacing(lerpInt(25, direction === 'DOWN' ? 90 : 75, t), spacing),
+    nodeNodeBetweenLayers: scaleSpacing(lerpInt(50, direction === 'DOWN' ? 105 : 150, t), spacing),
+    edgeNode: scaleSpacing(lerpInt(10, 25, t), spacing),
+    edgeNodeBetweenLayers: scaleSpacing(lerpInt(10, 25, t), spacing),
+    componentComponent: scaleSpacing(lerpInt(30, 75, t), spacing),
   })
 }
 
@@ -114,39 +129,54 @@ function smallGraphFactor(leafCount: number): number {
   return Math.max(0, Math.min(1, (18 - leafCount) / 12))
 }
 
-function optionsFor(kind: LayoutKind, leafCount = 18): Record<string, string> {
+function optionsFor(kind: LayoutKind, leafCount = 18, spacing = DEFAULT_NODE_SPACING): Record<string, string> {
   const t = smallGraphFactor(leafCount)
   switch (kind) {
     case 'layered-down':
     case 'layered-right': {
       const down = kind === 'layered-down'
       return layeredOptions(down ? 'DOWN' : 'RIGHT', {
-        nodeNode: lerpInt(45, down ? 90 : 75, t),
-        nodeNodeBetweenLayers: lerpInt(down ? 75 : 105, down ? 105 : 150, t),
-        edgeNode: lerpInt(15, 25, t),
-        edgeNodeBetweenLayers: lerpInt(15, 25, t),
-        componentComponent: lerpInt(45, 75, t),
+        nodeNode: scaleSpacing(lerpInt(45, down ? 90 : 75, t), spacing),
+        nodeNodeBetweenLayers: scaleSpacing(lerpInt(down ? 75 : 105, down ? 105 : 150, t), spacing),
+        edgeNode: scaleSpacing(lerpInt(15, 25, t), spacing),
+        edgeNodeBetweenLayers: scaleSpacing(lerpInt(15, 25, t), spacing),
+        componentComponent: scaleSpacing(lerpInt(45, 75, t), spacing),
       })
     }
     case 'force':
-      return { 'elk.algorithm': 'force', 'elk.spacing.nodeNode': '40', 'elk.force.iterations': '600', 'elk.force.repulsion': '7' }
+      return {
+        'elk.algorithm': 'force',
+        'elk.spacing.nodeNode': String(scaleSpacing(40, spacing)),
+        'elk.force.iterations': '600',
+        'elk.force.repulsion': String(Number((7 * spacing).toFixed(2))),
+      }
     case 'stress':
-      return { 'elk.algorithm': 'stress', 'elk.stress.desiredEdgeLength': '300', 'elk.spacing.nodeNode': '80' }
+      return {
+        'elk.algorithm': 'stress',
+        'elk.stress.desiredEdgeLength': String(scaleSpacing(300, spacing)),
+        'elk.spacing.nodeNode': String(scaleSpacing(80, spacing)),
+      }
     case 'radial':
       return {
         'elk.algorithm': 'radial',
-        'elk.spacing.nodeNode': String(lerpInt(35, 75, t)),
-        'elk.radial.radius': String(lerpInt(100, 200, t)),
+        'elk.spacing.nodeNode': String(scaleSpacing(lerpInt(35, 75, t), spacing)),
+        'elk.radial.radius': String(scaleSpacing(lerpInt(100, 200, t), spacing)),
       }
     case 'mrtree':
       return {
         'elk.algorithm': 'mrtree',
-        'elk.spacing.nodeNode': String(lerpInt(60, 105, t)),
+        'elk.spacing.nodeNode': String(scaleSpacing(lerpInt(60, 105, t), spacing)),
       }
   }
 }
 
-function buildElkGraph(nodes: GNode[], edges: GEdge[], kind: LayoutKind, tops: Map<string, number>): ElkNode {
+function buildElkGraph(
+  nodes: GNode[],
+  edges: GEdge[],
+  kind: LayoutKind,
+  tops: Map<string, number>,
+  spacing: number,
+): ElkNode {
   const byId = new Map(nodes.map((n) => [n.id, n]))
   const childrenOf = new Map<string | undefined, GNode[]>()
   for (const n of nodes) {
@@ -156,9 +186,9 @@ function buildElkGraph(nodes: GNode[], edges: GEdge[], kind: LayoutKind, tops: M
   }
   const leafCount = nodes.filter((n) => n.kind === 'component' || n.collapsed).length
   const t = smallGraphFactor(leafCount)
-  const opts = optionsFor(kind, leafCount)
-  const innerDown = innerLayeredOptions('DOWN', t)
-  const innerRight = innerLayeredOptions('RIGHT', t)
+  const opts = optionsFor(kind, leafCount, spacing)
+  const innerDown = innerLayeredOptions('DOWN', t, spacing)
+  const innerRight = innerLayeredOptions('RIGHT', t, spacing)
   const layered = kind === 'layered-down' || kind === 'layered-right'
 
   const build = (n: GNode): ElkNode => {
@@ -276,22 +306,24 @@ export async function computeLayout(
   nodes: GNode[],
   edges: GEdge[],
   kind: LayoutKind,
+  spacing = DEFAULT_NODE_SPACING,
 ): Promise<Map<string, Box>> {
+  const factor = clampNodeSpacing(spacing)
   let used = kind
   let result: ElkNode
   try {
-    result = await elk.layout(buildElkGraph(nodes, edges, kind, new Map()))
+    result = await elk.layout(buildElkGraph(nodes, edges, kind, new Map(), factor))
   } catch (err) {
     if (kind === 'layered-down') throw err
     console.warn(`Layout "${kind}" failed, falling back to layered.`, err)
     used = 'layered-down'
-    result = await elk.layout(buildElkGraph(nodes, edges, used, new Map()))
+    result = await elk.layout(buildElkGraph(nodes, edges, used, new Map(), factor))
   }
   // Header height depends on the container widths chosen above, so only wrapped titles need another pass.
   const tops = wrappedHeaderTops(nodes, result)
-  if (tops.size) result = await elk.layout(buildElkGraph(nodes, edges, used, tops))
+  if (tops.size) result = await elk.layout(buildElkGraph(nodes, edges, used, tops, factor))
   snapContainerChildren(result, tops)
-  if (used !== 'layered-down' && used !== 'layered-right') separateOverlaps(result.children ?? [])
+  if (used !== 'layered-down' && used !== 'layered-right') separateOverlaps(result.children ?? [], scaleSpacing(40, factor))
   for (const child of result.children ?? []) {
     child.x = snapToGrid(child.x ?? 0)
     child.y = snapToGrid(child.y ?? 0)

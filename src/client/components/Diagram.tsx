@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import {
   Background,
   ControlButton,
@@ -18,7 +18,19 @@ import { toPng } from 'html-to-image'
 import type { Architecture } from '../model'
 import { displayName, type Flow } from '../model'
 import { projectGraph } from '../graph'
-import { COLLAPSED_SIZE, CONTAINER_PADDING, GRID_SIZE, computeLayout, containerTopPadding, type LayoutKind } from '../layout'
+import {
+  COLLAPSED_SIZE,
+  CONTAINER_PADDING,
+  DEFAULT_NODE_SPACING,
+  GRID_SIZE,
+  MAX_NODE_SPACING,
+  MIN_NODE_SPACING,
+  NODE_SPACING_STEP,
+  clampNodeSpacing,
+  computeLayout,
+  containerTopPadding,
+  type LayoutKind,
+} from '../layout'
 import {
   applyNodeGeometry,
   captureNodeGeometry,
@@ -107,6 +119,127 @@ export function viewportKeepingCenter(center: { x: number; y: number }, size: { 
     x: size.width / 2 - center.x * zoom,
     y: size.height / 2 - center.y * zoom,
     zoom,
+  }
+}
+
+export interface AbsoluteNodeBox {
+  x: number
+  y: number
+  width: number
+  height: number
+  isLeaf: boolean
+}
+
+/** Resolves each node's absolute flow-space bounding box by summing ancestor positions. */
+export function computeAbsoluteBoxes(
+  nodes: readonly {
+    id: string
+    parentId?: string
+    position: { x: number; y: number }
+    width?: number
+    height?: number
+    measured?: { width?: number; height?: number }
+    type?: string
+    data?: { collapsed?: boolean } | object
+  }[],
+): Map<string, AbsoluteNodeBox> {
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const absPos = new Map<string, { x: number; y: number }>()
+  const resolvePos = (id: string, visiting = new Set<string>()): { x: number; y: number } => {
+    const cached = absPos.get(id)
+    if (cached) return cached
+    const node = byId.get(id)
+    if (!node || visiting.has(id)) return { x: 0, y: 0 }
+    visiting.add(id)
+    const parentPos = node.parentId ? resolvePos(node.parentId, visiting) : { x: 0, y: 0 }
+    const pos = { x: parentPos.x + node.position.x, y: parentPos.y + node.position.y }
+    absPos.set(id, pos)
+    return pos
+  }
+  const boxes = new Map<string, AbsoluteNodeBox>()
+  for (const n of nodes) {
+    const pos = resolvePos(n.id)
+    const collapsed = !!n.data && 'collapsed' in n.data && !!n.data.collapsed
+    boxes.set(n.id, {
+      x: pos.x,
+      y: pos.y,
+      width: n.measured?.width ?? n.width ?? 0,
+      height: n.measured?.height ?? n.height ?? 0,
+      isLeaf: n.type !== 'container' || collapsed,
+    })
+  }
+  return boxes
+}
+
+/**
+ * Computes a panned viewport (keeping zoom fixed) that compensates for the centroid shift of
+ * currently visible nodes after a spacing re-layout, so the focused region expands in place.
+ */
+export function viewportAnchoredAfterSpacing({
+  prevBoxes,
+  nextBoxes,
+  viewport,
+  viewportSize,
+}: {
+  prevBoxes: ReadonlyMap<string, AbsoluteNodeBox>
+  nextBoxes: ReadonlyMap<string, AbsoluteNodeBox>
+  viewport: Viewport
+  viewportSize: { width: number; height: number }
+}): Viewport | null {
+  if (viewportSize.width <= 0 || viewportSize.height <= 0 || viewport.zoom <= 0) return null
+  const visLeft = -viewport.x / viewport.zoom
+  const visTop = -viewport.y / viewport.zoom
+  const visRight = (viewportSize.width - viewport.x) / viewport.zoom
+  const visBottom = (viewportSize.height - viewport.y) / viewport.zoom
+
+  const commonIds: string[] = []
+  const commonLeafIds: string[] = []
+  const visibleIds: string[] = []
+  const visibleLeafIds: string[] = []
+
+  for (const [id, prev] of prevBoxes) {
+    if (!nextBoxes.has(id)) continue
+    commonIds.push(id)
+    if (prev.isLeaf) commonLeafIds.push(id)
+    const intersects =
+      prev.x + prev.width >= visLeft &&
+      prev.x <= visRight &&
+      prev.y + prev.height >= visTop &&
+      prev.y <= visBottom
+    if (intersects) {
+      visibleIds.push(id)
+      if (prev.isLeaf) visibleLeafIds.push(id)
+    }
+  }
+
+  const targetIds =
+    visibleLeafIds.length > 0
+      ? visibleLeafIds
+      : visibleIds.length > 0
+        ? visibleIds
+        : commonLeafIds.length > 0
+          ? commonLeafIds
+          : commonIds
+  if (targetIds.length === 0) return null
+
+  let prevSumX = 0
+  let prevSumY = 0
+  let nextSumX = 0
+  let nextSumY = 0
+  for (const id of targetIds) {
+    const p = prevBoxes.get(id)!
+    const n = nextBoxes.get(id)!
+    prevSumX += p.x + p.width / 2
+    prevSumY += p.y + p.height / 2
+    nextSumX += n.x + n.width / 2
+    nextSumY += n.y + n.height / 2
+  }
+  const dx = (nextSumX - prevSumX) / targetIds.length
+  const dy = (nextSumY - prevSumY) / targetIds.length
+  return {
+    x: viewport.x - dx * viewport.zoom,
+    y: viewport.y - dy * viewport.zoom,
+    zoom: viewport.zoom,
   }
 }
 
@@ -515,6 +648,8 @@ interface Props {
   perspectiveId?: string
   collapsed: ReadonlySet<string>
   layout: LayoutKind
+  spacing?: number
+  onSpacingChange?: (spacing: number) => void
   selection: Selection | null
   focus: FocusRequest | null
   flow?: Flow
@@ -836,6 +971,8 @@ export function Diagram({
   perspectiveId,
   collapsed,
   layout,
+  spacing = DEFAULT_NODE_SPACING,
+  onSpacingChange,
   selection,
   focus,
   flow,
@@ -867,6 +1004,54 @@ export function Diagram({
   const [badgesMenuOpen, setBadgesMenuOpen] = useState(false)
   const badgesMenuRef = useRef<HTMLDivElement>(null)
   const [pngCopied, setPngCopied] = useState(false)
+  const [sliderSpacing, setSliderSpacing] = useState(spacing)
+  const spacingDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingSpacingRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    setSliderSpacing(spacing)
+  }, [spacing])
+
+  useEffect(
+    () => () => {
+      if (spacingDebounceRef.current) clearTimeout(spacingDebounceRef.current)
+    },
+    [],
+  )
+
+  const commitSpacing = useCallback(
+    (value: number) => {
+      if (spacingDebounceRef.current) {
+        clearTimeout(spacingDebounceRef.current)
+        spacingDebounceRef.current = null
+      }
+      pendingSpacingRef.current = null
+      const next = clampNodeSpacing(value)
+      setSliderSpacing(next)
+      if (next !== spacing) onSpacingChange?.(next)
+    },
+    [spacing, onSpacingChange],
+  )
+
+  const scheduleSpacing = useCallback(
+    (value: number) => {
+      const next = clampNodeSpacing(value)
+      setSliderSpacing(next)
+      pendingSpacingRef.current = next
+      if (spacingDebounceRef.current) clearTimeout(spacingDebounceRef.current)
+      spacingDebounceRef.current = setTimeout(() => {
+        spacingDebounceRef.current = null
+        const pending = pendingSpacingRef.current
+        pendingSpacingRef.current = null
+        if (pending !== null && pending !== spacing) onSpacingChange?.(pending)
+      }, 120)
+    },
+    [spacing, onSpacingChange],
+  )
+
+  const flushSpacing = useCallback(() => {
+    if (pendingSpacingRef.current !== null) commitSpacing(pendingSpacingRef.current)
+  }, [commitSpacing])
   const toggleGrid = () => {
     const next = !showGrid
     saveFlag(SHOW_GRID_KEY, next)
@@ -934,6 +1119,7 @@ export function Diagram({
     collapsed: ReadonlySet<string>
     flow?: Flow
     rerunKey: number
+    spacing: number
   } | null>(null)
 
   useEffect(() => {
@@ -1115,7 +1301,7 @@ export function Diagram({
   useEffect(() => {
     const id = ++runId.current
     const prev = prevRun.current
-    prevRun.current = { arch, perspectiveId, layout, collapsed, flow, rerunKey }
+    prevRun.current = { arch, perspectiveId, layout, collapsed, flow, rerunKey, spacing }
     const animateTransition = shouldAnimateLayoutTransition(prev, { arch, perspectiveId })
     dragActiveRef.current = false
     dragBeforeRef.current = null
@@ -1126,14 +1312,27 @@ export function Diagram({
       prev.layout === layout &&
       prev.collapsed === collapsed &&
       prev.flow === flow &&
+      prev.spacing === spacing &&
       prev.rerunKey !== rerunKey
+    const isSpacingChange =
+      !!prev &&
+      prev.arch === arch &&
+      prev.perspectiveId === perspectiveId &&
+      prev.layout === layout &&
+      prev.collapsed === collapsed &&
+      prev.flow === flow &&
+      prev.rerunKey === rerunKey &&
+      prev.spacing !== spacing
     const rerunBefore = isRerun ? captureNodeGeometry(nodesRef.current) : null
+    const spacingAnchorBefore = isSpacingChange ? computeAbsoluteBoxes(nodesRef.current) : null
+
     // Collapsing only: keep existing positions instead of re-running the layout.
     const onlyCollapsed =
       prev &&
       prev.arch === arch &&
       prev.perspectiveId === perspectiveId &&
       prev.layout === layout &&
+      prev.spacing === spacing &&
       collapsed.size > prev.collapsed.size &&
       [...prev.collapsed].every((c) => collapsed.has(c))
     const prevBoxes = new Map(nodesRef.current.map((n) => [n.id, n]))
@@ -1152,7 +1351,7 @@ export function Diagram({
             }),
           ),
         )
-      : computeLayout(graph.nodes, graph.edges, layout)
+      : computeLayout(graph.nodes, graph.edges, layout, spacing)
     layoutPromise
       .then((boxes) => {
         if (id !== runId.current) return
@@ -1252,6 +1451,19 @@ export function Diagram({
         setAnimate(animateTransition)
         setNodes(fNodes)
         setEdges(fEdges)
+        if (spacingAnchorBefore) {
+          const anchored = viewportAnchoredAfterSpacing({
+            prevBoxes: spacingAnchorBefore,
+            nextBoxes: computeAbsoluteBoxes(fNodes),
+            viewport: getViewport(),
+            viewportSize: store.viewportStore.getState(),
+          })
+          if (anchored) {
+            fullscreenRecenterRef.current?.cancel()
+            savedFullscreenViewRef.current = null
+            void setViewport(anchored, animateTransition ? { duration: 400 } : undefined)
+          }
+        }
         if (rerunBefore && onRecordCommand) {
           const diff = diffNodeGeometry(rerunBefore, captureNodeGeometry(fNodes))
           if (diff) {
@@ -1290,7 +1502,7 @@ export function Diagram({
         console.error('Layout failed', err)
         layoutPending.current = false
       })
-  }, [graph, layout, arch, perspectiveId, collapsed, flow, rerunKey, fitView, applyFocus, setNodes, setEdges, onRecordCommand])
+  }, [graph, layout, spacing, arch, perspectiveId, collapsed, flow, rerunKey, fitView, applyFocus, setNodes, setEdges, onRecordCommand, getViewport, setViewport, store])
 
   useEffect(() => {
     if (!focus) return
@@ -2006,6 +2218,54 @@ export function Diagram({
               <UiIcon name={isFullscreen ? 'minimize' : 'maximize'} size={19} />
             </ControlButton>
           </Controls>
+        )}
+        {showControls && onSpacingChange && (
+          <div
+            className="diagram-spacing-control"
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <input
+              type="range"
+              className="diagram-spacing-slider"
+              min={MIN_NODE_SPACING}
+              max={MAX_NODE_SPACING}
+              step={NODE_SPACING_STEP}
+              value={sliderSpacing}
+              style={
+                {
+                  '--spacing-pct': `${((sliderSpacing - MIN_NODE_SPACING) / (MAX_NODE_SPACING - MIN_NODE_SPACING)) * 100}%`,
+                } as CSSProperties
+              }
+              aria-label="Spacing between components"
+              title="Adjust spacing between components (double-click to reset)"
+              onChange={(e) => scheduleSpacing(Number(e.target.value))}
+              onPointerUp={(e) => {
+                flushSpacing()
+                e.currentTarget.blur()
+              }}
+              onKeyUp={flushSpacing}
+              onBlur={flushSpacing}
+              onDoubleClick={(e) => {
+                commitSpacing(DEFAULT_NODE_SPACING)
+                e.currentTarget.blur()
+              }}
+            />
+            <button
+              type="button"
+              className={`diagram-spacing-value${sliderSpacing !== DEFAULT_NODE_SPACING ? ' is-custom' : ''}`}
+              onClick={(e) => {
+                commitSpacing(DEFAULT_NODE_SPACING)
+                e.currentTarget.blur()
+              }}
+              disabled={sliderSpacing === DEFAULT_NODE_SPACING}
+              title={sliderSpacing === DEFAULT_NODE_SPACING ? 'Default spacing (1.0×)' : 'Reset spacing to 1.0×'}
+              aria-label={`Spacing ${sliderSpacing.toFixed(1)}×, click to reset to 1.0×`}
+            >
+              {sliderSpacing.toFixed(1)}×
+            </button>
+          </div>
         )}
       </ReactFlow>
       </EdgeLabelHoverContext.Provider>

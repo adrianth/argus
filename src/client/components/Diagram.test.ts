@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   advanceEdgeHoverOnMove,
   attachViewportGestures,
+  computeAbsoluteBoxes,
   computeEdgeZIndex,
   computeNodeZIndex,
   computeReadableFocusViewport,
@@ -33,6 +34,7 @@ import {
   selectionAfterNodeClick,
   shouldAnimateLayoutTransition,
   shouldHideEdgeHoverCursor,
+  viewportAnchoredAfterSpacing,
   viewportCenterInFlow,
   viewportFittingBounds,
   viewportKeepingCenter,
@@ -1208,5 +1210,60 @@ describe('native fullscreen helpers', () => {
       }),
     ).toBe(false)
     expect(await exitNativeFullscreen({})).toBe(false)
+  })
+})
+
+describe('viewportAnchoredAfterSpacing', () => {
+  it('resolves nested node positions into absolute flow coordinates and identifies leaves', () => {
+    const boxes = computeAbsoluteBoxes([
+      { id: 'outer', type: 'container', position: { x: 100, y: 50 }, width: 400, height: 300, data: { collapsed: false } },
+      { id: 'inner', type: 'container', parentId: 'outer', position: { x: 20, y: 45 }, width: 250, height: 150, data: { collapsed: false } },
+      { id: 'comp', type: 'component', parentId: 'inner', position: { x: 15, y: 45 }, width: 196, height: 64 },
+      { id: 'collapsed', type: 'container', position: { x: 600, y: 50 }, width: 228, height: 72, data: { collapsed: true } },
+    ])
+
+    expect(boxes.get('comp')).toEqual({ x: 135, y: 140, width: 196, height: 64, isLeaf: true })
+    expect(boxes.get('outer')?.isLeaf).toBe(false)
+    expect(boxes.get('collapsed')?.isLeaf).toBe(true)
+  })
+
+  it('pans the viewport by the visible leaf nodes centroid shift while keeping zoom fixed', () => {
+    const prevBoxes = computeAbsoluteBoxes([
+      { id: 'in-view-a', type: 'component', position: { x: 100, y: 100 }, width: 200, height: 60 },
+      { id: 'in-view-b', type: 'component', position: { x: 100, y: 200 }, width: 200, height: 60 },
+      { id: 'off-screen', type: 'component', position: { x: 2000, y: 2000 }, width: 200, height: 60 },
+    ])
+    const nextBoxes = computeAbsoluteBoxes([
+      { id: 'in-view-a', type: 'component', position: { x: 180, y: 140 }, width: 200, height: 60 },
+      { id: 'in-view-b', type: 'component', position: { x: 180, y: 320 }, width: 200, height: 60 },
+      { id: 'off-screen', type: 'component', position: { x: 4000, y: 4000 }, width: 200, height: 60 },
+    ])
+    // Viewport sees flow rect [0..500, 0..400] at zoom 2.
+    // Visible leaves centroid shifts from (200, 180) to (280, 260) => dx = +80, dy = +80.
+    const next = viewportAnchoredAfterSpacing({
+      prevBoxes,
+      nextBoxes,
+      viewport: { x: 0, y: 0, zoom: 2 },
+      viewportSize: { width: 1000, height: 800 },
+    })
+
+    expect(next).toEqual({ x: -160, y: -160, zoom: 2 })
+  })
+
+  it('falls back to all common leaves when no node intersects the viewport', () => {
+    const prevBoxes = computeAbsoluteBoxes([
+      { id: 'a', type: 'component', position: { x: 1000, y: 1000 }, width: 100, height: 50 },
+    ])
+    const nextBoxes = computeAbsoluteBoxes([
+      { id: 'a', type: 'component', position: { x: 1120, y: 1060 }, width: 100, height: 50 },
+    ])
+    const next = viewportAnchoredAfterSpacing({
+      prevBoxes,
+      nextBoxes,
+      viewport: { x: 0, y: 0, zoom: 0.5 },
+      viewportSize: { width: 400, height: 300 },
+    })
+
+    expect(next).toEqual({ x: -60, y: -30, zoom: 0.5 })
   })
 })

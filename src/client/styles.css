@@ -839,6 +839,101 @@ background-size: 14px 14px;
   accent-color: var(--accent);
   cursor: pointer;
 }
+.diagram-spacing-control {
+  position: absolute;
+  right: 15px;
+  bottom: 15px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 31px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--control-bg);
+  color: var(--muted);
+}
+.diagram-spacing-slider {
+  --slider-fill: color-mix(in srgb, var(--muted) 55%, var(--control-bg));
+  --slider-track: color-mix(in srgb, var(--muted) 22%, var(--control-bg));
+  --slider-thumb: color-mix(in srgb, var(--text) 18%, var(--muted));
+  -webkit-appearance: none;
+  appearance: none;
+  width: 96px;
+  height: 16px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.diagram-spacing-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--slider-fill) 0%,
+    var(--slider-fill) var(--spacing-pct, 25%),
+    var(--slider-track) var(--spacing-pct, 25%),
+    var(--slider-track) 100%
+  );
+}
+.diagram-spacing-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  margin-top: -3.5px;
+  border: none;
+  border-radius: 50%;
+  background: var(--slider-thumb);
+}
+.diagram-spacing-slider:hover::-webkit-slider-thumb,
+.diagram-spacing-slider:active::-webkit-slider-thumb {
+  background: color-mix(in srgb, var(--text) 65%, var(--muted));
+}
+.diagram-spacing-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--slider-track);
+}
+.diagram-spacing-slider::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--slider-fill);
+}
+.diagram-spacing-slider::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border: none;
+  border-radius: 50%;
+  background: var(--slider-thumb);
+}
+.diagram-spacing-slider:hover::-moz-range-thumb,
+.diagram-spacing-slider:active::-moz-range-thumb {
+  background: color-mix(in srgb, var(--text) 65%, var(--muted));
+}
+.diagram-spacing-value {
+  min-width: 34px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  line-height: 1;
+}
+.diagram-spacing-value.is-custom {
+  color: var(--text);
+  cursor: pointer;
+}
+.diagram-spacing-value.is-custom:hover {
+  background: var(--control-hover);
+}
+.diagram-spacing-value:disabled {
+  cursor: default;
+}
 /* Edges */
 /* Edge SVGs sit in a 0×0 layer and paint via overflow:visible. A global `svg { max-width: 100% }` (e.g. injected by SharePoint's HTML viewer) would clamp them to zero and hide every edge. */
 .react-flow .react-flow__edges svg {

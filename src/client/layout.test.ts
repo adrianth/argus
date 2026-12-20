@@ -1,6 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { GEdge, GNode } from './graph'
-import { CONTAINER_PADDING, GRID_SIZE, LAYOUTS, computeLayout, containerTopPadding, snapToGrid } from './layout'
+import {
+  CONTAINER_PADDING,
+  DEFAULT_NODE_SPACING,
+  GRID_SIZE,
+  LAYOUTS,
+  MAX_NODE_SPACING,
+  MIN_NODE_SPACING,
+  clampNodeSpacing,
+  computeLayout,
+  containerTopPadding,
+  snapToGrid,
+} from './layout'
 
 function sampleGraph(): { nodes: GNode[]; edges: GEdge[] } {
   const nodes: GNode[] = [
@@ -176,5 +187,60 @@ describe('computeLayout grid alignment', () => {
     const aRad = rad.get('worker-a')!
     const dist = Math.hypot(aRad.x - queueRad.x, aRad.y - queueRad.y)
     expect(dist).toBeGreaterThanOrEqual(180)
+  })
+
+  it('clamps and rounds spacing multipliers to valid bounds', () => {
+    expect(clampNodeSpacing(Number.NaN)).toBe(DEFAULT_NODE_SPACING)
+    expect(clampNodeSpacing(Number.POSITIVE_INFINITY)).toBe(DEFAULT_NODE_SPACING)
+    expect(clampNodeSpacing(0.1)).toBe(MIN_NODE_SPACING)
+    expect(clampNodeSpacing(5)).toBe(MAX_NODE_SPACING)
+    expect(clampNodeSpacing(1.26)).toBe(1.3)
+  })
+
+  it('scales distances between nodes and layers with the spacing multiplier while keeping group padding fixed', async () => {
+    const nodes: GNode[] = [
+      { id: 'group', kind: 'group', label: 'Services', memberCount: 3, depth: 0 },
+      { id: 'api', kind: 'component', parentId: 'group' },
+      { id: 'worker-a', kind: 'component', parentId: 'group' },
+      { id: 'worker-b', kind: 'component', parentId: 'group' },
+    ]
+    const edges: GEdge[] = [
+      { id: 'e1', source: 'api', target: 'worker-a', connectionIds: ['c1'] },
+      { id: 'e2', source: 'api', target: 'worker-b', connectionIds: ['c2'] },
+    ]
+
+    const compact = await computeLayout(nodes, edges, 'layered-down', 0.5)
+    const normal = await computeLayout(nodes, edges, 'layered-down', 1)
+    const wide = await computeLayout(nodes, edges, 'layered-down', 2)
+
+    const gapY = (boxes: Map<string, { x: number; y: number; width: number; height: number }>) => {
+      const api = boxes.get('api')!
+      const a = boxes.get('worker-a')!
+      const b = boxes.get('worker-b')!
+      return Math.min(a.y, b.y) - (api.y + api.height)
+    }
+    const gapX = (boxes: Map<string, { x: number; y: number; width: number; height: number }>) => {
+      const a = boxes.get('worker-a')!
+      const b = boxes.get('worker-b')!
+      return Math.max(a.x, b.x) - (Math.min(a.x, b.x) + a.width)
+    }
+
+    expect(gapY(compact)).toBeLessThan(gapY(normal))
+    expect(gapY(wide)).toBeGreaterThan(gapY(normal))
+    expect(gapX(compact)).toBeLessThan(gapX(normal))
+    expect(gapX(wide)).toBeGreaterThan(gapX(normal))
+
+    // Group padding stays fixed even at 2x spacing (top padding uses containerTopPadding, which reserves wrapped height in Node).
+    const normalChildren = ['api', 'worker-a', 'worker-b'].map((id) => normal.get(id)!)
+    const wideGroup = wide.get('group')!
+    const wideChildren = ['api', 'worker-a', 'worker-b'].map((id) => wide.get(id)!)
+    expect(Math.min(...wideChildren.map((c) => c.x))).toBe(CONTAINER_PADDING.left)
+    expect(Math.min(...wideChildren.map((c) => c.y))).toBe(Math.min(...normalChildren.map((c) => c.y)))
+    const rightPad = wideGroup.width - Math.max(...wideChildren.map((c) => c.x + c.width))
+    const bottomPad = wideGroup.height - Math.max(...wideChildren.map((c) => c.y + c.height))
+    expect(rightPad).toBeGreaterThanOrEqual(CONTAINER_PADDING.right)
+    expect(rightPad).toBeLessThan(CONTAINER_PADDING.right + GRID_SIZE)
+    expect(bottomPad).toBeGreaterThanOrEqual(CONTAINER_PADDING.bottom)
+    expect(bottomPad).toBeLessThan(CONTAINER_PADDING.bottom + GRID_SIZE)
   })
 })
