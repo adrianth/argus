@@ -731,7 +731,7 @@ background-size: 14px 14px;
   --xy-controls-button-background-color-hover-default: var(--control-hover);
   --xy-controls-button-color-hover-default: var(--text);
 }
-/* Document details shown behind the diagram while the grid is visible. */
+/* Document details shown behind the diagram. */
 .diagram-doc-info {
   position: absolute;
   top: 12px;
@@ -802,13 +802,12 @@ background-size: 14px 14px;
   fill: none;
 }
 .controls-menu {
-  position: relative;
+  position: static;
 }
 .controls-menu-panel {
   position: absolute;
   left: calc(100% + 6px);
-  top: 50%;
-  transform: translateY(-50%);
+  bottom: 0;
   z-index: 50;
   padding: 4px;
   background: var(--panel);
@@ -834,10 +833,37 @@ background-size: 14px 14px;
 .controls-menu-option:hover {
   background: var(--code-bg);
 }
-.controls-menu-option input[type='checkbox'] {
+.controls-menu-option input[type='checkbox'],
+.controls-menu-option input[type='radio'] {
   margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
+}
+.controls-menu-section-label {
+  padding: 6px 10px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  user-select: none;
+}
+.controls-menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+.controls-connector-icon {
+  flex: none;
+  color: var(--muted);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.controls-menu-option:has(input:checked) .controls-connector-icon {
+  color: var(--accent);
 }
 .diagram-spacing-control {
   position: absolute;
@@ -1013,7 +1039,7 @@ background-size: 14px 14px;
   pointer-events: none;
 }
 .edge-labels.over-hovered-container {
-  z-index: 1150;
+  z-index: 1160;
 }
 .edge-labels.over-container {
   z-index: 1300;

@@ -44,7 +44,16 @@ import {
 import { EdgeLabelHoverContext, type EdgeLabelHoverInfo, type Selection } from '../context'
 import { isEditableTarget } from '../clipboard'
 import { ComponentNode, ContainerNode, type ComponentData, type ContainerData } from './nodes'
-import { FloatingEdge, isPointInEdgeLabelBox, rectOf, type EdgeLinkDirection, type FloatingEdgeData } from './FloatingEdge'
+import {
+  CONNECTOR_STYLE_LABELS,
+  CONNECTOR_STYLES,
+  FloatingEdge,
+  isPointInEdgeLabelBox,
+  rectOf,
+  type ConnectorStyle,
+  type EdgeLinkDirection,
+  type FloatingEdgeData,
+} from './FloatingEdge'
 import { UiIcon } from '../icons'
 
 const SHOW_GRID_KEY = 'argus.showGrid'
@@ -736,8 +745,8 @@ const SELECTED_CONTAINER_Z = 1200
 const NESTED_CONTAINER_Z = SELECTED_CONTAINER_Z + 1
 // Hovered expanded groups sit above default elements and unrelated edge labels (1100), but below active/selected containers (1200).
 const HOVERED_CONTAINER_Z = 1120
-const OVER_HOVERED_CONTAINER_EDGE_Z = 1150
-const HOVERED_CONTAINER_NODE_Z = 1160
+const HOVERED_CONTAINER_NODE_Z = 1150
+const OVER_HOVERED_CONTAINER_EDGE_Z = 1160
 const EDGE_Z = 20
 // Connections touching a selected component are drawn above it; an explicitly selected connection is above those.
 const LINKED_EDGE_Z = SELECTED_NODE_Z + 1
@@ -1097,8 +1106,9 @@ export function Diagram({
   const [showGrid, setShowGrid] = useState(() => loadFlag(SHOW_GRID_KEY, true))
   const [showLifecycleBadges, setShowLifecycleBadges] = useState(() => loadFlag(SHOW_LIFECYCLE_BADGES_KEY, false))
   const [showConfidenceBadges, setShowConfidenceBadges] = useState(() => loadFlag(SHOW_CONFIDENCE_BADGES_KEY, false))
-  const [badgesMenuOpen, setBadgesMenuOpen] = useState(false)
-  const badgesMenuRef = useRef<HTMLDivElement>(null)
+  const [connectorStyle, setConnectorStyle] = useState<ConnectorStyle>('straight')
+  const [overlaysMenuOpen, setOverlaysMenuOpen] = useState(false)
+  const overlaysMenuRef = useRef<HTMLDivElement>(null)
   const [pngCopied, setPngCopied] = useState(false)
   const [sliderSpacing, setSliderSpacing] = useState(spacing)
   const spacingDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -1164,19 +1174,19 @@ export function Diagram({
     setShowConfidenceBadges(next)
   }
   useEffect(() => {
-    if (!showControls) setBadgesMenuOpen(false)
+    if (!showControls) setOverlaysMenuOpen(false)
   }, [showControls])
   useEffect(() => {
-    if (!badgesMenuOpen || !showControls) return
+    if (!overlaysMenuOpen || !showControls) return
     const onPointerDown = (e: PointerEvent) => {
-      if (badgesMenuRef.current && !badgesMenuRef.current.contains(e.target as HTMLElement)) {
-        setBadgesMenuOpen(false)
+      if (overlaysMenuRef.current && !overlaysMenuRef.current.contains(e.target as HTMLElement)) {
+        setOverlaysMenuOpen(false)
       }
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopImmediatePropagation()
-        setBadgesMenuOpen(false)
+        setOverlaysMenuOpen(false)
       }
     }
     document.addEventListener('pointerdown', onPointerDown)
@@ -1185,7 +1195,7 @@ export function Diagram({
       document.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [badgesMenuOpen])
+  }, [overlaysMenuOpen])
 
   useEffect(() => {
     const el = diagramRef.current
@@ -1957,16 +1967,16 @@ export function Diagram({
           ? stepIndex + 1
           : undefined
       const zIndex = computeEdgeZIndex({ hovered, selected, linkDirection, overContainer: over, overHoveredContainer: overHovered })
-      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && !!e.data?.overHoveredContainer === overHovered && !!e.data?.hovered === hovered && !!e.data?.hoverDetails === hoverDetails && e.data?.hoverPoint === hoverPoint && e.data?.activeStep === activeStep && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && m?.color === color && m.width === size && m.height === size) return e
+      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && !!e.data?.overHoveredContainer === overHovered && !!e.data?.hovered === hovered && !!e.data?.hoverDetails === hoverDetails && e.data?.hoverPoint === hoverPoint && e.data?.activeStep === activeStep && e.data?.connectorStyle === connectorStyle && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && m?.color === color && m.width === size && m.height === size) return e
       return {
         ...e,
         selected,
         zIndex,
-        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, overHoveredContainer: overHovered, hovered, hoverDetails, hoverPoint, activeStep, showLifecycleBadges, showConfidenceBadges },
+        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, overHoveredContainer: overHovered, hovered, hoverDetails, hoverPoint, activeStep, connectorStyle, showLifecycleBadges, showConfidenceBadges },
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
-  }, [edges, nodes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredExpandedContainerId, hoveredEdge, flow, stepIndex, showLifecycleBadges, showConfidenceBadges, getInternalNode, getViewport, store])
+  }, [edges, nodes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredExpandedContainerId, hoveredEdge, flow, stepIndex, connectorStyle, showLifecycleBadges, showConfidenceBadges, getInternalNode, getViewport, store])
 
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(() => !!getFullscreenElement(document))
   const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false)
@@ -2416,7 +2426,7 @@ export function Diagram({
         proOptions={{ hideAttribution: true }}
       >
         {showGrid && <Background gap={GRID_SIZE} />}
-        {showGrid && arch.document && (
+        {arch.document && (
           <div className="diagram-doc-info">
             <div className="diagram-doc-name">{arch.document.name}</div>
             {arch.document.lastReviewed && <div>Last reviewed: {arch.document.lastReviewed}</div>}
@@ -2442,28 +2452,23 @@ export function Diagram({
             >
               <UiIcon name="scan" size={19} />
             </ControlButton>
-            <ControlButton
-              onClick={toggleGrid}
-              title={showGrid ? 'Hide grid' : 'Show grid'}
-              aria-label={showGrid ? 'Hide grid' : 'Show grid'}
-              aria-pressed={showGrid}
-              className={showGrid ? 'is-active' : undefined}
-            >
-              <UiIcon name="grid" size={19} />
-            </ControlButton>
-            <div className="controls-menu" ref={badgesMenuRef}>
+            <div className="controls-menu" ref={overlaysMenuRef}>
               <ControlButton
-                onClick={() => setBadgesMenuOpen((o) => !o)}
-                title="Badges"
-                aria-label="Badges"
+                onClick={() => setOverlaysMenuOpen((o) => !o)}
+                title="Overlays & visualization"
+                aria-label="Overlays & visualization"
                 aria-haspopup="dialog"
-                aria-expanded={badgesMenuOpen}
-                className={showLifecycleBadges || showConfidenceBadges ? 'is-active' : undefined}
+                aria-expanded={overlaysMenuOpen}
               >
-                <UiIcon name="info" size={19} />
+                <UiIcon name="eye" size={19} />
               </ControlButton>
-              {badgesMenuOpen && (
-                <div className="controls-menu-panel" role="group" aria-label="Badge visibility">
+              {overlaysMenuOpen && (
+                <div className="controls-menu-panel" role="group" aria-label="Overlays & visualization">
+                  <div className="controls-menu-section-label">Overlays</div>
+                  <label className="controls-menu-option">
+                    <input type="checkbox" checked={showGrid} onChange={toggleGrid} />
+                    <span>Grid</span>
+                  </label>
                   <label className="controls-menu-option">
                     <input type="checkbox" checked={showLifecycleBadges} onChange={toggleLifecycleBadges} />
                     <span>Lifecycle</span>
@@ -2472,6 +2477,24 @@ export function Diagram({
                     <input type="checkbox" checked={showConfidenceBadges} onChange={toggleConfidenceBadges} />
                     <span>Confidence</span>
                   </label>
+                  <div className="controls-menu-divider" role="separator" />
+                  <div className="controls-menu-section-label">Connectors</div>
+                  {CONNECTOR_STYLES.map((style) => (
+                    <label key={style} className="controls-menu-option">
+                      <input
+                        type="radio"
+                        name="argus-connector-style"
+                        value={style}
+                        checked={connectorStyle === style}
+                        onChange={() => setConnectorStyle(style)}
+                      />
+                      <svg className="controls-connector-icon" viewBox="0 0 24 12" width="24" height="12" aria-hidden="true">
+                        {style === 'straight' && <path d="M2 10 L22 2" />}
+                        {style === 'sinusoid' && <path d="M2 10 C12 10 12 2 22 2" />}
+                      </svg>
+                      <span>{CONNECTOR_STYLE_LABELS[style]}</span>
+                    </label>
+                  ))}
                 </div>
               )}
             </div>

@@ -3,6 +3,7 @@ import {
   BaseEdge,
   EdgeLabelRenderer,
   getStraightPath,
+  Position,
   useInternalNode,
   type Edge,
   type EdgeProps,
@@ -14,6 +15,15 @@ import type { Confidence, Interaction, Lifecycle } from '../model'
 import { ConfidenceBadge, LIFECYCLE_BADGE, LifecycleBadge, type ComponentData, type ContainerData } from './nodes'
 
 export type EdgeLinkDirection = 'outgoing' | 'incoming'
+
+export type ConnectorStyle = 'straight' | 'sinusoid'
+
+export const CONNECTOR_STYLES: readonly ConnectorStyle[] = ['straight', 'sinusoid']
+
+export const CONNECTOR_STYLE_LABELS: Record<ConnectorStyle, string> = {
+  straight: 'Straight',
+  sinusoid: 'Sinusoid',
+}
 
 export interface EdgeLabelSpec {
   label?: string
@@ -27,6 +37,7 @@ export interface FloatingEdgeData extends EdgeLabelSpec, Record<string, unknown>
   /** 1-based step number currently selected in the active flow, when this edge holds multiple steps. */
   activeStep?: number
   interaction?: Interaction
+  connectorStyle?: ConnectorStyle
   showLifecycleBadges?: boolean
   showConfidenceBadges?: boolean
   connectionIds: string[]
@@ -222,6 +233,64 @@ export function estimateEdgeLabelSize(
 }
 
 /** Computes `[lx, ly]` for an edge label, sliding bidirectional labels along their lines towards their sources until they clear. */
+/** Determines which face of `r` the border point `(px, py)` lies on. */
+export function rectFace(r: Rect, px: number, py: number): Position {
+  const dx = (px - r.cx) / (r.hw || 1)
+  const dy = (py - r.cy) / (r.hh || 1)
+  if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? Position.Right : Position.Left
+  return dy >= 0 ? Position.Bottom : Position.Top
+}
+
+/** Computes a smooth single S-curve (symmetric eased cubic Bezier) between two faces. */
+export function getSinusoidPath(params: {
+  sourceX: number
+  sourceY: number
+  targetX: number
+  targetY: number
+  sourcePosition: Position
+  targetPosition: Position
+}): [path: string, labelX: number, labelY: number] {
+  const { sourceX: sx, sourceY: sy, targetX: tx, targetY: ty, sourcePosition, targetPosition } = params
+  const mx = (sx + tx) / 2
+  const my = (sy + ty) / 2
+  const isHoriz = (pos: Position) => pos === Position.Left || pos === Position.Right
+  const c1x = isHoriz(sourcePosition) ? mx : sx
+  const c1y = isHoriz(sourcePosition) ? sy : my
+  const c2x = isHoriz(targetPosition) ? mx : tx
+  const c2y = isHoriz(targetPosition) ? ty : my
+  // Evaluate cubic Bezier at t = 0.5 for exact curve midpoint.
+  const lx = 0.125 * sx + 0.375 * c1x + 0.375 * c2x + 0.125 * tx
+  const ly = 0.125 * sy + 0.375 * c1y + 0.375 * c2y + 0.125 * ty
+  return [`M${sx},${sy} C${c1x},${c1y} ${c2x},${c2y} ${tx},${ty}`, lx, ly]
+}
+
+/** Computes SVG path data and label midpoint for the chosen connector style. */
+export function edgePath(
+  sr: Rect,
+  tr: Rect,
+  sx: number,
+  sy: number,
+  tx: number,
+  ty: number,
+  style: ConnectorStyle = 'straight',
+): { path: string; labelX: number; labelY: number } {
+  if (style === 'straight') {
+    const [path, labelX, labelY] = getStraightPath({ sourceX: sx, sourceY: sy, targetX: tx, targetY: ty })
+    return { path, labelX, labelY }
+  }
+  const sourcePosition = rectFace(sr, sx, sy)
+  const targetPosition = rectFace(tr, tx, ty)
+  const [path, labelX, labelY] = getSinusoidPath({
+    sourceX: sx,
+    sourceY: sy,
+    targetX: tx,
+    targetY: ty,
+    sourcePosition,
+    targetPosition,
+  })
+  return { path, labelX, labelY }
+}
+
 export function edgeLabelPosition(
   sr: Rect,
   tr: Rect,
@@ -231,8 +300,8 @@ export function edgeLabelPosition(
   ty: number,
   data: FloatingEdgeData,
 ): [number, number] {
-  const mx = (sx + tx) / 2
-  const my = (sy + ty) / 2
+  const style = data.connectorStyle ?? 'straight'
+  const { labelX: mx, labelY: my } = edgePath(sr, tr, sx, sy, tx, ty, style)
   if (!data.hasReverse || !hasVisibleEdgeLabel(data)) return [mx, my]
   if (
     data.reverseLabel &&
@@ -246,8 +315,7 @@ export function edgeLabelPosition(
     return [mx, my]
   }
   const [rsx, rsy, rtx, rty] = edgeEndpoints(tr, sr, true)
-  const rmx = (rsx + rtx) / 2
-  const rmy = (rsy + rty) / 2
+  const { labelX: rmx, labelY: rmy } = edgePath(tr, sr, rsx, rsy, rtx, rty, style)
   const ox = mx - rmx
   const oy = my - rmy
   const len = Math.hypot(tx - sx, ty - sy) || 1
@@ -348,7 +416,7 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
   const sr = rectOf(s)
   const tr = rectOf(t)
   const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, data.hasReverse)
-  const [path] = getStraightPath({ sourceX: sx, sourceY: sy, targetX: tx, targetY: ty })
+  const { path } = edgePath(sr, tr, sx, sy, tx, ty, data.connectorStyle)
   const items = data.stepItems
   const showLabel = hasVisibleEdgeLabel(data)
   const [lx, ly] = resolvedEdgeLabelPosition(sr, tr, sx, sy, tx, ty, data)

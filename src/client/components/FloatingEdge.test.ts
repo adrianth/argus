@@ -1,17 +1,22 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { Position } from '@xyflow/react'
 import { describe, expect, it } from 'vitest'
 import {
+  CONNECTOR_STYLES,
   EdgeBadges,
   edgeEndpoints,
   edgeLabelPosition,
   edgeMotionTiming,
+  edgePath,
   endpointSummary,
   estimateEdgeLabelSize,
+  getSinusoidPath,
   hasVisibleEdgeLabel,
   isEdgeLabelInView,
   isEdgeLabelSelected,
   isPointInEdgeLabelBox,
+  rectFace,
   resolvedEdgeLabelPosition,
   type FloatingEdgeData,
   type Rect,
@@ -335,5 +340,71 @@ describe('hover label positioning and endpoint summary', () => {
       name: 'Core',
       typeLabel: 'group',
     })
+  })
+})
+
+describe('connector styles and edge paths', () => {
+  const sr: Rect = { cx: 0, cy: 0, hw: 50, hh: 25 }
+  const tr: Rect = { cx: 240, cy: 120, hw: 50, hh: 25 }
+
+  it('determines which face of a rectangle a border point lies on', () => {
+    expect(rectFace(sr, 50, 0)).toBe(Position.Right)
+    expect(rectFace(sr, -50, 0)).toBe(Position.Left)
+    expect(rectFace(sr, 0, 25)).toBe(Position.Bottom)
+    expect(rectFace(sr, 0, -25)).toBe(Position.Top)
+  })
+
+  it('builds valid SVG paths and finite midpoints for every connector style', () => {
+    const [sx, sy, tx, ty] = edgeEndpoints(sr, tr)
+    for (const style of CONNECTOR_STYLES) {
+      const result = edgePath(sr, tr, sx, sy, tx, ty, style)
+      expect(result.path.startsWith('M')).toBe(true)
+      expect(Number.isFinite(result.labelX)).toBe(true)
+      expect(Number.isFinite(result.labelY)).toBe(true)
+    }
+    const straight = edgePath(sr, tr, sx, sy, tx, ty, 'straight')
+    const sinusoid = edgePath(sr, tr, sx, sy, tx, ty, 'sinusoid')
+    expect(straight.path).not.toBe(sinusoid.path)
+    expect(sinusoid.path).toContain('C')
+  })
+
+  it('computes a symmetric S-curve midpoint for horizontal and vertical sinusoid paths', () => {
+    const [hPath, hx, hy] = getSinusoidPath({
+      sourceX: 0,
+      sourceY: 0,
+      targetX: 200,
+      targetY: 100,
+      sourcePosition: Position.Right,
+      targetPosition: Position.Left,
+    })
+    expect(hPath).toBe('M0,0 C100,0 100,100 200,100')
+    expect(hx).toBe(100)
+    expect(hy).toBe(50)
+
+    const [vPath, vx, vy] = getSinusoidPath({
+      sourceX: 0,
+      sourceY: 0,
+      targetX: 100,
+      targetY: 200,
+      sourcePosition: Position.Bottom,
+      targetPosition: Position.Top,
+    })
+    expect(vPath).toBe('M0,0 C0,100 100,100 100,200')
+    expect(vx).toBe(50)
+    expect(vy).toBe(100)
+  })
+
+  it('positions edge labels at the path midpoint across connector styles', () => {
+    const [sx, sy, tx, ty] = edgeEndpoints(sr, tr)
+    for (const style of CONNECTOR_STYLES) {
+      const { labelX, labelY } = edgePath(sr, tr, sx, sy, tx, ty, style)
+      const [lx, ly] = edgeLabelPosition(sr, tr, sx, sy, tx, ty, {
+        connectionIds: ['c1'],
+        label: 'calls',
+        connectorStyle: style,
+      })
+      expect(lx).toBeCloseTo(labelX, 5)
+      expect(ly).toBeCloseTo(labelY, 5)
+    }
   })
 })

@@ -1021,7 +1021,7 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(hoveredInsideActiveContainerZ).toBeLessThan(selectedNodeZ)
   })
 
-  it('elevates hovered connections above selected and linked connections, and connections over hovered containers above hovered containers but below active containers', () => {
+  it('elevates hovered connections above selected and linked connections, and connections over hovered containers above the hovered container and its child components', () => {
     const defaultZ = computeEdgeZIndex({ selected: false, overContainer: false })
     const overHoveredContainerZ = computeEdgeZIndex({ selected: false, overContainer: false, overHoveredContainer: true })
     const overContainerZ = computeEdgeZIndex({ selected: false, overContainer: true })
@@ -1032,13 +1032,23 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
       { type: 'container', zIndex: 0, data: { collapsed: false } },
       { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true, depth: 0 },
     )!
+    const componentInHoveredContainerZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, inHoveredContainer: true },
+    )!
+    const hoveredComponentZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true },
+    )!
 
     expect(hoveredZ).toBeGreaterThan(selectedZ)
     expect(selectedZ).toBeGreaterThan(linkedZ)
     expect(linkedZ).toBeGreaterThan(overContainerZ)
     expect(overContainerZ).toBeGreaterThan(overHoveredContainerZ)
-    expect(overHoveredContainerZ).toBeGreaterThan(hoveredExpandedContainerZ)
+    expect(overHoveredContainerZ).toBeGreaterThan(componentInHoveredContainerZ)
+    expect(componentInHoveredContainerZ).toBeGreaterThan(hoveredExpandedContainerZ)
     expect(overHoveredContainerZ).toBeGreaterThan(defaultZ)
+    expect(hoveredComponentZ).toBeGreaterThan(selectedZ)
   })
 
   it('checks whether a flow-space point lies inside a container rect', () => {
