@@ -20,6 +20,7 @@ import { displayName, type Flow } from '../model'
 import { projectGraph } from '../graph'
 import {
   COLLAPSED_SIZE,
+  COMPONENT_SIZE,
   CONTAINER_PADDING,
   DEFAULT_NODE_SPACING,
   GRID_SIZE,
@@ -103,6 +104,24 @@ export function computeReadableFocusViewport(
     y: viewportSize.height / 2 - centerY * zoom,
     zoom,
   }
+}
+
+/** Computes the bounding rect of a set of absolute node boxes, or undefined if empty / zero-sized. */
+export function boundsOfBoxes(boxes: Iterable<AbsoluteNodeBox>): { x: number; y: number; width: number; height: number } | undefined {
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const b of boxes) {
+    if (b.x < minX) minX = b.x
+    if (b.y < minY) minY = b.y
+    if (b.x + b.width > maxX) maxX = b.x + b.width
+    if (b.y + b.height > maxY) maxY = b.y + b.height
+  }
+  if (!Number.isFinite(minX)) return undefined
+  const width = maxX - minX
+  const height = maxY - minY
+  return width > 0 && height > 0 ? { x: minX, y: minY, width, height } : undefined
 }
 
 /** Returns the point in diagram coordinates that is at the center of the visible area. */
@@ -243,21 +262,64 @@ export function viewportAnchoredAfterSpacing({
   }
 }
 
-const FIT_PADDING_RATIO = 0.02
+// Component-relative flow margin (25% of a component's width = 49px in diagram coordinates),
+// clamped to a screen-pixel floor/ceiling so busy diagrams never hug the edge and small ones aren't over-padded.
+export const FIT_FLOW_PADDING = Math.round(COMPONENT_SIZE.width * 0.25)
+export const FIT_PADDING_MIN_PX = 16
+export const FIT_PADDING_MAX_PX = 40
 
-/** Returns the viewport that fits `bounds` centered inside `size` with screen-relative padding matching `FIT_PADDING`. */
+/** Maximum zoom at which `diagramSize` fits inside `viewportSize` with component-relative margin clamped to `[minPx, maxPx]`. */
+function fitZoomForAxis(
+  diagramSize: number,
+  viewportSize: number,
+  flowPadding: number,
+  minPx: number,
+  maxPx: number,
+): number {
+  const safeDiagram = Math.max(1, diagramSize)
+  const flowZoom = viewportSize / (safeDiagram + flowPadding * 2)
+  const screenPad = flowZoom * flowPadding
+  if (screenPad < minPx) return Math.max(1, viewportSize - minPx * 2) / safeDiagram
+  if (screenPad > maxPx) return Math.max(1, viewportSize - maxPx * 2) / safeDiagram
+  return flowZoom
+}
+
+/** Uniform screen-pixel padding matching `viewportFittingBounds` for `bounds` inside `size`. */
+export function fitPaddingPxForBounds(
+  bounds: { width: number; height: number },
+  size: { width: number; height: number },
+  {
+    flowPadding = FIT_FLOW_PADDING,
+    minPx = FIT_PADDING_MIN_PX,
+    maxPx = FIT_PADDING_MAX_PX,
+    minZoom = MIN_ZOOM,
+    maxZoom = MAX_ZOOM,
+  }: { flowPadding?: number; minPx?: number; maxPx?: number; minZoom?: number; maxZoom?: number } = {},
+): number {
+  const fitZoom = Math.min(
+    fitZoomForAxis(bounds.width, size.width, flowPadding, minPx, maxPx),
+    fitZoomForAxis(bounds.height, size.height, flowPadding, minPx, maxPx),
+  )
+  const zoom = Math.min(maxZoom, Math.max(minZoom, fitZoom))
+  return Math.min(maxPx, Math.max(minPx, flowPadding * zoom))
+}
+
+/** Returns the viewport that fits `bounds` centered inside `size` with uniform component-relative padding clamped to `[minPx, maxPx]`. */
 export function viewportFittingBounds(
   bounds: { x: number; y: number; width: number; height: number },
   size: { width: number; height: number },
   {
-    paddingRatio = FIT_PADDING_RATIO,
+    flowPadding = FIT_FLOW_PADDING,
+    minPx = FIT_PADDING_MIN_PX,
+    maxPx = FIT_PADDING_MAX_PX,
     minZoom = MIN_ZOOM,
     maxZoom = MAX_ZOOM,
-  }: { paddingRatio?: number; minZoom?: number; maxZoom?: number } = {},
+  }: { flowPadding?: number; minPx?: number; maxPx?: number; minZoom?: number; maxZoom?: number } = {},
 ): Viewport {
-  const availW = Math.max(1, size.width * (1 - paddingRatio * 2))
-  const availH = Math.max(1, size.height * (1 - paddingRatio * 2))
-  const fitZoom = Math.min(availW / Math.max(1, bounds.width), availH / Math.max(1, bounds.height))
+  const fitZoom = Math.min(
+    fitZoomForAxis(bounds.width, size.width, flowPadding, minPx, maxPx),
+    fitZoomForAxis(bounds.height, size.height, flowPadding, minPx, maxPx),
+  )
   const zoom = Math.min(maxZoom, Math.max(minZoom, fitZoom))
   return viewportKeepingCenter({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }, size, zoom)
 }
@@ -662,9 +724,6 @@ interface Props {
   toolbarInLayout?: boolean
   documentKey?: number
 }
-
-// React Flow 13 reads a numeric padding as pixels, so use a string for a screen-relative margin.
-const FIT_PADDING = '2%'
 
 const CONNECTED_NODE_Z = 2400
 const SELECTED_NODE_Z = 2500
@@ -1235,6 +1294,28 @@ export function Diagram({
 
   const focusFrameIdRef = useRef(0)
 
+  const captureDiagramBounds = useCallback(() => {
+    const visible = getNodes().filter((n) => !n.hidden)
+    if (visible.length === 0) return undefined
+    const bounds = getNodesBounds(visible)
+    return bounds.width > 0 && bounds.height > 0 ? bounds : undefined
+  }, [getNodes, getNodesBounds])
+
+  const fitDiagram = useCallback(
+    (duration: number, fallbackBounds?: { x: number; y: number; width: number; height: number }) => {
+      const bounds = captureDiagramBounds() ?? fallbackBounds
+      const vs = store.viewportStore.getState()
+      const size =
+        vs.width > 0 && vs.height > 0 ? vs : diagramRef.current?.getBoundingClientRect()
+      const padding =
+        bounds && size && size.width > 0 && size.height > 0
+          ? fitPaddingPxForBounds(bounds, { width: size.width, height: size.height })
+          : FIT_PADDING_MIN_PX
+      void fitView({ duration, padding })
+    },
+    [captureDiagramBounds, fitView, store],
+  )
+
   const applyFocus = useCallback(
     (req: FocusRequest) => {
       fullscreenRecenterRef.current?.cancel()
@@ -1486,7 +1567,7 @@ export function Diagram({
             applyFocus(pendingFocus)
           } else if (fitAllNext.current) {
             fitAllNext.current = false
-            void fitView({ duration: 500, padding: FIT_PADDING })
+            fitDiagram(500, boundsOfBoxes(computeAbsoluteBoxes(fNodes).values()))
           } else if (pendingFocus) {
             applyFocus(pendingFocus)
           }
@@ -1502,7 +1583,7 @@ export function Diagram({
         console.error('Layout failed', err)
         layoutPending.current = false
       })
-  }, [graph, layout, spacing, arch, perspectiveId, collapsed, flow, rerunKey, fitView, applyFocus, setNodes, setEdges, onRecordCommand, getViewport, setViewport, store])
+  }, [graph, layout, spacing, arch, perspectiveId, collapsed, flow, rerunKey, fitDiagram, applyFocus, setNodes, setEdges, onRecordCommand, getViewport, setViewport, store])
 
   useEffect(() => {
     if (!focus) return
@@ -1735,12 +1816,6 @@ export function Diagram({
     },
     [getViewport, store],
   )
-  const captureDiagramBounds = useCallback(() => {
-    const visible = getNodes().filter((n) => !n.hidden)
-    if (visible.length === 0) return undefined
-    const bounds = getNodesBounds(visible)
-    return bounds.width > 0 && bounds.height > 0 ? bounds : undefined
-  }, [getNodes, getNodesBounds])
   const beginFullscreenTransition = useCallback(
     (entering: boolean) => {
       const controller = fullscreenRecenterRef.current
@@ -1845,11 +1920,12 @@ export function Diagram({
         viewSnapshotRef.current = { center, size: { width: size.width, height: size.height }, viewport }
       }
       fullscreenRecenterRef.current?.onFullscreenChange(center, {
-        scaleFrom: size.height > 0 ? { height: size.height, zoom: viewport.zoom } : undefined,
+        scaleFrom: size.height > 0 ? { width: size.width, height: size.height, zoom: viewport.zoom } : undefined,
         restore,
+        fitBounds: captureDiagramBounds(),
       })
     }
-  }, [toolbarInLayout, getViewport, store])
+  }, [toolbarInLayout, captureDiagramBounds, getViewport, store])
   const toggleFullscreen = useCallback(() => {
     viewSnapshotRef.current = captureViewSnapshot()
     if (getFullscreenElement(document)) {
@@ -1871,8 +1947,8 @@ export function Diagram({
   const handleFitView = useCallback(() => {
     fullscreenRecenterRef.current?.cancel()
     savedFullscreenViewRef.current = null
-    void fitView({ duration: 300, padding: FIT_PADDING })
-  }, [fitView])
+    fitDiagram(300)
+  }, [fitDiagram])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

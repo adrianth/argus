@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   advanceEdgeHoverOnMove,
   attachViewportGestures,
+  boundsOfBoxes,
   computeAbsoluteBoxes,
   computeEdgeZIndex,
   computeNodeZIndex,
@@ -15,6 +16,10 @@ import {
   edgeStrokeColor,
   exitNativeFullscreen,
   filterNodeChangesForDrag,
+  FIT_FLOW_PADDING,
+  FIT_PADDING_MAX_PX,
+  FIT_PADDING_MIN_PX,
+  fitPaddingPxForBounds,
   getConnectedNodeIds,
   getFullscreenElement,
   getSelectedNodeState,
@@ -223,6 +228,61 @@ describe('full screen viewport centering', () => {
       })
       resizeTo({ width: 1200, height: 900 })
       expect(viewport).toEqual(original)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves horizontal fit and padding when hiding or showing the toolbar on a width-constrained diagram', () => {
+    vi.useFakeTimers()
+    try {
+      let size = { width: 1200, height: 850 }
+      const diagramBounds = { x: 0, y: 0, width: 1152, height: 400 }
+      // Fit view with toolbar visible is width-limited (zoom = 1.0, 24px horizontal padding on each side).
+      let viewport = viewportFittingBounds(diagramBounds, size)
+      const listeners = new Set<(s: typeof size, prev: typeof size) => void>()
+      const viewportStore: FullscreenViewportStore = {
+        getState: () => size,
+        subscribe: (fn) => {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        },
+      }
+      const resizeTo = (next: typeof size) => {
+        const prev = size
+        size = next
+        listeners.forEach((fn) => fn(size, prev))
+      }
+
+      const controller = createFullscreenRecenterController({
+        viewportStore,
+        getViewport: () => viewport,
+        setViewport: (next) => {
+          viewport = next
+        },
+      })
+
+      const fitWithToolbar = { ...viewport }
+      // Hide toolbar: container grows from 850 to 900 with unchanged width.
+      // Passing width prevents zooming in by 900/850 and clipping the left/right edges.
+      controller.onFullscreenChange(viewportCenterInFlow(viewport, size), {
+        scaleFrom: { width: size.width, height: size.height, zoom: viewport.zoom },
+        fitBounds: diagramBounds,
+      })
+      resizeTo({ width: 1200, height: 900 })
+      expect(viewport.zoom).toBeCloseTo(fitWithToolbar.zoom, 6)
+      expect(diagramBounds.x * viewport.zoom + viewport.x).toBeGreaterThanOrEqual(24 - 1e-6)
+      expect((diagramBounds.x + diagramBounds.width) * viewport.zoom + viewport.x).toBeLessThanOrEqual(1176 + 1e-6)
+
+      // Show toolbar again without a saved restore snapshot: diagram stays fitted instead of shrinking unnecessarily.
+      controller.onFullscreenChange(viewportCenterInFlow(viewport, size), {
+        scaleFrom: { width: size.width, height: size.height, zoom: viewport.zoom },
+        fitBounds: diagramBounds,
+      })
+      resizeTo({ width: 1200, height: 850 })
+      expect(viewport.zoom).toBeCloseTo(fitWithToolbar.zoom, 6)
+      expect(viewport.x).toBeCloseTo(fitWithToolbar.x, 6)
+      expect(viewport.y).toBeCloseTo(fitWithToolbar.y, 6)
     } finally {
       vi.useRealTimers()
     }
@@ -1265,5 +1325,72 @@ describe('viewportAnchoredAfterSpacing', () => {
     })
 
     expect(next).toEqual({ x: -60, y: -30, zoom: 0.5 })
+  })
+})
+
+describe('viewportFittingBounds', () => {
+  it('uses component-relative flow padding in the middle range', () => {
+    const bounds = { x: 0, y: 0, width: 1902, height: 800 }
+    const size = { width: 1000, height: 800 }
+    const viewport = viewportFittingBounds(bounds, size)
+    const expectedZoom = size.width / (bounds.width + FIT_FLOW_PADDING * 2)
+    expect(viewport.zoom).toBeCloseTo(expectedZoom, 6)
+    const leftMargin = viewport.x + bounds.x * viewport.zoom
+    const rightMargin = size.width - (leftMargin + bounds.width * viewport.zoom)
+    expect(leftMargin).toBeCloseTo(FIT_FLOW_PADDING * viewport.zoom, 6)
+    expect(rightMargin).toBeCloseTo(FIT_FLOW_PADDING * viewport.zoom, 6)
+  })
+
+  it('clamps padding up to FIT_PADDING_MIN_PX on very large busy diagrams', () => {
+    const bounds = { x: 0, y: 0, width: 8000, height: 3000 }
+    const size = { width: 1600, height: 900 }
+    const viewport = viewportFittingBounds(bounds, size)
+    const leftMargin = viewport.x + bounds.x * viewport.zoom
+    const rightMargin = size.width - (leftMargin + bounds.width * viewport.zoom)
+    expect(leftMargin).toBeCloseTo(FIT_PADDING_MIN_PX, 6)
+    expect(rightMargin).toBeCloseTo(FIT_PADDING_MIN_PX, 6)
+  })
+
+  it('clamps padding down to FIT_PADDING_MAX_PX on small diagrams', () => {
+    const bounds = { x: 0, y: 0, width: 400, height: 200 }
+    const size = { width: 1200, height: 800 }
+    const viewport = viewportFittingBounds(bounds, size)
+    const leftMargin = viewport.x + bounds.x * viewport.zoom
+    const rightMargin = size.width - (leftMargin + bounds.width * viewport.zoom)
+    expect(leftMargin).toBeCloseTo(FIT_PADDING_MAX_PX, 6)
+    expect(rightMargin).toBeCloseTo(FIT_PADDING_MAX_PX, 6)
+  })
+
+  it('gives tall and wide busy diagrams the same screen-pixel edge margin regardless of viewport aspect ratio', () => {
+    const size = { width: 2560, height: 1000 }
+    const wide = { x: 0, y: 0, width: 10000, height: 2000 }
+    const tall = { x: 0, y: 0, width: 2000, height: 5000 }
+
+    const wideVp = viewportFittingBounds(wide, size)
+    const tallVp = viewportFittingBounds(tall, size)
+
+    const wideSideMargin = wideVp.x
+    const tallTopMargin = tallVp.y
+    expect(wideSideMargin).toBeCloseTo(FIT_PADDING_MIN_PX, 6)
+    expect(tallTopMargin).toBeCloseTo(FIT_PADDING_MIN_PX, 6)
+  })
+
+  it('computes uniform screen-pixel padding matching viewportFittingBounds', () => {
+    const size = { width: 1000, height: 800 }
+    const medium = { width: 1902, height: 800 }
+    const mediumVp = viewportFittingBounds({ x: 0, y: 0, ...medium }, size)
+    expect(fitPaddingPxForBounds(medium, size)).toBeCloseTo(FIT_FLOW_PADDING * mediumVp.zoom, 6)
+    expect(fitPaddingPxForBounds({ width: 8000, height: 3000 }, size)).toBe(FIT_PADDING_MIN_PX)
+    expect(fitPaddingPxForBounds({ width: 400, height: 200 }, size)).toBe(FIT_PADDING_MAX_PX)
+  })
+
+  it('computes diagram bounds from absolute node boxes', () => {
+    const boxes = computeAbsoluteBoxes([
+      { id: 'g', type: 'container', position: { x: 10, y: 20 }, width: 300, height: 200 },
+      { id: 'a', type: 'component', parentId: 'g', position: { x: 20, y: 40 }, width: 100, height: 50 },
+      { id: 'b', type: 'component', position: { x: 400, y: 100 }, width: 100, height: 50 },
+    ])
+    expect(boundsOfBoxes(boxes.values())).toEqual({ x: 10, y: 20, width: 490, height: 200 })
+    expect(boundsOfBoxes([])).toBeUndefined()
   })
 })
