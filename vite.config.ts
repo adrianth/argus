@@ -19,16 +19,19 @@ function argusDevServerMeta(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [react(), viteSingleFile(), argusDevServerMeta()],
-  server: apiPort
-    ? {
-        proxy: {
-          '/api': {
-            target: `http://127.0.0.1:${apiPort}`,
-            changeOrigin: false,
+  server: {
+    port: 1955,
+    ...(apiPort
+      ? {
+          proxy: {
+            '/api': {
+              target: `http://127.0.0.1:${apiPort}`,
+              changeOrigin: false,
+            },
           },
-        },
-      }
-    : undefined,
+        }
+      : {}),
+  },
   build: {
     outDir: 'dist-client',
     target: 'es2020',

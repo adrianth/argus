@@ -21,7 +21,7 @@ function parseArgs(argv: string[]): CliArgs {
 
   let targetPath = '.'
   let host = '127.0.0.1'
-  let port = 3000
+  let port = 1955
   let open = false
   let help = false
 
@@ -61,7 +61,7 @@ Arguments:
   path             YAML file or directory to watch (default: ".")
 
 Options:
-  -p, --port <n>   Port to listen on (default: 3000)
+  -p, --port <n>   Port to listen on (default: 1955)
   --host <addr>    Host interface to bind (default: 127.0.0.1)
   --open           Open the viewer in the default browser
   -h, --help       Show this help message

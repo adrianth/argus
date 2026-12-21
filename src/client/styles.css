@@ -1859,6 +1859,21 @@ li.sev-info .sev-dot {
   text-align: center;
   padding: 24px;
 }
+.empty-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.empty-logo {
+  display: block;
+  width: 48px;
+  height: 48px;
+}
+.empty-brand h1 {
+  margin: 0;
+}
 .empty-actions {
   display: flex;
   flex-wrap: wrap;

@@ -123,5 +123,4 @@ artifacts: # technical document artifacts attached to entities
 
 ## Input to analyze and requests
 
-1. Paste page links, repository paths, and any other relevant sources here. Alternatively, let the agent discover them, if it has access to the necessary context.
-2. Describe the aspects to be captured and focus on in the generated diagram.
+[FILL IN: sources (links, repo paths, etc.) and what you want your diagram to focus on]

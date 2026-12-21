@@ -35,7 +35,7 @@ To watch YAML architecture files and see edits hot-reload in real time, run the 
 npm run serve -- ./path/to/architecture.yaml
 
 # Watch a directory of YAML files (adds a File switcher in the toolbar)
-npm run serve -- ./diagrams --port 3000 --open
+npm run serve -- ./diagrams --port 1955 --open
 ```
 
 For local UI + server development with Vite HMR:

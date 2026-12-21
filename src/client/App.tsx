@@ -999,8 +999,7 @@ export default function App() {
             {toolbarVisibility.brand && (
               <div className="app-title app-brand">
                 <a
-                  href="https://adrianth.github.io/argus/"
-                  rel="noopener noreferrer"
+                  href="./"
                   className="app-brand-link"
                   aria-label="Argus"
                   title="Argus"
@@ -1261,7 +1260,10 @@ export default function App() {
             </>
           ) : (
             <div className="empty">
-              <h1>Argus</h1>
+              <div className="empty-brand">
+                <img src={logoUrl} alt="" className="empty-logo" />
+                <h1>Argus</h1>
+              </div>
               <p>Drop an Argus YAML file here, or paste it from your clipboard.</p>
               <p>Don't have one yet? Copy the AI prompt template below and use it with your favorite AI assistant.</p>
               <div className="empty-actions">
