@@ -194,7 +194,7 @@ button.primary {
   align-items: center;
   min-height: 49px;
   gap: 10px;
-  padding: 8px 14px;
+  padding: 8px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
@@ -866,7 +866,7 @@ background-size: 14px 14px;
 }
 .diagram-spacing-control:hover .diagram-spacing-slider-wrap,
 .diagram-spacing-control:focus-within .diagram-spacing-slider-wrap {
-  max-width: 96px;
+  max-width: 160px;
   margin-right: 8px;
   opacity: 1;
   pointer-events: auto;
@@ -881,7 +881,7 @@ background-size: 14px 14px;
   --slider-thumb: color-mix(in srgb, var(--text) 18%, var(--muted));
   -webkit-appearance: none;
   appearance: none;
-  width: 96px;
+  width: 160px;
   flex-shrink: 0;
   height: 16px;
   margin: 0;
@@ -945,17 +945,17 @@ background-size: 14px 14px;
   font-variant-numeric: tabular-nums;
   text-align: center;
   line-height: 1;
+  cursor: pointer;
 }
 .diagram-spacing-value.is-custom {
   color: var(--text);
-  cursor: pointer;
 }
 .diagram-spacing-value.is-custom:hover {
   background: var(--control-hover);
 }
 .diagram-spacing-value:disabled {
   opacity: 1;
-  cursor: default;
+  cursor: pointer;
 }
 /* Edges */
 /* Edge SVGs sit in a 0×0 layer and paint via overflow:visible. A global `svg { max-width: 100% }` (e.g. injected by SharePoint's HTML viewer) would clamp them to zero and hide every edge. */
@@ -1011,6 +1011,9 @@ background-size: 14px 14px;
   align-items: center;
   gap: 3px;
   pointer-events: none;
+}
+.edge-labels.over-hovered-container {
+  z-index: 1150;
 }
 .edge-labels.over-container {
   z-index: 1300;
@@ -1983,15 +1986,20 @@ li.sev-info .sev-dot {
 .live-status {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.2;
+  height: 32px;
+  padding: 0 10px;
   background: var(--control-bg);
   border: 1px solid var(--border);
-  color: var(--text);
+  border-radius: 6px;
+  color: inherit;
+  cursor: pointer;
+}
+.live-status:hover:not(:disabled) {
+  background: var(--control-hover);
+  border-color: var(--accent);
 }
 .live-status-dot {
   width: 7px;

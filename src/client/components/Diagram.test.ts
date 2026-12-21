@@ -28,6 +28,7 @@ import {
   isIosPlatform,
   isMacPlatform,
   isNativeFullscreenSupported,
+  isPointInNodeRect,
   isZoomWheelModifier,
   MAX_ZOOM,
   MIN_ZOOM,
@@ -964,7 +965,15 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(unrelatedComponentZ).toBe(10)
   })
 
-  it('elevates hovered components and collapsed containers above selected nodes, while keeping expanded containers below', () => {
+  it('elevates hovered components and collapsed containers above selected nodes, and hovered expanded containers below active containers', () => {
+    const activeContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: false, isActiveContainer: true, connected: false },
+    )!
+    const nestedActiveContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: true, isActiveContainer: true, connected: false },
+    )!
     const selectedNodeZ = computeNodeZIndex(
       { type: 'component', zIndex: 10 },
       { selected: true, inActiveContainer: true, isActiveContainer: false, connected: false },
@@ -979,25 +988,68 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     )!
     const hoveredExpandedContainerZ = computeNodeZIndex(
       { type: 'container', zIndex: 0, data: { collapsed: false } },
-      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true },
-    )
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true, depth: 0 },
+    )!
+    const nestedInHoveredContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, inHoveredContainer: true, depth: 1 },
+    )!
+    const componentInHoveredContainerZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, inHoveredContainer: true },
+    )!
+    const connectedCollapsedInHoveredContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: true } },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: true, inHoveredContainer: true, depth: 1 },
+    )!
+    const hoveredInsideActiveContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: true, isActiveContainer: false, connected: false, hovered: true, depth: 1 },
+    )!
 
     expect(hoveredComponentZ).toBeGreaterThan(selectedNodeZ)
     expect(hoveredCollapsedContainerZ).toBe(hoveredComponentZ)
-    expect(hoveredExpandedContainerZ).toBe(0)
+    expect(hoveredExpandedContainerZ).toBeGreaterThan(10)
+    expect(hoveredExpandedContainerZ).toBeLessThan(activeContainerZ)
+    expect(nestedInHoveredContainerZ).toBeGreaterThan(hoveredExpandedContainerZ)
+    expect(componentInHoveredContainerZ).toBeGreaterThan(nestedInHoveredContainerZ)
+    expect(componentInHoveredContainerZ).toBeLessThan(activeContainerZ)
+    expect(componentInHoveredContainerZ).toBeLessThan(selectedNodeZ)
+    expect(connectedCollapsedInHoveredContainerZ).toBeGreaterThan(nestedInHoveredContainerZ)
+    expect(hoveredInsideActiveContainerZ).toBeGreaterThan(activeContainerZ)
+    expect(hoveredInsideActiveContainerZ).toBeGreaterThan(nestedActiveContainerZ)
+    expect(hoveredInsideActiveContainerZ).toBeLessThan(selectedNodeZ)
   })
 
-  it('elevates hovered connections above selected and linked connections', () => {
+  it('elevates hovered connections above selected and linked connections, and connections over hovered containers above hovered containers but below active containers', () => {
     const defaultZ = computeEdgeZIndex({ selected: false, overContainer: false })
+    const overHoveredContainerZ = computeEdgeZIndex({ selected: false, overContainer: false, overHoveredContainer: true })
     const overContainerZ = computeEdgeZIndex({ selected: false, overContainer: true })
     const linkedZ = computeEdgeZIndex({ selected: false, linkDirection: 'outgoing', overContainer: false })
     const selectedZ = computeEdgeZIndex({ selected: true, overContainer: false })
     const hoveredZ = computeEdgeZIndex({ hovered: true, selected: false, overContainer: false })
+    const hoveredExpandedContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true, depth: 0 },
+    )!
 
     expect(hoveredZ).toBeGreaterThan(selectedZ)
     expect(selectedZ).toBeGreaterThan(linkedZ)
     expect(linkedZ).toBeGreaterThan(overContainerZ)
-    expect(overContainerZ).toBeGreaterThan(defaultZ)
+    expect(overContainerZ).toBeGreaterThan(overHoveredContainerZ)
+    expect(overHoveredContainerZ).toBeGreaterThan(hoveredExpandedContainerZ)
+    expect(overHoveredContainerZ).toBeGreaterThan(defaultZ)
+  })
+
+  it('checks whether a flow-space point lies inside a container rect', () => {
+    const rect = { x: 100, y: 200, width: 300, height: 150 }
+    expect(isPointInNodeRect({ x: 100, y: 200 }, rect)).toBe(true)
+    expect(isPointInNodeRect({ x: 400, y: 350 }, rect)).toBe(true)
+    expect(isPointInNodeRect({ x: 250, y: 275 }, rect)).toBe(true)
+    expect(isPointInNodeRect({ x: 99.9, y: 275 }, rect)).toBe(false)
+    expect(isPointInNodeRect({ x: 400.1, y: 275 }, rect)).toBe(false)
+    expect(isPointInNodeRect({ x: 250, y: 199.9 }, rect)).toBe(false)
+    expect(isPointInNodeRect({ x: 250, y: 350.1 }, rect)).toBe(false)
   })
 
   it('uses the selected arrow size for hovered connections', () => {

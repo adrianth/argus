@@ -24,7 +24,7 @@ export interface Box {
 export const GRID_SIZE = 15
 
 export const DEFAULT_NODE_SPACING = 1
-export const MIN_NODE_SPACING = 0.5
+export const MIN_NODE_SPACING = 0.3
 export const MAX_NODE_SPACING = 2.5
 export const NODE_SPACING_STEP = 0.1
 

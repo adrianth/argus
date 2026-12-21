@@ -19,8 +19,22 @@ export interface CanvasGeometryCommand {
   after: NodeGeometryMap
 }
 
+export interface CanvasEdgeRemoveCommand {
+  type: 'canvas-edge-remove'
+  scope: 'canvas'
+  label: string
+  edges: readonly { id: string }[]
+}
+
+export interface CanvasNodeRemoveCommand {
+  type: 'canvas-node-remove'
+  scope: 'canvas'
+  label: string
+  nodes: readonly { id: string }[]
+}
+
 // Future document-level commands (e.g., entity attribute edits) extend this union with `scope: 'document'`.
-export type HistoryCommand = CanvasGeometryCommand
+export type HistoryCommand = CanvasGeometryCommand | CanvasEdgeRemoveCommand | CanvasNodeRemoveCommand
 
 export interface CommandHistory<C extends { scope: CommandScope } = HistoryCommand> {
   readonly undoStack: readonly C[]

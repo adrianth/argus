@@ -42,6 +42,8 @@ export interface FloatingEdgeData extends EdgeLabelSpec, Record<string, unknown>
   linkDirection?: EdgeLinkDirection
   /** True when the edge touches a selected container or one of its descendants; its label is drawn above that container. */
   overContainer?: boolean
+  /** True when the edge touches a hovered expanded container or one of its descendants; its label is drawn above that container. */
+  overHoveredContainer?: boolean
   /** True when the pointer is hovering over the connection line. */
   hovered?: boolean
   /** True after hovering the connection line for the dwell delay, relocating the label and showing the info box. */
@@ -376,7 +378,7 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
       {(showLabel || data.hoverDetails) && (
         <EdgeLabelRenderer>
           <div
-            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}${data.hovered ? ' hovered' : ''}${data.hoverDetails ? ' hover-details' : ''}${data.hoverDetails && data.hoverPoint ? ' hover-relocated' : ''}${data.dimmed ? ' dimmed' : ''}`}
+            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}${data.overHoveredContainer ? ' over-hovered-container' : ''}${data.hovered ? ' hovered' : ''}${data.hoverDetails ? ' hover-details' : ''}${data.hoverDetails && data.hoverPoint ? ' hover-relocated' : ''}${data.dimmed ? ' dimmed' : ''}`}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
             onMouseEnter={(ev) => {
               if (!data.dimmed) {

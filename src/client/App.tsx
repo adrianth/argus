@@ -358,6 +358,20 @@ export default function App() {
       case 'canvas-geometry':
         diagramHistoryRef.current?.applyGeometry(direction === 'undo' ? command.before : command.after)
         break
+      case 'canvas-edge-remove':
+        if (direction === 'undo') {
+          diagramHistoryRef.current?.restoreEdges(command.edges)
+        } else {
+          diagramHistoryRef.current?.removeEdges(command.edges.map((e) => e.id))
+        }
+        break
+      case 'canvas-node-remove':
+        if (direction === 'undo') {
+          diagramHistoryRef.current?.restoreNodes(command.nodes)
+        } else {
+          diagramHistoryRef.current?.removeNodes(command.nodes.map((n) => n.id))
+        }
+        break
     }
   }, [])
 
@@ -1106,7 +1120,7 @@ export default function App() {
                 className={`live-status live-status--${effectiveLiveStatus}`}
                 title={
                   effectiveLiveStatus === 'paused'
-                    ? `Live reload paused for ${activeServerFile} — click to resume`
+                    ? `Live reload paused for ${activeServerFile} (click to resume)`
                     : effectiveLiveStatus === 'reconnecting'
                       ? `Reconnecting to Argus server for ${activeServerFile}…`
                       : `Live reload active for ${activeServerFile} (click to pause)`
