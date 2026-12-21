@@ -2226,32 +2226,34 @@ export function Diagram({
             onDoubleClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <input
-              type="range"
-              className="diagram-spacing-slider"
-              min={MIN_NODE_SPACING}
-              max={MAX_NODE_SPACING}
-              step={NODE_SPACING_STEP}
-              value={sliderSpacing}
-              style={
-                {
-                  '--spacing-pct': `${((sliderSpacing - MIN_NODE_SPACING) / (MAX_NODE_SPACING - MIN_NODE_SPACING)) * 100}%`,
-                } as CSSProperties
-              }
-              aria-label="Spacing between components"
-              title="Adjust spacing between components (double-click to reset)"
-              onChange={(e) => scheduleSpacing(Number(e.target.value))}
-              onPointerUp={(e) => {
-                flushSpacing()
-                e.currentTarget.blur()
-              }}
-              onKeyUp={flushSpacing}
-              onBlur={flushSpacing}
-              onDoubleClick={(e) => {
-                commitSpacing(DEFAULT_NODE_SPACING)
-                e.currentTarget.blur()
-              }}
-            />
+            <div className="diagram-spacing-slider-wrap">
+              <input
+                type="range"
+                className="diagram-spacing-slider"
+                min={MIN_NODE_SPACING}
+                max={MAX_NODE_SPACING}
+                step={NODE_SPACING_STEP}
+                value={sliderSpacing}
+                style={
+                  {
+                    '--spacing-pct': `${((sliderSpacing - MIN_NODE_SPACING) / (MAX_NODE_SPACING - MIN_NODE_SPACING)) * 100}%`,
+                  } as CSSProperties
+                }
+                aria-label="Spacing between components"
+                title="Adjust spacing between components (double-click to reset)"
+                onChange={(e) => scheduleSpacing(Number(e.target.value))}
+                onPointerUp={(e) => {
+                  flushSpacing()
+                  e.currentTarget.blur()
+                }}
+                onKeyUp={flushSpacing}
+                onBlur={flushSpacing}
+                onDoubleClick={(e) => {
+                  commitSpacing(DEFAULT_NODE_SPACING)
+                  e.currentTarget.blur()
+                }}
+              />
+            </div>
             <button
               type="button"
               className={`diagram-spacing-value${sliderSpacing !== DEFAULT_NODE_SPACING ? ' is-custom' : ''}`}
