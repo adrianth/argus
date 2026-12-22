@@ -1,5 +1,10 @@
 import {
+  LAYOUT_KINDS,
   TOOLBAR_ITEM_KEYS,
+  defaultPerspectiveId,
+  type Architecture,
+  type Diagnostic,
+  type LayoutKind,
   type ToolbarDefaults,
   type ToolbarItemKey,
 } from './model'
@@ -16,7 +21,27 @@ export const READY_MESSAGE_TYPE = 'argus:ready'
 
 const DEFAULT_FILE_NAME = 'message.yaml'
 
+const LAYOUT_KIND_SET = new Set<string>(LAYOUT_KINDS)
+
 export { TOOLBAR_ITEM_KEYS, type ToolbarItemKey }
+
+/** Optional initial viewer defaults passed in `argus:load-yaml` to override `document.defaults`. */
+export interface LoadYamlDefaults {
+  layout?: LayoutKind
+  perspective?: string
+  flow?: string
+}
+
+export interface ParsedYamlMessage extends LoadedYaml {
+  defaults?: LoadYamlDefaults
+}
+
+export interface ResolvedLoadDefaults {
+  flowId: string
+  perspectiveId: string | undefined
+  layout?: LayoutKind
+  diagnostics: Diagnostic[]
+}
 
 /** Toolbar items hidden by default when `embed: true` is configured. */
 export const EMBED_HIDDEN_TOOLBAR_ITEMS: readonly ToolbarItemKey[] = [
@@ -59,14 +84,105 @@ export interface ConfigureMessagePatch {
   toolbarItems?: Partial<Record<ToolbarItemKey, boolean>>
 }
 
-/** Extracts YAML content from a `postMessage` payload shaped as `{ type, yaml, fileName? }`, or returns null if it does not match. */
-export function parseYamlMessage(data: unknown): LoadedYaml | null {
+/**
+ * Extracts YAML content and optional initial viewer `defaults` from a `postMessage` payload
+ * shaped as `{ type, yaml, fileName?, defaults? }`, or returns null if it does not match.
+ */
+export function parseYamlMessage(data: unknown): ParsedYamlMessage | null {
   if (!data || typeof data !== 'object') return null
-  const message = data as { type?: unknown; yaml?: unknown; fileName?: unknown }
+  const message = data as { type?: unknown; yaml?: unknown; fileName?: unknown; defaults?: unknown }
   if (message.type !== YAML_MESSAGE_TYPE) return null
   if (typeof message.yaml !== 'string' || !message.yaml.trim()) return null
   const fileName = typeof message.fileName === 'string' && message.fileName.trim() ? message.fileName.trim() : DEFAULT_FILE_NAME
-  return { fileName, yaml: message.yaml }
+
+  const parsed: ParsedYamlMessage = { fileName, yaml: message.yaml }
+  const defaults = parseLoadYamlDefaults(message.defaults)
+  if (defaults) parsed.defaults = defaults
+  return parsed
+}
+
+function parseLoadYamlDefaults(raw: unknown): LoadYamlDefaults | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  const defaults: LoadYamlDefaults = {}
+
+  if (typeof record.layout === 'string') {
+    const layout = record.layout.trim()
+    if (layout) {
+      if (LAYOUT_KIND_SET.has(layout)) {
+        defaults.layout = layout as LayoutKind
+      } else {
+        console.warn(
+          `argus:load-yaml: unknown defaults.layout "${layout}" (expected one of: ${LAYOUT_KINDS.join(', ')}); ignored.`,
+        )
+      }
+    }
+  }
+
+  if (typeof record.perspective === 'string') {
+    const perspective = record.perspective.trim()
+    if (perspective) defaults.perspective = perspective
+  }
+
+  if (typeof record.flow === 'string') {
+    const flow = record.flow.trim()
+    if (flow) defaults.flow = flow
+  }
+
+  return Object.keys(defaults).length > 0 ? defaults : undefined
+}
+
+/**
+ * Merges `argus:load-yaml` `defaults` overrides over `document.defaults` from the architecture.
+ * Each field (`layout`, `perspective`, `flow`) is resolved independently; unknown or missing
+ * overrides fall back to `document.defaults` and then Argus's own default behavior.
+ */
+export function resolveLoadDefaults(
+  arch: Architecture | null,
+  overrides?: LoadYamlDefaults,
+): ResolvedLoadDefaults {
+  const docDefaults = arch?.document?.defaults
+  const diagnostics: Diagnostic[] = []
+
+  let flowId = ''
+  if (overrides?.flow) {
+    if (arch?.flows[overrides.flow]) {
+      flowId = overrides.flow
+    } else if (arch) {
+      diagnostics.push({
+        severity: 'warning',
+        message: `argus:load-yaml defaults.flow "${overrides.flow}" does not exist.`,
+      })
+    }
+  }
+  if (!flowId && docDefaults?.flow && arch?.flows[docDefaults.flow]) {
+    flowId = docDefaults.flow
+  }
+
+  const flow = flowId && arch ? arch.flows[flowId] : undefined
+  const basePerspective = arch ? defaultPerspectiveId(arch) ?? '' : ''
+  let perspectiveId: string | undefined
+
+  if (overrides?.perspective) {
+    if (arch?.perspectives[overrides.perspective]) {
+      perspectiveId = overrides.perspective
+    } else if (arch) {
+      diagnostics.push({
+        severity: 'warning',
+        message: `argus:load-yaml defaults.perspective "${overrides.perspective}" does not exist.`,
+      })
+    }
+  }
+  if (perspectiveId === undefined) {
+    if (docDefaults?.perspective && arch?.perspectives[docDefaults.perspective]) {
+      perspectiveId = docDefaults.perspective
+    } else if (flow?.perspectives?.length && !flow.perspectives.includes(basePerspective)) {
+      perspectiveId = flow.perspectives[0]
+    }
+  }
+
+  const layout = overrides?.layout ?? docDefaults?.layout
+  return { flowId, perspectiveId, layout, diagnostics }
 }
 
 /**

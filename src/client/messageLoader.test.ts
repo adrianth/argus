@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { parseArchitecture } from './parse'
 import {
   CONFIGURE_MESSAGE_TYPE,
   DEFAULT_UI_CONFIG,
@@ -9,6 +10,7 @@ import {
   parseYamlMessage,
   resolveBorder,
   resolveEffectiveUiConfig,
+  resolveLoadDefaults,
   resolveToolbarAutoHide,
   resolveToolbarVisibility,
 } from './messageLoader'
@@ -32,6 +34,219 @@ describe('parseYamlMessage', () => {
     expect(parseYamlMessage(null)).toBeNull()
     expect(parseYamlMessage({ type: YAML_MESSAGE_TYPE })).toBeNull()
     expect(parseYamlMessage({ type: YAML_MESSAGE_TYPE, yaml: '   ' })).toBeNull()
+  })
+
+  it('parses valid full and partial defaults and trims whitespace', () => {
+    expect(
+      parseYamlMessage({
+        type: YAML_MESSAGE_TYPE,
+        yaml: 'name: x',
+        defaults: {
+          layout: 'layered-down',
+          perspective: ' runtime ',
+          flow: 'checkout',
+        },
+      }),
+    ).toEqual({
+      fileName: 'message.yaml',
+      yaml: 'name: x',
+      defaults: {
+        layout: 'layered-down',
+        perspective: 'runtime',
+        flow: 'checkout',
+      },
+    })
+
+    expect(
+      parseYamlMessage({
+        type: YAML_MESSAGE_TYPE,
+        yaml: 'name: x',
+        defaults: { layout: 'force' },
+      }),
+    ).toEqual({
+      fileName: 'message.yaml',
+      yaml: 'name: x',
+      defaults: { layout: 'force' },
+    })
+  })
+
+  it('omits defaults when missing, empty, non-object, or containing only invalid entries', () => {
+    expect(parseYamlMessage({ type: YAML_MESSAGE_TYPE, yaml: 'name: x', defaults: undefined })).toEqual({
+      fileName: 'message.yaml',
+      yaml: 'name: x',
+    })
+    expect(parseYamlMessage({ type: YAML_MESSAGE_TYPE, yaml: 'name: x', defaults: {} })).toEqual({
+      fileName: 'message.yaml',
+      yaml: 'name: x',
+    })
+    expect(parseYamlMessage({ type: YAML_MESSAGE_TYPE, yaml: 'name: x', defaults: ['force'] })).toEqual({
+      fileName: 'message.yaml',
+      yaml: 'name: x',
+    })
+    expect(parseYamlMessage({ type: YAML_MESSAGE_TYPE, yaml: 'name: x', defaults: 'force' })).toEqual({
+      fileName: 'message.yaml',
+      yaml: 'name: x',
+    })
+    expect(
+      parseYamlMessage({
+        type: YAML_MESSAGE_TYPE,
+        yaml: 'name: x',
+        defaults: { layout: '  ', perspective: 123, flow: null },
+      }),
+    ).toEqual({
+      fileName: 'message.yaml',
+      yaml: 'name: x',
+    })
+  })
+
+  it('warns and ignores unknown layout values while keeping valid sibling fields', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(
+        parseYamlMessage({
+          type: YAML_MESSAGE_TYPE,
+          yaml: 'name: x',
+          defaults: { layout: 'grid', perspective: 'runtime' },
+        }),
+      ).toEqual({
+        fileName: 'message.yaml',
+        yaml: 'name: x',
+        defaults: { perspective: 'runtime' },
+      })
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls[0][0]).toContain('unknown defaults.layout "grid"')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})
+
+describe('resolveLoadDefaults', () => {
+  const sampleArchYaml = `
+schemaVersion: "2.0"
+document:
+  id: demo
+  name: Demo
+  defaults:
+    layout: stress
+    perspective: logical
+    flow: signup
+perspectives:
+  - id: logical
+    name: Logical
+    default: true
+  - id: runtime
+    name: Runtime
+components:
+  - id: a
+    name: A
+  - id: b
+    name: B
+connections:
+  - id: c1
+    from: a
+    to: b
+flows:
+  - id: signup
+    name: Signup
+    steps:
+      - connection: c1
+  - id: checkout
+    name: Checkout
+    steps:
+      - connection: c1
+`
+  const sampleArch = parseArchitecture(sampleArchYaml).architecture!
+
+  it('uses document.defaults when no overrides are given', () => {
+    expect(resolveLoadDefaults(sampleArch)).toEqual({
+      layout: 'stress',
+      perspectiveId: 'logical',
+      flowId: 'signup',
+      diagnostics: [],
+    })
+  })
+
+  it('overrides layout, perspective, and flow independently', () => {
+    expect(resolveLoadDefaults(sampleArch, { layout: 'layered-down' })).toEqual({
+      layout: 'layered-down',
+      perspectiveId: 'logical',
+      flowId: 'signup',
+      diagnostics: [],
+    })
+
+    expect(resolveLoadDefaults(sampleArch, { perspective: 'runtime' })).toEqual({
+      layout: 'stress',
+      perspectiveId: 'runtime',
+      flowId: 'signup',
+      diagnostics: [],
+    })
+
+    expect(resolveLoadDefaults(sampleArch, { flow: 'checkout' })).toEqual({
+      layout: 'stress',
+      perspectiveId: 'logical',
+      flowId: 'checkout',
+      diagnostics: [],
+    })
+
+    expect(
+      resolveLoadDefaults(sampleArch, {
+        layout: 'radial',
+        perspective: 'runtime',
+        flow: 'checkout',
+      }),
+    ).toEqual({
+      layout: 'radial',
+      perspectiveId: 'runtime',
+      flowId: 'checkout',
+      diagnostics: [],
+    })
+  })
+
+  it('overrides perspectives[].default when document.defaults.perspective is unset', () => {
+    const noDocDefaults = parseArchitecture(`
+schemaVersion: "2.0"
+perspectives:
+  - id: logical
+    name: Logical
+    default: true
+  - id: runtime
+    name: Runtime
+components:
+  - id: a
+    name: A
+`).architecture!
+
+    expect(resolveLoadDefaults(noDocDefaults, { perspective: 'runtime' })).toEqual({
+      layout: undefined,
+      perspectiveId: 'runtime',
+      flowId: '',
+      diagnostics: [],
+    })
+  })
+
+  it('falls back to YAML defaults and records warning diagnostics for unknown IDs', () => {
+    const resolved = resolveLoadDefaults(sampleArch, {
+      perspective: 'missing-perspective',
+      flow: 'missing-flow',
+    })
+    expect(resolved.layout).toBe('stress')
+    expect(resolved.perspectiveId).toBe('logical')
+    expect(resolved.flowId).toBe('signup')
+    expect(resolved.diagnostics).toHaveLength(2)
+    expect(resolved.diagnostics[0].severity).toBe('warning')
+    expect(resolved.diagnostics[0].message).toContain('missing-flow')
+    expect(resolved.diagnostics[1].severity).toBe('warning')
+    expect(resolved.diagnostics[1].message).toContain('missing-perspective')
+  })
+
+  it('handles null architecture without crashing or emitting unknown-ID warnings', () => {
+    expect(resolveLoadDefaults(null, { layout: 'force', perspective: 'runtime', flow: 'checkout' })).toEqual({
+      layout: 'force',
+      perspectiveId: undefined,
+      flowId: '',
+      diagnostics: [],
+    })
   })
 })
 

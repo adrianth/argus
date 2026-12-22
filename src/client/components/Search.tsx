@@ -186,37 +186,40 @@ export function Search({
 
   return (
     <div className="search">
-      <UiIcon name="search" size={14} className="search-icon" />
-      <input
-        ref={inputRef}
-        type="search"
-        placeholder={shrunk ? 'Search' : 'Search by name, ID, or alias…'}
-        value={query}
-        onChange={(e) => {
-          setQuery(e.target.value)
-          setSelectedIndex(0)
-          setOpen(true)
-        }}
-        onFocus={() => {
-          setSelectedIndex(0)
-          setOpen(true)
-        }}
-        onBlur={() => setTimeout(() => setOpen(false), 120)}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' && open && hits.length > 0) {
-            e.preventDefault()
-            setSelectedIndex((i) => (i + 1) % hits.length)
-          } else if (e.key === 'ArrowUp' && open && hits.length > 0) {
-            e.preventDefault()
-            setSelectedIndex((i) => (i - 1 + hits.length) % hits.length)
-          } else if (e.key === 'Enter' && hits.length > 0) {
-            e.preventDefault()
-            pick(hits[activeIndex >= 0 ? activeIndex : 0])
-          } else if (e.key === 'Escape') {
-            setOpen(false)
-          }
-        }}
-      />
+      <div className="search-input-wrap">
+        <UiIcon name="search" size={14} className="search-icon" />
+        <input
+          ref={inputRef}
+          type="search"
+          placeholder={shrunk ? 'Search' : 'Search by name, ID, or alias…'}
+          title="Search by name, alias or ID"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value)
+            setSelectedIndex(0)
+            setOpen(true)
+          }}
+          onFocus={() => {
+            setSelectedIndex(0)
+            setOpen(true)
+          }}
+          onBlur={() => setTimeout(() => setOpen(false), 120)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' && open && hits.length > 0) {
+              e.preventDefault()
+              setSelectedIndex((i) => (i + 1) % hits.length)
+            } else if (e.key === 'ArrowUp' && open && hits.length > 0) {
+              e.preventDefault()
+              setSelectedIndex((i) => (i - 1 + hits.length) % hits.length)
+            } else if (e.key === 'Enter' && hits.length > 0) {
+              e.preventDefault()
+              pick(hits[activeIndex >= 0 ? activeIndex : 0])
+            } else if (e.key === 'Escape') {
+              setOpen(false)
+            }
+          }}
+        />
+      </div>
       {open && query.trim() && (
         <ul className="search-results" ref={listRef}>
           {hits.length === 0 && <li className="muted">No matches</li>}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
 import { parseArchitecture, type ParseResult } from './parse'
-import { defaultPerspectiveId, displayName, type Architecture, type Flow } from './model'
+import { defaultPerspectiveId, displayName, type Architecture, type Diagnostic, type Flow } from './model'
 import { filterByFlow, resolveFocusNodeIds, resolveNavigationTarget } from './graph'
 import { DEFAULT_NODE_SPACING, LAYOUTS, clampNodeSpacing, type LayoutKind } from './layout'
 import { ActionsContext, type Actions, type Selection } from './context'
@@ -39,8 +39,10 @@ import {
   parseYamlMessage,
   resolveBorder,
   resolveEffectiveUiConfig,
+  resolveLoadDefaults,
   resolveToolbarAutoHide,
   resolveToolbarVisibility,
+  type LoadYamlDefaults,
   type UiConfig,
 } from './messageLoader'
 import { isCopyShortcut, isEditableTarget, isPasteShortcut } from './clipboard'
@@ -118,25 +120,26 @@ interface InitialDefaults {
   perspectiveId: string | undefined
   layout?: LayoutKind
   focusIds: string[]
+  diagnostics: Diagnostic[]
 }
 
-function computeInitialDefaults(arch: Architecture | null): InitialDefaults {
+function computeInitialDefaults(arch: Architecture | null, overrides?: LoadYamlDefaults): InitialDefaults {
   const defaults = arch?.document?.defaults
-  const flowId = defaults?.flow && arch?.flows[defaults.flow] ? defaults.flow : ''
-  const flow = flowId && arch ? arch.flows[flowId] : undefined
+  const resolved = resolveLoadDefaults(arch, overrides)
+  const flow = resolved.flowId && arch ? arch.flows[resolved.flowId] : undefined
   const basePerspective = arch ? defaultPerspectiveId(arch) ?? '' : ''
-  let perspectiveId: string | undefined
-  if (defaults?.perspective && arch?.perspectives[defaults.perspective]) {
-    perspectiveId = defaults.perspective
-  } else if (flow?.perspectives?.length && !flow.perspectives.includes(basePerspective)) {
-    perspectiveId = flow.perspectives[0]
-  }
-  const effectivePerspective = perspectiveId ?? basePerspective
+  const effectivePerspective = resolved.perspectiveId ?? basePerspective
   const focusIds =
     arch && defaults?.focus?.length
       ? resolveFocusNodeIds(arch, defaults.focus, { perspectiveId: effectivePerspective, flow })
       : []
-  return { flowId, perspectiveId, layout: defaults?.layout, focusIds }
+  return {
+    flowId: resolved.flowId,
+    perspectiveId: resolved.perspectiveId,
+    layout: resolved.layout,
+    focusIds,
+    diagnostics: resolved.diagnostics,
+  }
 }
 
 const embeddedResult: ParseResult | null = embedded ? parseArchitecture(embedded.yaml) : null
@@ -219,6 +222,7 @@ export default function App() {
     [uiConfig, arch?.document?.defaults?.toolbar],
   )
   const toolbarVisibility = useMemo(() => resolveToolbarVisibility(effectiveUiConfig), [effectiveUiConfig])
+  const showBrand = toolbarVisibility.brand || (!arch && effectiveUiConfig.toolbarItems.brand !== false)
   const showBorder = resolveBorder(effectiveUiConfig)
   const showToolbar = effectiveUiConfig.toolbarVisible
   const allowDropAndPaste = !embedded && showToolbar && (toolbarVisibility.open || toolbarVisibility.paste)
@@ -253,10 +257,12 @@ export default function App() {
     }
   }
 
-  const applyLoaded = useCallback((fileName: string, yaml: string) => {
+  const applyLoaded = useCallback((fileName: string, yaml: string, defaultOverrides?: LoadYamlDefaults) => {
     const parsed = parseArchitecture(yaml)
-    const init = computeInitialDefaults(parsed.architecture)
-    setLoaded({ fileName, yaml, result: parsed })
+    const init = computeInitialDefaults(parsed.architecture, defaultOverrides)
+    const result: ParseResult =
+      init.diagnostics.length > 0 ? { ...parsed, diagnostics: [...parsed.diagnostics, ...init.diagnostics] } : parsed
+    setLoaded({ fileName, yaml, result })
     setDocumentKey((k) => k + 1)
     setUrlError(null)
     setUrlLoading(false)
@@ -376,12 +382,12 @@ export default function App() {
   }, [])
 
   const loadText = useCallback(
-    (fileName: string, yaml: string) => {
+    (fileName: string, yaml: string, defaultOverrides?: LoadYamlDefaults) => {
       manualLoadRef.current = true
       setActiveServerFile(null)
       setLiveError(null)
       syncFileQueryParam(null)
-      applyLoaded(fileName, yaml)
+      applyLoaded(fileName, yaml, defaultOverrides)
     },
     [applyLoaded, syncFileQueryParam],
   )
@@ -783,7 +789,7 @@ export default function App() {
       if (embedded) return
       const loadedYaml = parseYamlMessage(e.data)
       if (!loadedYaml) return
-      loadText(loadedYaml.fileName, loadedYaml.yaml)
+      loadText(loadedYaml.fileName, loadedYaml.yaml, loadedYaml.defaults)
     }
     window.addEventListener('message', onMessage)
     if (!readySentRef.current && window.parent !== window) {
@@ -942,6 +948,7 @@ export default function App() {
     flows,
     loaded,
     showToolbar,
+    effectiveUiConfig.embed,
     toolbarVisibility,
     serverCaps,
     serverFiles,
@@ -1009,8 +1016,13 @@ export default function App() {
           }}
         >
           {toolbarAutoHide && <div className="toolbar-hover-trigger" aria-hidden="true" />}
-          <header className="toolbar" ref={toolbarRef} data-fit={toolbarFit} inert={!toolbarRevealed}>
-            {toolbarVisibility.brand && (
+          <header
+            className={`toolbar${effectiveUiConfig.embed ? ' toolbar--embed' : ''}`}
+            ref={toolbarRef}
+            data-fit={toolbarFit}
+            inert={!toolbarRevealed}
+          >
+            {showBrand && (
               <div className="app-title app-brand">
                 <a
                   href="./"

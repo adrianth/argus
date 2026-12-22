@@ -1109,7 +1109,7 @@ export function Diagram({
   const [connectorStyle, setConnectorStyle] = useState<ConnectorStyle>('straight')
   const [overlaysMenuOpen, setOverlaysMenuOpen] = useState(false)
   const overlaysMenuRef = useRef<HTMLDivElement>(null)
-  const [pngCopied, setPngCopied] = useState(false)
+  const [pngState, setPngState] = useState<'idle' | 'copying' | 'copied'>('idle')
   const [sliderSpacing, setSliderSpacing] = useState(spacing)
   const spacingDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingSpacingRef = useRef<number | null>(null)
@@ -2154,39 +2154,50 @@ export function Diagram({
 
   const diagramRef = useRef<HTMLDivElement>(null)
   const savePng = async () => {
+    if (pngState === 'copying') return
     const el = diagramRef.current?.querySelector<HTMLElement>('.react-flow__viewport')
     const all = getNodes().filter((n) => !n.hidden)
     if (!el || !all.length) return
+    setPngState('copying')
     const bounds = getNodesBounds(all)
     const pad = 20
     const width = Math.ceil(bounds.width + pad * 2)
     const height = Math.ceil(bounds.height + pad * 2)
-    // html-to-image does not inline stylesheet-driven strokes on SVG paths, so pin them for the capture.
-    const paths = [...el.querySelectorAll<SVGPathElement>('.react-flow__edge-path')]
-    const saved = paths.map((p) => p.style.stroke)
-    paths.forEach((p) => (p.style.stroke = getComputedStyle(p).stroke))
     // Render only the viewport layer (no background or controls), re-positioned so the entities' bounds fill the image.
     // The blob is passed to ClipboardItem as a promise so the write stays within the click's user gesture (required by Safari).
-    const backgroundColor = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#ffffff'
-    const blob = toPng(el, {
-      pixelRatio: 2,
-      backgroundColor,
-      width,
-      height,
-      filter: (node) => !(node instanceof Element && node.classList.contains('edge-flow-dot')),
-      style: {
-        width: `${width}px`,
-        height: `${height}px`,
-        transform: `translate(${pad - bounds.x}px, ${pad - bounds.y}px) scale(1)`,
-      },
+    // Defer the heavy DOM capture by two animation frames so React can paint the hourglass before toPng runs.
+    const blob = new Promise<Blob>((resolve, reject) => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          // html-to-image does not inline stylesheet-driven strokes on SVG paths, so pin them for the capture.
+          const paths = [...el.querySelectorAll<SVGPathElement>('.react-flow__edge-path')]
+          const saved = paths.map((p) => p.style.stroke)
+          paths.forEach((p) => (p.style.stroke = getComputedStyle(p).stroke))
+          const backgroundColor = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#ffffff'
+          toPng(el, {
+            pixelRatio: 2,
+            backgroundColor,
+            width,
+            height,
+            filter: (node) => !(node instanceof Element && node.classList.contains('edge-flow-dot')),
+            style: {
+              width: `${width}px`,
+              height: `${height}px`,
+              transform: `translate(${pad - bounds.x}px, ${pad - bounds.y}px) scale(1)`,
+            },
+          })
+            .finally(() => paths.forEach((p, i) => (p.style.stroke = saved[i])))
+            .then((dataUrl) => fetch(dataUrl).then((r) => r.blob()))
+            .then(resolve, reject)
+        })
+      })
     })
-      .finally(() => paths.forEach((p, i) => (p.style.stroke = saved[i])))
-      .then((dataUrl) => fetch(dataUrl).then((r) => r.blob()))
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-      setPngCopied(true)
-      setTimeout(() => setPngCopied(false), 2000)
+      setPngState('copied')
+      setTimeout(() => setPngState('idle'), 2000)
     } catch {
+      setPngState('idle')
       window.alert('Could not copy the PNG to the clipboard. Your browser may require permission.')
     }
   }
@@ -2501,11 +2512,17 @@ export function Diagram({
             <ControlButton
               onClick={() => void savePng()}
               title="Copy view as PNG"
-              aria-label="Copy view as PNG"
-              className={pngCopied ? 'is-copied' : undefined}
+              aria-label={pngState === 'copying' ? 'Copying view as PNG' : pngState === 'copied' ? 'Copied view as PNG' : 'Copy view as PNG'}
+              aria-disabled={pngState === 'copying'}
+              aria-busy={pngState === 'copying'}
+              className={pngState === 'copied' ? 'is-copied' : pngState === 'copying' ? 'is-copying' : undefined}
             >
-              <UiIcon name={pngCopied ? 'check' : 'camera'} size={19} />
-              {pngCopied && <span>Copied</span>}
+              <UiIcon
+                name={pngState === 'copying' ? 'hourglass' : pngState === 'copied' ? 'check' : 'camera'}
+                size={19}
+              />
+              {pngState === 'copying' && <span>Copying…</span>}
+              {pngState === 'copied' && <span>Copied</span>}
             </ControlButton>
             <ControlButton
               onClick={toggleFullscreen}
