@@ -7,65 +7,97 @@ import { serve } from '@hono/node-server'
 import { createServerApp } from './app.js'
 import { DiagramWatcher } from './watcher.js'
 
-interface CliArgs {
-  targetPath: string
+export interface CliArgs {
+  targetPath: string | null
   host: string
   port: number
   open: boolean
   help: boolean
+  version: boolean
 }
 
-function parseArgs(argv: string[]): CliArgs {
+export class CliUsageError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'CliUsageError'
+  }
+}
+
+export const USAGE_TEXT = `Usage: argus [serve] <path> [options]
+
+Watch a YAML architecture file or directory and serve the Argus viewer with live reload.
+
+Arguments:
+  path             YAML file or directory to watch
+
+Options:
+  -p, --port <n>   Port to listen on (default: 1955)
+  --host <addr>    Host interface to bind (default: 127.0.0.1)
+  --open           Open the viewer in the default browser
+  -v, --version    Show version number
+  -h, --help       Show this help message
+
+Examples:
+  argus diagrams/
+  argus path/to/architecture.yaml --port 3000 --open
+`
+
+export function parseArgs(argv: string[]): CliArgs {
   const args = [...argv]
   if (args[0] === 'serve') args.shift()
 
-  let targetPath = '.'
+  let targetPath: string | null = null
   let host = '127.0.0.1'
   let port = 1955
   let open = false
   let help = false
+  let version = false
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
     if (arg === '-h' || arg === '--help') {
       help = true
+    } else if (arg === '-v' || arg === '--version') {
+      version = true
     } else if (arg === '--open') {
       open = true
     } else if (arg === '-p' || arg === '--port') {
       const next = args[++i]
       const parsed = Number(next)
       if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
-        throw new Error(`Invalid port: ${next ?? ''}`)
+        throw new CliUsageError(`Invalid port: ${next ?? ''}`)
       }
       port = parsed
     } else if (arg === '--host') {
       const next = args[++i]
-      if (!next) throw new Error('Missing value for --host')
+      if (!next) throw new CliUsageError('Missing value for --host')
       host = next
     } else if (!arg.startsWith('-')) {
+      if (targetPath !== null) {
+        throw new CliUsageError(`Unexpected argument: ${arg}`)
+      }
       targetPath = arg
     } else {
-      throw new Error(`Unknown option: ${arg}`)
+      throw new CliUsageError(`Unknown option: ${arg}`)
     }
   }
 
-  return { targetPath, host, port, open, help }
+  return { targetPath, host, port, open, help, version }
+}
+
+function readPackageVersion(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const pkgPath = path.resolve(here, '..', 'package.json')
+  try {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: unknown }
+    return typeof pkg.version === 'string' ? pkg.version : 'unknown'
+  } catch {
+    return 'unknown'
+  }
 }
 
 function printHelp() {
-  console.log(`Usage: argus [serve] [path] [options]
-
-Watch a YAML architecture file or directory and serve the Argus viewer with live reload.
-
-Arguments:
-  path             YAML file or directory to watch (default: ".")
-
-Options:
-  -p, --port <n>   Port to listen on (default: 1955)
-  --host <addr>    Host interface to bind (default: 127.0.0.1)
-  --open           Open the viewer in the default browser
-  -h, --help       Show this help message
-`)
+  console.log(USAGE_TEXT)
 }
 
 function openBrowser(url: string) {
@@ -75,10 +107,23 @@ function openBrowser(url: string) {
 }
 
 async function main() {
-  const cli = parseArgs(process.argv.slice(2))
+  const rawArgs = process.argv.slice(2)
+  if (rawArgs.length === 0) {
+    printHelp()
+    return
+  }
+
+  const cli = parseArgs(rawArgs)
   if (cli.help) {
     printHelp()
     return
+  }
+  if (cli.version) {
+    console.log(readPackageVersion())
+    return
+  }
+  if (!cli.targetPath) {
+    throw new CliUsageError('Missing required <path> argument.')
   }
 
   const resolvedTarget = path.resolve(cli.targetPath)
@@ -122,7 +167,23 @@ async function main() {
   process.on('SIGTERM', shutdown)
 }
 
-main().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : String(err))
-  process.exit(1)
-})
+function isDirectEntrypoint(): boolean {
+  const invoked = process.argv[1]
+  if (!invoked) return false
+  try {
+    return fs.realpathSync(invoked) === fs.realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
+}
+
+if (isDirectEntrypoint()) {
+  main().catch((err: unknown) => {
+    if (err instanceof CliUsageError) {
+      console.error(`Error: ${err.message}\n\n${USAGE_TEXT}`)
+    } else {
+      console.error(err instanceof Error ? err.message : String(err))
+    }
+    process.exit(1)
+  })
+}

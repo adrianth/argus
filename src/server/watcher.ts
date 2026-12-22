@@ -69,10 +69,12 @@ export class DiagramWatcher {
 
     const ignored =
       this.modeValue === 'directory'
-        ? (watchedPath: string) => {
+        ? (watchedPath: string, stats?: { isFile(): boolean }) => {
             if (watchedPath === this.rootDir) return false
             const rel = toPosixRelative(this.rootDir, watchedPath)
-            return shouldIgnoreRelativePath(rel)
+            if (shouldIgnoreRelativePath(rel)) return true
+            if (stats?.isFile() && !isYamlFile(rel)) return true
+            return false
           }
         : undefined
 

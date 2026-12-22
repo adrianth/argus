@@ -15,33 +15,22 @@
   
 ## Getting started
 
-The fastest way to get started is to use the hosted [Argus viewer](https://adrianth.github.io/argus/).
-
-To run the tool locally as a standalone static page, clone the repository and run the build script:
-
-```bash
-npm install
-npm run build
-```
-
-Then load `dist-client/index.html` in your browser.
+The fastest way to experience Argus is to use the [hosted viewer](https://adrianth.github.io/argus/).
 
 ### Local server & live reload
 
-To watch YAML architecture files and see edits hot-reload in real time, run the built-in local server against a single YAML file or a directory:
+To watch YAML architecture files and see edits hot-reload in real time, install the CLI from npm (requires Node.js `>=22.12.0`):
 
 ```bash
-# Watch a single YAML file (opens it immediately with live reload)
-npm run serve -- ./path/to/architecture.yaml
+# Run directly with npx
+npx argus-diagrams ./diagrams --open
 
-# Watch a directory of YAML files (adds a File switcher in the toolbar)
-npm run serve -- ./diagrams --port 1955 --open
-```
+# Or install globally to use the `argus` command anywhere
+npm install -g argus-diagrams
 
-For local UI + server development with Vite HMR:
-
-```bash
-npm run dev:server -- ./diagrams
+# Then run the CLI against a specific file or directory
+argus ./path/to/architecture.yaml --open
+argus ./diagrams --open
 ```
 
 ![All components view](resources/images/all-components.png)
