@@ -856,6 +856,7 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
       {(showLabel || data.hoverDetails) && (
         <EdgeLabelRenderer>
           <div
+            data-edge-id={id}
             className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}${data.overHoveredContainer ? ' over-hovered-container' : ''}${data.hovered ? ' hovered' : ''}${data.hoverDetails ? ' hover-details' : ''}${data.hoverDetails && data.hoverPoint ? ' hover-relocated' : ''}${data.dimmed ? ' dimmed' : ''}`}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
             onMouseEnter={(ev) => {

@@ -748,10 +748,11 @@ const CONNECTED_NODE_Z = 2400
 const SELECTED_NODE_Z = 2500
 const SELECTED_CONTAINER_Z = 1200
 const NESTED_CONTAINER_Z = SELECTED_CONTAINER_Z + 1
-// Hovered expanded groups sit above default elements and unrelated edge labels (1100), but below active/selected containers (1200).
-const HOVERED_CONTAINER_Z = 1120
-const HOVERED_CONTAINER_NODE_Z = 1150
-const OVER_HOVERED_CONTAINER_EDGE_Z = 1160
+// Hovered expanded groups sit above default elements, unrelated edge labels (1100), active/selected containers (1200),
+// and over-container edges (1300), while remaining below connected/selected components (2400/2500).
+const HOVERED_CONTAINER_Z = 1400
+const HOVERED_CONTAINER_NODE_Z = 1450
+const OVER_HOVERED_CONTAINER_EDGE_Z = 1460
 const EDGE_Z = 20
 // Connections touching a selected component are drawn above it; an explicitly selected connection is above those.
 const LINKED_EDGE_Z = SELECTED_NODE_Z + 1
@@ -762,6 +763,11 @@ const OVER_CONTAINER_EDGE_Z = 1300
 const HOVERED_NODE_Z = 2800
 const HOVERED_EDGE_Z = 2800
 const HOVER_DETAILS_DELAY_MS = 1000
+export const LONG_PRESS_DELAY_MS = 500
+export const LONG_PRESS_MOVE_THRESHOLD_PX = 8
+export const TOUCH_DRAG_THRESHOLD_PX = 8
+export const MOUSE_DRAG_THRESHOLD_PX = 1
+const CLICK_SUPPRESS_TIMEOUT_MS = 500
 const ARROW_SIZE = 18
 const SELECTED_ARROW_SIZE = 12
 
@@ -769,6 +775,104 @@ type FlowNode = Node<ComponentData | ContainerData>
 type FlowEdge = Edge<FloatingEdgeData>
 
 export type EdgeHoverOrigin = 'line' | 'label'
+
+export type LongPressTarget =
+  | { kind: 'node'; id: string }
+  | { kind: 'edge'; id: string; origin: EdgeHoverOrigin; clientPoint: { x: number; y: number } }
+
+export function isCoarseNoHoverDevice(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(hover: none) and (pointer: coarse)').matches
+  )
+}
+
+export function shouldSuppressMouseHover(lastPointerType: string | null): boolean {
+  return lastPointerType === 'touch'
+}
+
+export function hasExceededLongPressThreshold(
+  start: { x: number; y: number },
+  current: { x: number; y: number },
+  thresholdPx = LONG_PRESS_MOVE_THRESHOLD_PX,
+): boolean {
+  return Math.hypot(current.x - start.x, current.y - start.y) > thresholdPx
+}
+
+/** Tracks touch long-press gestures to open entity info pop-ups without triggering taps, drags, or context menus. */
+export function createLongPressController({
+  onTrigger,
+  onSuppressNextClick,
+  delayMs = LONG_PRESS_DELAY_MS,
+  moveThresholdPx = LONG_PRESS_MOVE_THRESHOLD_PX,
+}: {
+  onTrigger: (target: LongPressTarget) => void
+  onSuppressNextClick?: () => void
+  delayMs?: number
+  moveThresholdPx?: number
+}) {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let activePointerId: number | null = null
+  let startPoint: { x: number; y: number } | null = null
+  let triggered = false
+  let clickSuppressed = false
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+
+  return {
+    start(pointerId: number, clientPoint: { x: number; y: number }, target: LongPressTarget) {
+      clearTimer()
+      activePointerId = pointerId
+      startPoint = clientPoint
+      triggered = false
+      clickSuppressed = false
+      timer = setTimeout(() => {
+        timer = null
+        triggered = true
+        onTrigger(target)
+      }, delayMs)
+    },
+    move(pointerId: number, clientPoint: { x: number; y: number }) {
+      if (timer === null || activePointerId !== pointerId || !startPoint) return
+      if (hasExceededLongPressThreshold(startPoint, clientPoint, moveThresholdPx)) {
+        clearTimer()
+      }
+    },
+    cancel() {
+      clearTimer()
+      if (!triggered) {
+        activePointerId = null
+        startPoint = null
+      }
+    },
+    end(pointerId?: number) {
+      if (pointerId !== undefined && activePointerId !== null && activePointerId !== pointerId) return
+      clearTimer()
+      if (triggered && !clickSuppressed) {
+        clickSuppressed = true
+        onSuppressNextClick?.()
+      }
+      activePointerId = null
+      startPoint = null
+      triggered = false
+    },
+    shouldSuppressTouchMove: () => triggered,
+    shouldSuppressContextMenu: () => timer !== null || triggered,
+    dispose() {
+      clearTimer()
+      activePointerId = null
+      startPoint = null
+      triggered = false
+      clickSuppressed = false
+    },
+  }
+}
 
 export interface HoveredNodeState {
   id: string
@@ -1104,8 +1208,8 @@ export function computeEdgeZIndex({
   if (hovered) return HOVERED_EDGE_Z
   if (selected) return SELECTED_EDGE_Z
   if (linkDirection) return LINKED_EDGE_Z
-  if (overContainer) return OVER_CONTAINER_EDGE_Z
   if (overHoveredContainer) return OVER_HOVERED_CONTAINER_EDGE_Z
+  if (overContainer) return OVER_CONTAINER_EDGE_Z
   return EDGE_Z
 }
 
@@ -1822,6 +1926,203 @@ export function Diagram({
   const [hoveredContainerId, setHoveredContainerId] = useState<string | null>(null)
   const hoveredContainerIdRef = useRef<string | null>(null)
   hoveredContainerIdRef.current = hoveredContainerId
+  const setActiveHoveredContainer = useCallback((id: string | null) => {
+    if (hoveredContainerIdRef.current === id) return
+    hoveredContainerIdRef.current = id
+    setHoveredContainerId(id)
+  }, [])
+  const lastPointerTypeRef = useRef<string | null>(isCoarseNoHoverDevice() ? 'touch' : null)
+  const [touchInputActive, setTouchInputActive] = useState<boolean>(() => isCoarseNoHoverDevice())
+  const renderEdgesRef = useRef<FlowEdge[]>([])
+  const screenToFlowPositionRef = useRef(screenToFlowPosition)
+  screenToFlowPositionRef.current = screenToFlowPosition
+  const clickSuppressCleanupRef = useRef<(() => void) | null>(null)
+  const longPressRef = useRef<ReturnType<typeof createLongPressController> | null>(null)
+  if (!longPressRef.current) {
+    longPressRef.current = createLongPressController({
+      onTrigger: (target) => {
+        setActiveHoveredContainer(null)
+        if (target.kind === 'node') {
+          setHoveredEdge(null)
+          setHoveredNode({ id: target.id, showDetails: true })
+          return
+        }
+        const point = screenToFlowPositionRef.current(target.clientPoint)
+        setHoveredNode(null)
+        setHoveredEdge({
+          id: target.id,
+          origin: target.origin,
+          point,
+          clientPoint: target.clientPoint,
+          showDetails: true,
+          hideCursor: false,
+        })
+      },
+      onSuppressNextClick: () => {
+        clickSuppressCleanupRef.current?.()
+        const cleanup = () => {
+          window.removeEventListener('click', suppressClick, true)
+          window.clearTimeout(timer)
+          if (clickSuppressCleanupRef.current === cleanup) clickSuppressCleanupRef.current = null
+        }
+        const suppressClick = (ev: MouseEvent) => {
+          ev.preventDefault()
+          ev.stopImmediatePropagation()
+          cleanup()
+        }
+        const timer = window.setTimeout(cleanup, CLICK_SUPPRESS_TIMEOUT_MS)
+        window.addEventListener('click', suppressClick, true)
+        clickSuppressCleanupRef.current = cleanup
+      },
+    })
+  }
+  useEffect(() => {
+    const updatePointerType = (ev: PointerEvent) => {
+      if (ev.pointerType === 'touch') {
+        lastPointerTypeRef.current = 'touch'
+        setTouchInputActive(true)
+      } else if (ev.pointerType === 'mouse') {
+        lastPointerTypeRef.current = 'mouse'
+        setTouchInputActive(false)
+      }
+    }
+    const onWindowPointerDown = (ev: PointerEvent) => {
+      updatePointerType(ev)
+      if (ev.pointerType === 'touch') {
+        // Dismiss any previously open pop-up on the next touch anywhere in the page.
+        setHoveredNode(null)
+        setHoveredEdge(null)
+        setActiveHoveredContainer(null)
+      }
+    }
+    const onWindowPointerEnd = (ev: PointerEvent) => {
+      if (ev.pointerType === 'touch') {
+        longPressRef.current?.end(ev.pointerId)
+      }
+    }
+    window.addEventListener('pointerdown', onWindowPointerDown, true)
+    window.addEventListener('pointermove', updatePointerType, true)
+    window.addEventListener('pointerover', updatePointerType, true)
+    window.addEventListener('pointerup', onWindowPointerEnd, true)
+    window.addEventListener('pointercancel', onWindowPointerEnd, true)
+    return () => {
+      window.removeEventListener('pointerdown', onWindowPointerDown, true)
+      window.removeEventListener('pointermove', updatePointerType, true)
+      window.removeEventListener('pointerover', updatePointerType, true)
+      window.removeEventListener('pointerup', onWindowPointerEnd, true)
+      window.removeEventListener('pointercancel', onWindowPointerEnd, true)
+      longPressRef.current?.dispose()
+      clickSuppressCleanupRef.current?.()
+    }
+  }, [setActiveHoveredContainer])
+  useEffect(() => {
+    const el = diagramRef.current
+    if (!el) return
+    const resolveTarget = (rawTarget: EventTarget | null, clientPoint: { x: number; y: number }): LongPressTarget | null => {
+      const target = rawTarget as Element | null
+      if (!target) return null
+      if (target.closest('button, .react-flow__controls, .diagram-top-right, .diagram-spacing-control')) {
+        return null
+      }
+      const edgeLabelsEl = target.closest('.edge-labels[data-edge-id]')
+      if (edgeLabelsEl) {
+        const edgeId = edgeLabelsEl.getAttribute('data-edge-id')
+        const edge = edgeId ? renderEdgesRef.current.find((e) => e.id === edgeId) : undefined
+        if (edge && !edge.data?.dimmed) {
+          return { kind: 'edge', id: edge.id, origin: 'label', clientPoint }
+        }
+        return null
+      }
+      const nodeEl = target.closest('.react-flow__node[data-id]')
+      if (nodeEl) {
+        const nodeId = nodeEl.getAttribute('data-id')
+        const node = nodeId ? nodesRef.current.find((n) => n.id === nodeId) : undefined
+        if (node?.type === 'component' && (node.data as ComponentData).description?.trim()) {
+          return { kind: 'node', id: node.id }
+        }
+        return null
+      }
+      const edgeEl = target.closest('.react-flow__edge[data-id]')
+      if (edgeEl) {
+        const edgeId = edgeEl.getAttribute('data-id')
+        const edge = edgeId ? renderEdgesRef.current.find((e) => e.id === edgeId) : undefined
+        if (edge && !edge.data?.dimmed) {
+          return { kind: 'edge', id: edge.id, origin: 'line', clientPoint }
+        }
+      }
+      return null
+    }
+    const onPointerDown = (ev: PointerEvent) => {
+      if (ev.pointerType !== 'touch') return
+      if (!ev.isPrimary) {
+        longPressRef.current?.cancel()
+        return
+      }
+      const clientPoint = { x: ev.clientX, y: ev.clientY }
+      const target = resolveTarget(ev.target, clientPoint)
+      if (!target) {
+        longPressRef.current?.cancel()
+        return
+      }
+      longPressRef.current?.start(ev.pointerId, clientPoint, target)
+    }
+    const onPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerType !== 'touch') return
+      longPressRef.current?.move(ev.pointerId, { x: ev.clientX, y: ev.clientY })
+    }
+    const onTouchStart = (ev: TouchEvent) => {
+      lastPointerTypeRef.current = 'touch'
+      setTouchInputActive(true)
+      if (ev.touches.length > 1) {
+        longPressRef.current?.cancel()
+      }
+    }
+    const onTouchMove = (ev: TouchEvent) => {
+      if (ev.touches.length === 1 && longPressRef.current?.shouldSuppressTouchMove()) {
+        ev.preventDefault()
+        ev.stopPropagation()
+      }
+    }
+    const onTouchEnd = (ev: TouchEvent) => {
+      if (ev.touches.length === 0) {
+        longPressRef.current?.end()
+      }
+    }
+    const onContextMenu = (ev: Event) => {
+      const target = ev.target as Element | null
+      if (target?.closest('input, textarea, [contenteditable]')) return
+      if (
+        longPressRef.current?.shouldSuppressContextMenu() ||
+        shouldSuppressMouseHover(lastPointerTypeRef.current)
+      ) {
+        ev.preventDefault()
+        ev.stopPropagation()
+      }
+    }
+    const onSelectStart = (ev: Event) => {
+      if (shouldSuppressMouseHover(lastPointerTypeRef.current) || longPressRef.current?.shouldSuppressContextMenu()) {
+        ev.preventDefault()
+      }
+    }
+    el.addEventListener('pointerdown', onPointerDown, true)
+    el.addEventListener('pointermove', onPointerMove, true)
+    el.addEventListener('touchstart', onTouchStart, { capture: true, passive: true })
+    el.addEventListener('touchmove', onTouchMove, { capture: true, passive: false })
+    el.addEventListener('touchend', onTouchEnd, true)
+    el.addEventListener('touchcancel', onTouchEnd, true)
+    el.addEventListener('contextmenu', onContextMenu, true)
+    el.addEventListener('selectstart', onSelectStart, true)
+    return () => {
+      el.removeEventListener('pointerdown', onPointerDown, true)
+      el.removeEventListener('pointermove', onPointerMove, true)
+      el.removeEventListener('touchstart', onTouchStart, true)
+      el.removeEventListener('touchmove', onTouchMove, true)
+      el.removeEventListener('touchend', onTouchEnd, true)
+      el.removeEventListener('touchcancel', onTouchEnd, true)
+      el.removeEventListener('contextmenu', onContextMenu, true)
+      el.removeEventListener('selectstart', onSelectStart, true)
+    }
+  }, [])
   const isPointInContainer = useCallback(
     (id: string, point: { x: number; y: number }) => {
       const node = getInternalNode(id)
@@ -1846,11 +2147,6 @@ export function Diagram({
     },
     [isPointInContainer],
   )
-  const setActiveHoveredContainer = useCallback((id: string | null) => {
-    if (hoveredContainerIdRef.current === id) return
-    hoveredContainerIdRef.current = id
-    setHoveredContainerId(id)
-  }, [])
   const reconcileContainerHoverOnMove = useCallback(
     (point: { x: number; y: number }) => {
       const activeId = hoveredContainerIdRef.current
@@ -1910,6 +2206,7 @@ export function Diagram({
       clientPoint?: { x: number; y: number },
       immediate = false,
     ) => {
+      if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
       if (!hovered) {
         setHoveredEdge((curr) => (!curr || curr.id !== id || curr.origin !== origin ? curr : null))
         return
@@ -2085,6 +2382,7 @@ export function Diagram({
       }
     })
   }, [edges, nodes, edgeLabelOffsets, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredExpandedContainerId, hoveredEdge, flow, stepIndex, connectorStyle, showLifecycleBadges, showConfidenceBadges, getInternalNode, getViewport, store])
+  renderEdgesRef.current = renderEdges
 
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(() => !!getFullscreenElement(document))
   const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false)
@@ -2373,6 +2671,7 @@ export function Diagram({
       ref={diagramRef}
       className={`diagram${animate ? ' animate' : ''}${hideEdgeHoverCursor ? ' hide-cursor' : ''}`}
       onMouseMove={(ev) => {
+        if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
         if (ev.shiftKey && hoveredNode && !hoveredNode.showDetails) {
           setHoveredNode((curr) => (curr && !curr.showDetails ? { ...curr, showDetails: true } : curr))
         }
@@ -2389,6 +2688,7 @@ export function Diagram({
         )
       }}
       onMouseLeave={() => {
+        if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
         setActiveHoveredContainer(null)
         setHoveredNode(null)
       }}
@@ -2407,7 +2707,10 @@ export function Diagram({
         onNodesChange={handleNodesChange}
         onEdgesChange={handleEdgesChange}
         selectNodesOnDrag={false}
+        nodeDragThreshold={touchInputActive ? TOUCH_DRAG_THRESHOLD_PX : MOUSE_DRAG_THRESHOLD_PX}
+        paneDragThreshold={touchInputActive ? TOUCH_DRAG_THRESHOLD_PX : MOUSE_DRAG_THRESHOLD_PX}
         onNodeDragStart={(_, node, draggedNodes) => {
+          longPressRef.current?.cancel()
           dragActiveRef.current = true
           dragBeforeRef.current = captureNodeGeometry(nodesRef.current)
           const label = (node.data as ComponentData | ContainerData).label
@@ -2419,6 +2722,7 @@ export function Diagram({
         }}
         onNodeDoubleClick={(_, n) => n.type === 'container' && fitContainer(n.id)}
         onNodeMouseEnter={(ev, n) => {
+          if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
           if (n.type === 'container' && !(n.data as ContainerData).collapsed) {
             setActiveHoveredContainer(n.id)
           } else {
@@ -2426,6 +2730,7 @@ export function Diagram({
           }
         }}
         onNodeMouseLeave={(ev, n) => {
+          if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
           if (n.type === 'container' && !(n.data as ContainerData).collapsed) {
             const point = screenToFlowPosition({ x: ev.clientX, y: ev.clientY })
             if (!isPointInContainer(n.id, point) && hoveredContainerIdRef.current === n.id) {
@@ -2436,12 +2741,14 @@ export function Diagram({
           }
         }}
         onEdgeMouseEnter={(ev, e) => {
+          if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
           if ((ev.target as Element | null)?.closest?.('.edge-labels')) return
           if (!(e.data as FloatingEdgeData | undefined)?.dimmed) {
             handleEdgeHover(e.id, true, 'line', { x: ev.clientX, y: ev.clientY }, ev.shiftKey)
           }
         }}
         onEdgeMouseLeave={(ev, e) => {
+          if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
           if ((ev.target as Element | null)?.closest?.('.edge-labels')) return
           handleEdgeHover(e.id, false, 'line')
         }}

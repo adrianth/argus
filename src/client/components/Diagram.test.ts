@@ -9,6 +9,7 @@ import {
   computeNodeZIndex,
   computeReadableFocusViewport,
   createFullscreenRecenterController,
+  createLongPressController,
   diagramShortcutAction,
   edgeArrowSize,
   edgeHoverDescriptions,
@@ -25,6 +26,7 @@ import {
   getConnectedNodeIds,
   getFullscreenElement,
   getSelectedNodeState,
+  hasExceededLongPressThreshold,
   isEdgeDimmedBySelection,
   isEdgeSelected,
   isIosPlatform,
@@ -32,6 +34,8 @@ import {
   isNativeFullscreenSupported,
   isPointInNodeRect,
   isZoomWheelModifier,
+  LONG_PRESS_DELAY_MS,
+  LONG_PRESS_MOVE_THRESHOLD_PX,
   MAX_ZOOM,
   MIN_ZOOM,
   nodesAfterNodeClick,
@@ -43,6 +47,7 @@ import {
   shouldAnimateLayoutTransition,
   shouldHideEdgeHoverCursor,
   shouldShowComponentDescription,
+  shouldSuppressMouseHover,
   viewportAnchoredAfterSpacing,
   viewportCenterInFlow,
   viewportFittingBounds,
@@ -968,7 +973,7 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(unrelatedComponentZ).toBe(10)
   })
 
-  it('elevates hovered components and collapsed containers above selected nodes, and hovered expanded containers below active containers', () => {
+  it('elevates hovered components and collapsed containers above selected nodes, and hovered expanded containers above active containers but below selected nodes', () => {
     const activeContainerZ = computeNodeZIndex(
       { type: 'container', zIndex: 0, data: { collapsed: false } },
       { selected: false, inActiveContainer: false, isActiveContainer: true, connected: false },
@@ -1012,11 +1017,11 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
 
     expect(hoveredComponentZ).toBeGreaterThan(selectedNodeZ)
     expect(hoveredCollapsedContainerZ).toBe(hoveredComponentZ)
-    expect(hoveredExpandedContainerZ).toBeGreaterThan(10)
-    expect(hoveredExpandedContainerZ).toBeLessThan(activeContainerZ)
+    expect(hoveredExpandedContainerZ).toBeGreaterThan(activeContainerZ)
+    expect(hoveredExpandedContainerZ).toBeGreaterThan(nestedActiveContainerZ)
     expect(nestedInHoveredContainerZ).toBeGreaterThan(hoveredExpandedContainerZ)
     expect(componentInHoveredContainerZ).toBeGreaterThan(nestedInHoveredContainerZ)
-    expect(componentInHoveredContainerZ).toBeLessThan(activeContainerZ)
+    expect(componentInHoveredContainerZ).toBeGreaterThan(activeContainerZ)
     expect(componentInHoveredContainerZ).toBeLessThan(selectedNodeZ)
     expect(connectedCollapsedInHoveredContainerZ).toBeGreaterThan(nestedInHoveredContainerZ)
     expect(hoveredInsideActiveContainerZ).toBeGreaterThan(activeContainerZ)
@@ -1024,10 +1029,11 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(hoveredInsideActiveContainerZ).toBeLessThan(selectedNodeZ)
   })
 
-  it('elevates hovered connections above selected and linked connections, and connections over hovered containers above the hovered container and its child components', () => {
+  it('elevates hovered connections above selected and linked connections, and connections over hovered containers above active containers and their edges', () => {
     const defaultZ = computeEdgeZIndex({ selected: false, overContainer: false })
-    const overHoveredContainerZ = computeEdgeZIndex({ selected: false, overContainer: false, overHoveredContainer: true })
     const overContainerZ = computeEdgeZIndex({ selected: false, overContainer: true })
+    const overHoveredContainerZ = computeEdgeZIndex({ selected: false, overContainer: false, overHoveredContainer: true })
+    const overBothContainersZ = computeEdgeZIndex({ selected: false, overContainer: true, overHoveredContainer: true })
     const linkedZ = computeEdgeZIndex({ selected: false, linkDirection: 'outgoing', overContainer: false })
     const selectedZ = computeEdgeZIndex({ selected: true, overContainer: false })
     const hoveredZ = computeEdgeZIndex({ hovered: true, selected: false, overContainer: false })
@@ -1046,11 +1052,12 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
 
     expect(hoveredZ).toBeGreaterThan(selectedZ)
     expect(selectedZ).toBeGreaterThan(linkedZ)
-    expect(linkedZ).toBeGreaterThan(overContainerZ)
-    expect(overContainerZ).toBeGreaterThan(overHoveredContainerZ)
+    expect(linkedZ).toBeGreaterThan(overHoveredContainerZ)
+    expect(overBothContainersZ).toBe(overHoveredContainerZ)
     expect(overHoveredContainerZ).toBeGreaterThan(componentInHoveredContainerZ)
     expect(componentInHoveredContainerZ).toBeGreaterThan(hoveredExpandedContainerZ)
-    expect(overHoveredContainerZ).toBeGreaterThan(defaultZ)
+    expect(hoveredExpandedContainerZ).toBeGreaterThan(overContainerZ)
+    expect(overContainerZ).toBeGreaterThan(defaultZ)
     expect(hoveredComponentZ).toBeGreaterThan(selectedZ)
   })
 
@@ -1574,5 +1581,91 @@ describe('edgeHoverDescriptions', () => {
       { name: 'Reads', description: 'Queries orders' },
       { name: 'Writes', description: 'Inserts new orders' },
     ])
+  })
+})
+
+describe('touch hover suppression and long press controller', () => {
+  it('suppresses synthesized mouse hover only when the last pointer type is touch', () => {
+    expect(shouldSuppressMouseHover('touch')).toBe(true)
+    expect(shouldSuppressMouseHover('mouse')).toBe(false)
+    expect(shouldSuppressMouseHover('pen')).toBe(false)
+    expect(shouldSuppressMouseHover(null)).toBe(false)
+  })
+
+  it('checks pointer movement against the long-press threshold', () => {
+    expect(hasExceededLongPressThreshold({ x: 100, y: 100 }, { x: 100 + LONG_PRESS_MOVE_THRESHOLD_PX, y: 100 })).toBe(
+      false,
+    )
+    expect(hasExceededLongPressThreshold({ x: 100, y: 100 }, { x: 100 + LONG_PRESS_MOVE_THRESHOLD_PX + 1, y: 100 })).toBe(
+      true,
+    )
+  })
+
+  it('triggers after the delay for a stationary touch and suppresses touchmove, contextmenu, and release click once', () => {
+    vi.useFakeTimers()
+    try {
+      const onTrigger = vi.fn()
+      const onSuppressNextClick = vi.fn()
+      const controller = createLongPressController({ onTrigger, onSuppressNextClick })
+
+      controller.start(1, { x: 100, y: 100 }, { kind: 'node', id: 'api' })
+      expect(controller.shouldSuppressContextMenu()).toBe(true)
+      expect(controller.shouldSuppressTouchMove()).toBe(false)
+
+      // Small finger jitter within threshold does not cancel the long press.
+      controller.move(1, { x: 104, y: 103 })
+      vi.advanceTimersByTime(LONG_PRESS_DELAY_MS - 1)
+      expect(onTrigger).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(1)
+      expect(onTrigger).toHaveBeenCalledTimes(1)
+      expect(onTrigger).toHaveBeenCalledWith({ kind: 'node', id: 'api' })
+      expect(controller.shouldSuppressTouchMove()).toBe(true)
+      expect(controller.shouldSuppressContextMenu()).toBe(true)
+
+      // Ending twice (e.g. pointerup followed by touchend) only suppresses one click.
+      controller.end(1)
+      controller.end()
+      expect(onSuppressNextClick).toHaveBeenCalledTimes(1)
+      expect(controller.shouldSuppressTouchMove()).toBe(false)
+      expect(controller.shouldSuppressContextMenu()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels on short tap, excessive movement, or cancel without triggering or suppressing click', () => {
+    vi.useFakeTimers()
+    try {
+      const onTrigger = vi.fn()
+      const onSuppressNextClick = vi.fn()
+      const controller = createLongPressController({ onTrigger, onSuppressNextClick })
+
+      // Short tap
+      controller.start(1, { x: 50, y: 50 }, { kind: 'node', id: 'api' })
+      vi.advanceTimersByTime(150)
+      controller.end(1)
+      vi.advanceTimersByTime(LONG_PRESS_DELAY_MS)
+      expect(onTrigger).not.toHaveBeenCalled()
+      expect(onSuppressNextClick).not.toHaveBeenCalled()
+
+      // Excessive movement
+      controller.start(2, { x: 50, y: 50 }, { kind: 'edge', id: 'e1', origin: 'line', clientPoint: { x: 50, y: 50 } })
+      controller.move(2, { x: 50 + LONG_PRESS_MOVE_THRESHOLD_PX + 2, y: 50 })
+      vi.advanceTimersByTime(LONG_PRESS_DELAY_MS)
+      controller.end(2)
+      expect(onTrigger).not.toHaveBeenCalled()
+      expect(onSuppressNextClick).not.toHaveBeenCalled()
+
+      // Explicit cancel (e.g. second finger / pinch)
+      controller.start(3, { x: 50, y: 50 }, { kind: 'edge', id: 'e1', origin: 'label', clientPoint: { x: 50, y: 50 } })
+      controller.cancel()
+      vi.advanceTimersByTime(LONG_PRESS_DELAY_MS)
+      controller.end(3)
+      expect(onTrigger).not.toHaveBeenCalled()
+      expect(onSuppressNextClick).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

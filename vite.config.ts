@@ -20,6 +20,7 @@ export default defineConfig({
   base: './',
   plugins: [react(), viteSingleFile(), argusDevServerMeta()],
   server: {
+    host: '127.0.0.1',
     port: 1955,
     ...(apiPort
       ? {

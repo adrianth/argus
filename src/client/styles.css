@@ -509,6 +509,7 @@ background-size: 14px 14px;
   border-radius: 8px;
   border: 1.5px solid var(--node-border);
   background: var(--node-bg);
+  -webkit-touch-callout: none;
 }
 .node.selected {
   outline: 3.5px solid var(--accent);
@@ -778,6 +779,14 @@ background-size: 14px 14px;
   --xy-controls-button-border-color-default: var(--border);
   --xy-controls-button-background-color-hover-default: var(--control-hover);
   --xy-controls-button-color-hover-default: var(--text);
+}
+.react-flow__pane,
+.react-flow__edges,
+.react-flow__edge,
+.react-flow__edge * {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 /* Document details shown behind the diagram. */
 .diagram-doc-info {
@@ -1109,12 +1118,15 @@ background-size: 14px 14px;
   align-items: center;
   gap: 3px;
   pointer-events: none;
-}
-.edge-labels.over-hovered-container {
-  z-index: 1160;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .edge-labels.over-container {
   z-index: 1300;
+}
+.edge-labels.over-hovered-container {
+  z-index: 1460;
 }
 .edge-labels.linked {
   z-index: 2600;
@@ -1154,6 +1166,15 @@ background-size: 14px 14px;
   line-height: 1.25;
   white-space: normal;
   overflow-wrap: anywhere;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.edge-label * {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .edge-step,
 .edge-lifecycle {
@@ -1248,15 +1269,14 @@ background-size: 14px 14px;
   color: var(--muted);
 }
 .edge-hover-description {
-  margin-top: 3px;
-  padding-top: 4px;
+  margin: 3px -8px 0;
+  padding: 4px 8px 0;
   border-top: 1px solid var(--border);
   color: var(--muted);
   font-size: 11px;
   line-height: 1.35;
   white-space: normal;
   overflow-wrap: break-word;
-  min-width: 100%;
   max-width: 300px;
 }
 .edge-hover-description-list {
