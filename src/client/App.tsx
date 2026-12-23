@@ -3,7 +3,15 @@ import { ReactFlowProvider } from '@xyflow/react'
 import { parseArchitecture, type ParseResult } from './parse'
 import { defaultPerspectiveId, displayName, type Architecture, type Diagnostic, type Flow } from './model'
 import { filterByFlow, resolveFocusNodeIds, resolveNavigationTarget } from './graph'
-import { DEFAULT_NODE_SPACING, LAYOUTS, clampNodeSpacing, type LayoutKind } from './layout'
+import { LAYOUTS, type LayoutKind } from './layout'
+import {
+  activeLayoutPreferences,
+  applyLoadedLayoutPreferences,
+  createInitialLayoutPreferenceState,
+  updateLayoutPreference,
+  updateNodeSpacingPreference,
+  type LayoutPreferenceState,
+} from './layoutPreferences'
 import { ActionsContext, type Actions, type Selection } from './context'
 import { canExport, downloadExport, readEmbeddedPayload, type ExportPayload } from './exporter'
 import {
@@ -68,47 +76,6 @@ const NEXT_THEME: Record<ThemeMode, ThemeMode> = { light: 'dark', dark: 'light' 
 
 const embedded: ExportPayload | null = readEmbeddedPayload()
 
-// Flow view and regular view remember their layouts separately.
-const REGULAR_LAYOUT_KEY = 'argus.layout.regular'
-const FLOW_LAYOUT_KEY = 'argus.layout.flow'
-const NODE_SPACING_KEY = 'argus.nodeSpacing'
-
-function loadLayout(key: string, fallback: LayoutKind): LayoutKind {
-  try {
-    const stored = localStorage.getItem(key)
-    if (LAYOUTS.some((l) => l.id === stored)) return stored as LayoutKind
-  } catch {
-    // Storage may be unavailable; fall back to the default layout.
-  }
-  return fallback
-}
-
-function saveLayout(key: string, kind: LayoutKind) {
-  try {
-    localStorage.setItem(key, kind)
-  } catch {
-    // Storage may be unavailable; the choice just won't persist.
-  }
-}
-
-function loadNodeSpacing(): number {
-  try {
-    const stored = localStorage.getItem(NODE_SPACING_KEY)
-    if (stored !== null) return clampNodeSpacing(Number(stored))
-  } catch {
-    // Storage may be unavailable; fall back to the default spacing.
-  }
-  return DEFAULT_NODE_SPACING
-}
-
-function saveNodeSpacing(value: number) {
-  try {
-    localStorage.setItem(NODE_SPACING_KEY, String(clampNodeSpacing(value)))
-  } catch {
-    // Storage may be unavailable; the choice just won't persist.
-  }
-}
-
 interface Loaded {
   fileName: string
   yaml: string
@@ -164,18 +131,11 @@ export default function App() {
   const [loaded, setLoaded] = useState<Loaded | null>(
     embedded && embeddedResult ? { fileName: embedded.fileName, yaml: embedded.yaml, result: embeddedResult } : null,
   )
-  const [regularLayout, setRegularLayout] = useState<LayoutKind>(
-    () => (embedded && !embeddedFlow ? embedded.view.layout : loadLayout(REGULAR_LAYOUT_KEY, 'stress')),
+  const [layoutPrefs, setLayoutPrefs] = useState<LayoutPreferenceState>(() =>
+    createInitialLayoutPreferenceState(
+      embedded ? { layout: embedded.view.layout, isFlow: !!embeddedFlow } : null,
+    ),
   )
-  const [flowLayout, setFlowLayout] = useState<LayoutKind>(
-    () => (embedded && embeddedFlow ? embedded.view.layout : loadLayout(FLOW_LAYOUT_KEY, 'layered-down')),
-  )
-  const [nodeSpacing, setNodeSpacing] = useState<number>(() => loadNodeSpacing())
-  const changeNodeSpacing = useCallback((value: number) => {
-    const next = clampNodeSpacing(value)
-    setNodeSpacing(next)
-    saveNodeSpacing(next)
-  }, [])
   const [perspectiveId, setPerspectiveId] = useState<string | undefined>(() => (embedded ? embeddedPerspectiveId : undefined))
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => embeddedCollapsed)
   const [selection, setSelection] = useState<Selection | null>(null)
@@ -207,6 +167,15 @@ export default function App() {
   const toolbarMetricsRef = useRef<ToolbarMetrics | null>(null)
   const [toolbarFit, setToolbarFit] = useState<ToolbarFit>('full')
   const [uiConfig, setUiConfig] = useState<UiConfig>(DEFAULT_UI_CONFIG)
+  const embedRef = useRef(DEFAULT_UI_CONFIG.embed)
+  const activePrefs = activeLayoutPreferences(layoutPrefs, uiConfig.embed)
+  const regularLayout = activePrefs.regularLayout
+  const flowLayout = activePrefs.flowLayout
+  const nodeSpacing = activePrefs.nodeSpacing
+  const changeNodeSpacing = useCallback((value: number) => {
+    const isEmbed = embedRef.current
+    setLayoutPrefs((prev) => updateNodeSpacingPreference(prev, { embed: isEmbed, value }))
+  }, [])
   const [themeMode, setThemeMode] = useThemeMode({
     embed: uiConfig.embed,
     configuredTheme: uiConfig.theme,
@@ -248,13 +217,10 @@ export default function App() {
   const layout = activeFlow ? flowLayout : regularLayout
 
   const changeLayout = (kind: LayoutKind) => {
-    if (activeFlow) {
-      setFlowLayout(kind)
-      saveLayout(FLOW_LAYOUT_KEY, kind)
-    } else {
-      setRegularLayout(kind)
-      saveLayout(REGULAR_LAYOUT_KEY, kind)
-    }
+    const isEmbed = embedRef.current
+    setLayoutPrefs((prev) =>
+      updateLayoutPreference(prev, { embed: isEmbed, isFlow: !!activeFlow, layout: kind }),
+    )
   }
 
   const applyLoaded = useCallback((fileName: string, yaml: string, defaultOverrides?: LoadYamlDefaults) => {
@@ -274,15 +240,14 @@ export default function App() {
     setCollapsed(new Set())
     setFlowId(init.flowId)
     setStepIndex(0)
-    if (init.layout) {
-      if (init.flowId) {
-        setFlowLayout(init.layout)
-        saveLayout(FLOW_LAYOUT_KEY, init.layout)
-      } else {
-        setRegularLayout(init.layout)
-        saveLayout(REGULAR_LAYOUT_KEY, init.layout)
-      }
-    }
+    const isEmbed = embedRef.current
+    setLayoutPrefs((prev) =>
+      applyLoadedLayoutPreferences(prev, {
+        embed: isEmbed,
+        isFlow: !!init.flowId,
+        layout: init.layout,
+      }),
+    )
     setFocus(
       init.focusIds.length > 0
         ? (f) => ({ ids: init.focusIds, nonce: (f?.nonce ?? 0) + 1, zoomToReadable: true })
@@ -783,6 +748,9 @@ export default function App() {
     const onMessage = (e: MessageEvent) => {
       const configPatch = parseConfigureMessage(e.data)
       if (configPatch) {
+        if (configPatch.embed !== undefined) {
+          embedRef.current = configPatch.embed
+        }
         setUiConfig((prev) => mergeUiConfig(prev, configPatch))
         return
       }
