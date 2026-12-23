@@ -7,6 +7,7 @@ import type { Confidence, Lifecycle } from '../model'
 export interface ComponentData extends Record<string, unknown> {
   componentId?: string
   label: string
+  description?: string
   type?: string
   technology?: string
   lifecycle?: Lifecycle
@@ -14,6 +15,7 @@ export interface ComponentData extends Record<string, unknown> {
   incomplete?: boolean
   showLifecycleBadges?: boolean
   showConfidenceBadges?: boolean
+  showDescription?: boolean
 }
 
 export const LIFECYCLE_BADGE: Partial<Record<Lifecycle, { letter: string; label: string }>> = {
@@ -111,7 +113,7 @@ export function ComponentNode({ data, selected }: NodeProps<Node<ComponentData>>
         <TypeIcon type={data.type} />
       </span>
       <div className="node-text">
-        <div className="node-title" title={data.label}>
+        <div className="node-title">
           {data.label}
         </div>
         <div className="node-sub">{[data.type, data.technology].filter(Boolean).join(' · ') || ' '}</div>
@@ -121,6 +123,11 @@ export function ComponentNode({ data, selected }: NodeProps<Node<ComponentData>>
           lifecycle={data.showLifecycleBadges ? data.lifecycle : undefined}
           confidence={data.showConfidenceBadges ? data.confidence : undefined}
         />
+      )}
+      {data.showDescription && data.description?.trim() && (
+        <div className="node-description-popup" role="tooltip">
+          {data.description}
+        </div>
       )}
     </div>
   )

@@ -1,3 +1,5 @@
+// Development server for Argus API and Vite client
+
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -6,7 +8,7 @@ import { createServerApp } from './app.js'
 import { DiagramWatcher } from './watcher.js'
 
 const targetArg = process.argv[2] && !process.argv[2].startsWith('-') ? process.argv[2] : '.'
-const apiPort = Number(process.env.ARGUS_API_PORT || 3001)
+const apiPort = Number(process.env.ARGUS_API_PORT || 1954)
 const resolvedTarget = path.resolve(targetArg)
 
 if (!fs.existsSync(resolvedTarget)) {
@@ -23,11 +25,13 @@ async function main() {
     targetLabel: path.relative(process.cwd(), resolvedTarget) || '.',
   })
 
+  // Start the Argus API server and log its status
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: apiPort }, (info) => {
     console.log(`Argus API server listening on http://127.0.0.1:${info.port}`)
     console.log(`Watching ${resolvedTarget} (${watcher.mode} mode)`)
   })
 
+  // Start the Vite development server for the client application
   const viteCmd = process.platform === 'win32' ? 'npx.cmd' : 'npx'
   const vite = spawn(viteCmd, ['vite'], {
     stdio: 'inherit',

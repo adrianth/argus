@@ -33,9 +33,15 @@ export interface EdgeLabelSpec {
   confidence?: Confidence
 }
 
+export interface EdgeHoverDescriptionItem {
+  name?: string
+  description: string
+}
+
 export interface FloatingEdgeData extends EdgeLabelSpec, Record<string, unknown> {
   /** 1-based step number currently selected in the active flow, when this edge holds multiple steps. */
   activeStep?: number
+  hoverDescriptions?: EdgeHoverDescriptionItem[]
   interaction?: Interaction
   connectorStyle?: ConnectorStyle
   showLifecycleBadges?: boolean
@@ -855,8 +861,6 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
             onMouseEnter={(ev) => {
               if (!data.dimmed) {
                 onEdgeLabelHover(id, true, {
-                  source,
-                  target,
                   clientPoint: { x: ev.clientX, y: ev.clientY },
                   shiftKey: ev.shiftKey,
                 })
@@ -908,6 +912,24 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
                         {info.typeLabel && <span className="edge-hover-type">· {info.typeLabel}</span>}
                       </div>
                     ),
+                )}
+                {data.hoverDescriptions && data.hoverDescriptions.length > 0 && (
+                  <div className="edge-hover-description">
+                    {data.hoverDescriptions.length === 1 ? (
+                      data.hoverDescriptions[0].description
+                    ) : (
+                      <div className="edge-hover-description-list">
+                        {data.hoverDescriptions.map((item, idx) => (
+                          <div key={idx} className="edge-hover-description-item">
+                            <div className="edge-hover-description-title">
+                              {item.name ? `${idx + 1}. ${item.name}` : `${idx + 1}.`}
+                            </div>
+                            <div className="edge-hover-description-text">{item.description}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             )}

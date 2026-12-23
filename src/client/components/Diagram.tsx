@@ -761,7 +761,7 @@ const OVER_CONTAINER_EDGE_Z = 1300
 // Hovered components, collapsed groups, and connections sit above all non-hovered elements.
 const HOVERED_NODE_Z = 2800
 const HOVERED_EDGE_Z = 2800
-const EDGE_HOVER_DETAILS_DELAY_MS = 2000
+const HOVER_DETAILS_DELAY_MS = 1000
 const ARROW_SIZE = 18
 const SELECTED_ARROW_SIZE = 12
 
@@ -770,6 +770,11 @@ type FlowEdge = Edge<FloatingEdgeData>
 
 export type EdgeHoverOrigin = 'line' | 'label'
 
+export interface HoveredNodeState {
+  id: string
+  showDetails: boolean
+}
+
 export interface HoveredEdgeState {
   id: string
   origin: EdgeHoverOrigin
@@ -777,6 +782,61 @@ export interface HoveredEdgeState {
   clientPoint: { x: number; y: number }
   showDetails: boolean
   hideCursor: boolean
+}
+
+/** Builds normalized hover pop-up description items for a connection edge, stripping all line breaks. */
+export function edgeHoverDescriptions(
+  items: readonly { name?: string; description?: string }[],
+): { name?: string; description: string }[] | undefined {
+  const withDesc = items
+    .map((item) => ({
+      name: item.name?.replace(/\s*[\r\n]+\s*/g, ' ').trim() || undefined,
+      description: item.description?.replace(/\s*[\r\n]+\s*/g, ' ').trim() ?? '',
+    }))
+    .filter((item) => item.description.length > 0)
+  return withDesc.length > 0 ? withDesc : undefined
+}
+
+/** Returns true when a component's description pop-up should be shown. */
+export function shouldShowComponentDescription(options: {
+  nodeId: string
+  hoveredNode: HoveredNodeState | null
+  description?: string
+}): boolean {
+  return options.hoveredNode?.id === options.nodeId && options.hoveredNode.showDetails && !!options.description?.trim()
+}
+
+/** Creates the next hovered-node state on enter, keeping details visible once shown for the same node. */
+export function enterNodeHover(
+  curr: HoveredNodeState | null,
+  nodeId: string,
+  shiftKey: boolean,
+): HoveredNodeState {
+  return {
+    id: nodeId,
+    showDetails: shiftKey || (curr?.id === nodeId && curr.showDetails),
+  }
+}
+
+/** Creates the next hovered-edge state on enter, keeping details visible once shown for the same edge. */
+export function enterEdgeHover(
+  curr: HoveredEdgeState | null,
+  next: {
+    id: string
+    origin: EdgeHoverOrigin
+    point: { x: number; y: number }
+    clientPoint: { x: number; y: number }
+    shiftKey: boolean
+  },
+): HoveredEdgeState {
+  return {
+    id: next.id,
+    origin: next.origin,
+    point: next.point,
+    clientPoint: next.clientPoint,
+    showDetails: next.shiftKey || (curr?.id === next.id && curr.showDetails),
+    hideCursor: next.shiftKey,
+  }
 }
 
 /** Updates hovered-edge state on pointer movement, keeping the cursor hidden while Shift is held. */
@@ -810,17 +870,6 @@ export function advanceEdgeHoverOnMove(
     showDetails: move.shiftKey,
     hideCursor: move.shiftKey,
   }
-}
-
-/** Determines how the connection info box should appear when hovering over a connection line or label. */
-export function edgeHoverDetailsMode(options: {
-  shiftKey: boolean
-  sourceVisible: boolean
-  targetVisible: boolean
-}): 'immediate' | 'delayed' | 'none' {
-  if (options.shiftKey) return 'immediate'
-  if (!options.sourceVisible || !options.targetVisible) return 'delayed'
-  return 'none'
 }
 
 /** Computes whether an edge is hovered (via its line or label) and whether its info box should be shown. */
@@ -1599,6 +1648,7 @@ export function Diagram({
               data: {
                 componentId: n.componentId,
                 label: displayName(c),
+                description: c.description,
                 type: c.type,
                 technology: c.technology.join(', '),
                 lifecycle: c.lifecycle,
@@ -1612,9 +1662,18 @@ export function Diagram({
             ? flow.steps.flatMap((st, i) => (e.connectionIds.includes(st.connection) ? [{ n: i + 1, st }] : []))
             : []
           const stepName = (x: (typeof steps)[number]) => x.st.name || arch.connections[x.st.connection]?.name || ''
+          const stepDescription = (x: (typeof steps)[number]) => x.st.description || arch.connections[x.st.connection]?.description
           const flowLabel = steps.length === 1 ? stepName(steps[0]) : undefined
           const stepLifecycle = (x: (typeof steps)[number]) => arch.connections[x.st.connection]?.lifecycle
           const stepConfidence = (x: (typeof steps)[number]) => arch.connections[x.st.connection]?.confidence
+          const hoverDescriptions = flow
+            ? edgeHoverDescriptions(steps.map((x) => ({ name: stepName(x), description: stepDescription(x) })))
+            : edgeHoverDescriptions(
+                e.connectionIds.map((cid) => ({
+                  name: arch.connections[cid]?.name,
+                  description: arch.connections[cid]?.description,
+                })),
+              )
           return {
           id: e.id,
           source: e.source,
@@ -1624,6 +1683,7 @@ export function Diagram({
           markerEnd: { type: MarkerType.ArrowClosed, width: ARROW_SIZE, height: ARROW_SIZE, color: 'var(--edge)' },
           data: {
             label: flow ? flowLabel : e.label,
+            hoverDescriptions,
             step: steps.length === 1 ? String(steps[0].n) : undefined,
             stepItems:
               steps.length > 1
@@ -1758,7 +1818,7 @@ export function Diagram({
     [edges, selectedNodeIds, selection],
   )
 
-  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
+  const [hoveredNode, setHoveredNode] = useState<HoveredNodeState | null>(null)
   const [hoveredContainerId, setHoveredContainerId] = useState<string | null>(null)
   const hoveredContainerIdRef = useRef<string | null>(null)
   hoveredContainerIdRef.current = hoveredContainerId
@@ -1801,73 +1861,64 @@ export function Diagram({
     [isPointInContainer, findEnclosingExpandedContainer, setActiveHoveredContainer],
   )
   const [hoveredEdge, setHoveredEdge] = useState<HoveredEdgeState | null>(null)
-  const hoveredEdgeRef = useRef(hoveredEdge)
-  hoveredEdgeRef.current = hoveredEdge
-  const hoverDetailsTimerRef = useRef<number | null>(null)
-  const clearHoverDetailsTimer = useCallback(() => {
-    if (hoverDetailsTimerRef.current !== null) {
-      window.clearTimeout(hoverDetailsTimerRef.current)
-      hoverDetailsTimerRef.current = null
-    }
-  }, [])
-  useEffect(() => clearHoverDetailsTimer, [clearHoverDetailsTimer])
+  const hoveredNodeId = hoveredNode?.id ?? null
+  const hoveredNodeShowDetails = hoveredNode?.showDetails ?? false
   useEffect(() => {
-    if (!hoveredEdge || (hoveredEdge.showDetails && hoveredEdge.hideCursor)) return
+    if (!hoveredNodeId || hoveredNodeShowDetails) return
+    const timer = window.setTimeout(() => {
+      setHoveredNode((curr) => (curr?.id === hoveredNodeId ? { ...curr, showDetails: true } : curr))
+    }, HOVER_DETAILS_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [hoveredNodeId, hoveredNodeShowDetails])
+  const hoveredEdgeId = hoveredEdge?.id ?? null
+  const hoveredEdgeOrigin = hoveredEdge?.origin ?? null
+  const hoveredEdgeShowDetails = hoveredEdge?.showDetails ?? false
+  useEffect(() => {
+    if (!hoveredEdgeId || !hoveredEdgeOrigin || hoveredEdgeShowDetails) return
+    const timer = window.setTimeout(() => {
+      setHoveredEdge((curr) =>
+        curr && curr.id === hoveredEdgeId && curr.origin === hoveredEdgeOrigin
+          ? { ...curr, showDetails: true, hideCursor: true }
+          : curr,
+      )
+    }, HOVER_DETAILS_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [hoveredEdgeId, hoveredEdgeOrigin, hoveredEdgeShowDetails])
+  const needsShiftForNode = !!hoveredNode && !hoveredNode.showDetails
+  const needsShiftForEdge = !!hoveredEdge && !(hoveredEdge.showDetails && hoveredEdge.hideCursor)
+  useEffect(() => {
+    if (!needsShiftForNode && !needsShiftForEdge) return
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key !== 'Shift') return
-      clearHoverDetailsTimer()
-      setHoveredEdge((curr) => {
-        if (!curr || (curr.showDetails && curr.hideCursor)) return curr
-        const updated = { ...curr, showDetails: true, hideCursor: true }
-        hoveredEdgeRef.current = updated
-        return updated
-      })
+      if (needsShiftForNode) {
+        setHoveredNode((curr) => (curr && !curr.showDetails ? { ...curr, showDetails: true } : curr))
+      }
+      if (needsShiftForEdge) {
+        setHoveredEdge((curr) =>
+          curr && !(curr.showDetails && curr.hideCursor) ? { ...curr, showDetails: true, hideCursor: true } : curr,
+        )
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [hoveredEdge, clearHoverDetailsTimer])
+  }, [needsShiftForNode, needsShiftForEdge])
   const handleEdgeHover = useCallback(
     (
       id: string,
       hovered: boolean,
       origin: EdgeHoverOrigin,
       clientPoint?: { x: number; y: number },
-      detailsMode: 'immediate' | 'delayed' | 'none' = 'none',
+      immediate = false,
     ) => {
       if (!hovered) {
-        const curr = hoveredEdgeRef.current
-        if (!curr || curr.id !== id || curr.origin !== origin) return
-        clearHoverDetailsTimer()
-        hoveredEdgeRef.current = null
-        setHoveredEdge(null)
+        setHoveredEdge((curr) => (!curr || curr.id !== id || curr.origin !== origin ? curr : null))
         return
       }
-      clearHoverDetailsTimer()
       const cp = clientPoint ?? { x: 0, y: 0 }
       const point = clientPoint ? screenToFlowPosition(clientPoint) : { x: 0, y: 0 }
-      const immediate = detailsMode === 'immediate'
-      const next = {
-        id,
-        origin,
-        point,
-        clientPoint: cp,
-        showDetails: immediate,
-        hideCursor: immediate,
-      }
-      hoveredEdgeRef.current = next
-      setHoveredEdge(next)
-      if (detailsMode !== 'delayed') return
-      hoverDetailsTimerRef.current = window.setTimeout(() => {
-        hoverDetailsTimerRef.current = null
-        setHoveredEdge((curr) => {
-          if (!curr || curr.id !== id || curr.origin !== origin) return curr
-          const updated = { ...curr, showDetails: true, hideCursor: true }
-          hoveredEdgeRef.current = updated
-          return updated
-        })
-      }, EDGE_HOVER_DETAILS_DELAY_MS)
+      setHoveredEdge((curr) => enterEdgeHover(curr, { id, origin, point, clientPoint: cp, shiftKey: immediate }))
     },
-    [clearHoverDetailsTimer, screenToFlowPosition],
+    [screenToFlowPosition],
   )
   const handleEdgeLabelHover = useCallback(
     (id: string, hovered: boolean, info?: EdgeLabelHoverInfo) => {
@@ -1875,14 +1926,9 @@ export function Diagram({
         handleEdgeHover(id, false, 'label')
         return
       }
-      const detailsMode = edgeHoverDetailsMode({
-        shiftKey: info.shiftKey,
-        sourceVisible: isFullyVisible(info.source),
-        targetVisible: isFullyVisible(info.target),
-      })
-      handleEdgeHover(id, true, 'label', info.clientPoint, detailsMode)
+      handleEdgeHover(id, true, 'label', info.clientPoint, info.shiftKey)
     },
-    [handleEdgeHover, isFullyVisible],
+    [handleEdgeHover],
   )
 
   const entityIdOf = (n: FlowNode) => (n.type === 'component' ? ((n.data as ComponentData).componentId ?? n.id) : n.id)
@@ -1915,24 +1961,33 @@ export function Diagram({
     }
     return nodes.map((n) => {
       const selected = selectedIds.has(entityIdOf(n)) || !!n.selected
+      const hovered = hoveredNodeId === n.id || hoveredExpandedContainerId === n.id
       const zIndex = computeNodeZIndex(n, {
         selected,
         inActiveContainer: inActiveContainer(n.id),
         isActiveContainer: activeContainers.has(n.id),
         connected: connectedNodeIds.has(n.id),
-        hovered: hoveredNodeId === n.id || hoveredExpandedContainerId === n.id,
+        hovered,
         inHoveredContainer: inHoveredContainer(n.id),
         depth: depthOf(n.id),
       })
+      const showDescription =
+        n.type === 'component' &&
+        shouldShowComponentDescription({
+          nodeId: n.id,
+          hoveredNode,
+          description: (n.data as ComponentData).description,
+        })
       const data =
         n.type === 'component' &&
         ((n.data as ComponentData).showLifecycleBadges !== showLifecycleBadges ||
-          (n.data as ComponentData).showConfidenceBadges !== showConfidenceBadges)
-          ? { ...n.data, showLifecycleBadges, showConfidenceBadges }
+          (n.data as ComponentData).showConfidenceBadges !== showConfidenceBadges ||
+          Boolean((n.data as ComponentData).showDescription) !== showDescription)
+          ? { ...n.data, showLifecycleBadges, showConfidenceBadges, showDescription }
           : n.data
       return !!n.selected === selected && n.zIndex === zIndex && data === n.data ? n : { ...n, selected, zIndex, data }
     })
-  }, [nodes, selectedIds, activeContainers, connectedNodeIds, hoveredNodeId, hoveredExpandedContainerId, showLifecycleBadges, showConfidenceBadges])
+  }, [nodes, selectedIds, activeContainers, connectedNodeIds, hoveredNode, hoveredNodeId, hoveredExpandedContainerId, showLifecycleBadges, showConfidenceBadges])
   // Compute label path offsets independent of selection/hover/dimming so labels stay stable during interaction.
   const edgeLabelOffsets = useMemo(() => {
     const byId = new Map(nodes.map((n) => [n.id, n]))
@@ -2318,6 +2373,9 @@ export function Diagram({
       ref={diagramRef}
       className={`diagram${animate ? ' animate' : ''}${hideEdgeHoverCursor ? ' hide-cursor' : ''}`}
       onMouseMove={(ev) => {
+        if (ev.shiftKey && hoveredNode && !hoveredNode.showDetails) {
+          setHoveredNode((curr) => (curr && !curr.showDetails ? { ...curr, showDetails: true } : curr))
+        }
         const hasContainerHover = hoveredContainerIdRef.current !== null
         if (!hoveredEdge && !hasContainerHover) return
         const clientPoint = { x: ev.clientX, y: ev.clientY }
@@ -2325,35 +2383,14 @@ export function Diagram({
           reconcileContainerHoverOnMove(screenToFlowPosition(clientPoint))
         }
         if (!hoveredEdge) return
-        if (ev.shiftKey) clearHoverDetailsTimer()
-        if (hoveredEdge.showDetails) {
-          setHoveredEdge((curr) => {
-            if (!curr) return curr
-            const updated = advanceEdgeHoverOnMove(curr, {
-              clientPoint,
-              point: curr.point,
-              shiftKey: ev.shiftKey,
-            })
-            if (updated !== curr) hoveredEdgeRef.current = updated
-            return updated
-          })
-          return
-        }
-        const point = screenToFlowPosition(clientPoint)
-        setHoveredEdge((curr) => {
-          if (!curr) return curr
-          const updated = advanceEdgeHoverOnMove(curr, {
-            clientPoint,
-            point,
-            shiftKey: ev.shiftKey,
-          })
-          if (updated !== curr) hoveredEdgeRef.current = updated
-          return updated
-        })
+        const point = hoveredEdge.showDetails ? hoveredEdge.point : screenToFlowPosition(clientPoint)
+        setHoveredEdge((curr) =>
+          curr ? advanceEdgeHoverOnMove(curr, { clientPoint, point, shiftKey: ev.shiftKey }) : curr,
+        )
       }}
       onMouseLeave={() => {
         setActiveHoveredContainer(null)
-        setHoveredNodeId(null)
+        setHoveredNode(null)
       }}
       onPointerDownCapture={(e) => {
         if ((e.target as HTMLElement | null)?.closest('.react-flow__node')) {
@@ -2381,11 +2418,11 @@ export function Diagram({
           if (dragBeforeRef.current) setDragStopTick((t) => t + 1)
         }}
         onNodeDoubleClick={(_, n) => n.type === 'container' && fitContainer(n.id)}
-        onNodeMouseEnter={(_, n) => {
+        onNodeMouseEnter={(ev, n) => {
           if (n.type === 'container' && !(n.data as ContainerData).collapsed) {
             setActiveHoveredContainer(n.id)
           } else {
-            setHoveredNodeId(n.id)
+            setHoveredNode((curr) => enterNodeHover(curr, n.id, ev.shiftKey))
           }
         }}
         onNodeMouseLeave={(ev, n) => {
@@ -2395,18 +2432,13 @@ export function Diagram({
               setActiveHoveredContainer(findEnclosingExpandedContainer(n.id, point))
             }
           } else {
-            setHoveredNodeId((curr) => (curr === n.id ? null : curr))
+            setHoveredNode((curr) => (curr?.id === n.id ? null : curr))
           }
         }}
         onEdgeMouseEnter={(ev, e) => {
           if ((ev.target as Element | null)?.closest?.('.edge-labels')) return
           if (!(e.data as FloatingEdgeData | undefined)?.dimmed) {
-            const detailsMode = edgeHoverDetailsMode({
-              shiftKey: ev.shiftKey,
-              sourceVisible: isFullyVisible(e.source),
-              targetVisible: isFullyVisible(e.target),
-            })
-            handleEdgeHover(e.id, true, 'line', { x: ev.clientX, y: ev.clientY }, detailsMode)
+            handleEdgeHover(e.id, true, 'line', { x: ev.clientX, y: ev.clientY }, ev.shiftKey)
           }
         }}
         onEdgeMouseLeave={(ev, e) => {

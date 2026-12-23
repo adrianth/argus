@@ -15,8 +15,6 @@ export const ActionsContext = createContext<Actions>({
 export const useActions = () => useContext(ActionsContext)
 
 export interface EdgeLabelHoverInfo {
-  source: string
-  target: string
   clientPoint: { x: number; y: number }
   shiftKey: boolean
 }

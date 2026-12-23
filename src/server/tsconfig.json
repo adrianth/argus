@@ -12,8 +12,8 @@
     "skipLibCheck": true,
     "isolatedModules": true,
     "esModuleInterop": true,
+    "noEmit": true,
     "types": ["node"]
   },
-  "include": ["./**/*.ts"],
-  "exclude": ["./**/*.test.ts", "./dev.ts"]
+  "include": ["./**/*.ts"]
 }

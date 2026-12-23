@@ -523,6 +523,27 @@ background-size: 14px 14px;
   border-left: 5px solid var(--tc, #8a94a6);
   box-shadow: var(--node-shadow);
 }
+.node-description-popup {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  min-width: 100%;
+  max-width: 320px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-popover);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  z-index: 10;
+}
 .node-badge {
   position: absolute;
   right: -0.75px;
@@ -1224,6 +1245,30 @@ background-size: 14px 14px;
   font-weight: 500;
 }
 .edge-hover-type {
+  color: var(--muted);
+}
+.edge-hover-description {
+  margin-top: 3px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: break-word;
+  min-width: 100%;
+  max-width: 300px;
+}
+.edge-hover-description-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.edge-hover-description-title {
+  font-weight: 600;
+  color: var(--text);
+}
+.edge-hover-description-text {
   color: var(--muted);
 }
 .diagram.animate .react-flow__node {

@@ -11,9 +11,11 @@ import {
   createFullscreenRecenterController,
   diagramShortcutAction,
   edgeArrowSize,
-  edgeHoverDetailsMode,
+  edgeHoverDescriptions,
   edgeLinkDirection,
   edgeStrokeColor,
+  enterEdgeHover,
+  enterNodeHover,
   exitNativeFullscreen,
   filterNodeChangesForDrag,
   FIT_FLOW_PADDING,
@@ -40,6 +42,7 @@ import {
   selectionAfterNodeClick,
   shouldAnimateLayoutTransition,
   shouldHideEdgeHoverCursor,
+  shouldShowComponentDescription,
   viewportAnchoredAfterSpacing,
   viewportCenterInFlow,
   viewportFittingBounds,
@@ -1104,23 +1107,6 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
   })
 })
 
-describe('edgeHoverDetailsMode', () => {
-  it('suppresses the connection info box when both connected nodes are in view and Shift is not pressed', () => {
-    expect(edgeHoverDetailsMode({ shiftKey: false, sourceVisible: true, targetVisible: true })).toBe('none')
-  })
-
-  it('schedules the connection info box when at least one connected node is out of view', () => {
-    expect(edgeHoverDetailsMode({ shiftKey: false, sourceVisible: false, targetVisible: true })).toBe('delayed')
-    expect(edgeHoverDetailsMode({ shiftKey: false, sourceVisible: true, targetVisible: false })).toBe('delayed')
-    expect(edgeHoverDetailsMode({ shiftKey: false, sourceVisible: false, targetVisible: false })).toBe('delayed')
-  })
-
-  it('shows the connection info box immediately when Shift is pressed regardless of node visibility', () => {
-    expect(edgeHoverDetailsMode({ shiftKey: true, sourceVisible: true, targetVisible: true })).toBe('immediate')
-    expect(edgeHoverDetailsMode({ shiftKey: true, sourceVisible: false, targetVisible: true })).toBe('immediate')
-  })
-})
-
 describe('resolveEdgeHoverState and edgeStrokeColor', () => {
   it('highlights and elevates an unselected connection when hovered before details are shown', () => {
     const state = resolveEdgeHoverState({
@@ -1484,5 +1470,109 @@ describe('viewportFittingBounds', () => {
     ])
     expect(boundsOfBoxes(boxes.values())).toEqual({ x: 10, y: 20, width: 490, height: 200 })
     expect(boundsOfBoxes([])).toBeUndefined()
+  })
+})
+
+describe('shouldShowComponentDescription and enterNodeHover', () => {
+  it('shows the description pop-up only when the node is hovered with details active and a non-empty description', () => {
+    expect(
+      shouldShowComponentDescription({
+        nodeId: 'api',
+        hoveredNode: { id: 'api', showDetails: true },
+        description: 'API service',
+      }),
+    ).toBe(true)
+    expect(
+      shouldShowComponentDescription({
+        nodeId: 'api',
+        hoveredNode: { id: 'api', showDetails: false },
+        description: 'API service',
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowComponentDescription({
+        nodeId: 'api',
+        hoveredNode: { id: 'other', showDetails: true },
+        description: 'API service',
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowComponentDescription({
+        nodeId: 'api',
+        hoveredNode: null,
+        description: 'API service',
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowComponentDescription({
+        nodeId: 'api',
+        hoveredNode: { id: 'api', showDetails: true },
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowComponentDescription({
+        nodeId: 'api',
+        hoveredNode: { id: 'api', showDetails: true },
+        description: '   ',
+      }),
+    ).toBe(false)
+  })
+
+  it('keeps details shown for the same node once revealed and resets when moving to a different node without Shift', () => {
+    const shown = enterNodeHover(null, 'api', true)
+    expect(shown).toEqual({ id: 'api', showDetails: true })
+    expect(enterNodeHover(shown, 'api', false)).toEqual({ id: 'api', showDetails: true })
+    expect(enterNodeHover(shown, 'db', false)).toEqual({ id: 'db', showDetails: false })
+    expect(enterNodeHover(shown, 'db', true)).toEqual({ id: 'db', showDetails: true })
+  })
+})
+
+describe('enterEdgeHover', () => {
+  const point = { x: 10, y: 20 }
+  const clientPoint = { x: 100, y: 200 }
+
+  it('keeps details shown when transitioning within the same connection without Shift and resets for a different connection', () => {
+    const shown = enterEdgeHover(null, { id: 'e1', origin: 'line', point, clientPoint, shiftKey: true })
+    expect(shown.showDetails).toBe(true)
+    expect(shown.hideCursor).toBe(true)
+
+    const sameEdgeWithoutShift = enterEdgeHover(shown, { id: 'e1', origin: 'label', point, clientPoint, shiftKey: false })
+    expect(sameEdgeWithoutShift.showDetails).toBe(true)
+    expect(sameEdgeWithoutShift.hideCursor).toBe(false)
+
+    const otherEdgeWithoutShift = enterEdgeHover(shown, { id: 'e2', origin: 'line', point, clientPoint, shiftKey: false })
+    expect(otherEdgeWithoutShift.showDetails).toBe(false)
+    expect(otherEdgeWithoutShift.hideCursor).toBe(false)
+  })
+})
+
+describe('edgeHoverDescriptions', () => {
+  it('returns undefined when no connection has a non-empty description', () => {
+    expect(edgeHoverDescriptions([])).toBeUndefined()
+    expect(edgeHoverDescriptions([{ name: 'Reads', description: '   \n  ' }])).toBeUndefined()
+  })
+
+  it('normalizes line breaks and filters out empty descriptions', () => {
+    expect(
+      edgeHoverDescriptions([{ name: 'Reads', description: ' Queries orders\n  table\r\nfor active items ' }]),
+    ).toEqual([{ name: 'Reads', description: 'Queries orders table for active items' }])
+    expect(
+      edgeHoverDescriptions([
+        { name: 'Reads', description: 'Queries\norders' },
+        { name: 'Writes', description: '' },
+      ]),
+    ).toEqual([{ name: 'Reads', description: 'Queries orders' }])
+  })
+
+  it('returns structured items for multiple connections without trailing colons or line breaks', () => {
+    expect(
+      edgeHoverDescriptions([
+        { name: 'Reads', description: 'Queries\norders' },
+        { name: 'Writes', description: 'Inserts\r\nnew orders' },
+      ]),
+    ).toEqual([
+      { name: 'Reads', description: 'Queries orders' },
+      { name: 'Writes', description: 'Inserts new orders' },
+    ])
   })
 })

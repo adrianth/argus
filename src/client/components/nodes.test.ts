@@ -63,4 +63,21 @@ describe('ComponentBadges', () => {
     expect(both).toContain('node-badge-lifecycle')
     expect(both).toContain('node-badge-confidence')
   })
+
+  it('renders the description pop-up only when showDescription is true and description is non-empty', () => {
+    const props = { selected: false, id: 'a', type: 'component', zIndex: 10, dragging: false, isConnectable: false, positionAbsoluteX: 0, positionAbsoluteY: 0, draggable: true, selectable: true, deletable: true } as unknown as Omit<NodeProps<Node<ComponentData>>, 'data'>
+    const render = (overrides: Partial<ComponentData> = {}) =>
+      renderToStaticMarkup(
+        createElement(ReactFlowProvider, null, createElement(ComponentNode, { ...props, data: { label: 'API', ...overrides } })),
+      )
+
+    expect(render({ description: 'Handles requests' })).not.toContain('node-description-popup')
+    expect(render({ showDescription: true })).not.toContain('node-description-popup')
+    expect(render({ showDescription: true, description: '   ' })).not.toContain('node-description-popup')
+
+    const visible = render({ showDescription: true, description: 'Handles requests' })
+    expect(visible).toContain('class="node-description-popup"')
+    expect(visible).toContain('role="tooltip"')
+    expect(visible).toContain('>Handles requests<')
+  })
 })
