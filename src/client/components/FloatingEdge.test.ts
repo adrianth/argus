@@ -5,10 +5,12 @@ import { describe, expect, it } from 'vitest'
 import {
   CONNECTOR_STYLES,
   EdgeBadges,
+  computeEdgeLabelOffsets,
   edgeEndpoints,
   edgeLabelPosition,
   edgeMotionTiming,
   edgePath,
+  edgePathPoint,
   endpointSummary,
   estimateEdgeLabelSize,
   getSinusoidPath,
@@ -18,6 +20,7 @@ import {
   isPointInEdgeLabelBox,
   rectFace,
   resolvedEdgeLabelPosition,
+  type ConnectorStyle,
   type FloatingEdgeData,
   type Rect,
 } from './FloatingEdge'
@@ -405,6 +408,180 @@ describe('connector styles and edge paths', () => {
       })
       expect(lx).toBeCloseTo(labelX, 5)
       expect(ly).toBeCloseTo(labelY, 5)
+      const [px, py] = edgePathPoint(sr, tr, sx, sy, tx, ty, style, 0.5)
+      expect(px).toBeCloseTo(labelX, 5)
+      expect(py).toBeCloseTo(labelY, 5)
     }
+  })
+})
+
+describe('edge label collision avoidance', () => {
+  function placedBoxes(
+    edges: { id: string; source: string; target: string; data: FloatingEdgeData }[],
+    nodeRects: Map<string, Rect>,
+    connectorStyle: ConnectorStyle = 'straight',
+  ) {
+    const offsets = computeEdgeLabelOffsets(edges, nodeRects, { connectorStyle })
+    return edges.map((e) => {
+      const sr = nodeRects.get(e.source)!
+      const tr = nodeRects.get(e.target)!
+      const labelT = offsets.get(e.id)
+      const data: FloatingEdgeData = { ...e.data, connectorStyle, labelT }
+      const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, data.hasReverse)
+      const [x, y] = edgeLabelPosition(sr, tr, sx, sy, tx, ty, data)
+      const { width, height } = estimateEdgeLabelSize(data)
+      return { id: e.id, x, y, width, height, labelT }
+    })
+  }
+
+  function expectAllClear(boxes: { id: string; x: number; y: number; width: number; height: number }[]) {
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]
+        const b = boxes[j]
+        const clearsX = Math.abs(a.x - b.x) >= (a.width + b.width) / 2
+        const clearsY = Math.abs(a.y - b.y) >= (a.height + b.height) / 2
+        expect(clearsX || clearsY).toBe(true)
+      }
+    }
+  }
+
+  it('symmetrically staggers a 3-way fan-out at the same height with full clearance', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['ms', { cx: 300, cy: 50, hw: 110, hh: 40 }],
+      ['db-aws', { cx: 80, cy: 230, hw: 100, hh: 40 }],
+      ['dsp', { cx: 300, cy: 230, hw: 100, hh: 40 }],
+      ['db-gcp', { cx: 520, cy: 230, hw: 100, hh: 40 }],
+    ])
+    const edges = [
+      { id: 'e-aws', source: 'ms', target: 'db-aws', data: { connectionIds: ['c1'], label: 'Persist delivery state (AWS)' } },
+      { id: 'e-dsp', source: 'ms', target: 'dsp', data: { connectionIds: ['c2'], label: 'Dispatch & sync delivery state' } },
+      { id: 'e-gcp', source: 'ms', target: 'db-gcp', data: { connectionIds: ['c3'], label: 'Persist delivery state (GCP)' } },
+    ]
+
+    for (const style of CONNECTOR_STYLES) {
+      const boxes = placedBoxes(edges, nodeRects, style)
+      expectAllClear(boxes)
+      const [left, mid, right] = boxes
+      // Outer two edges share the same vertical tier (diverging toward the wider bottom row); middle sits on the opposite side.
+      expect(left.y).toBeCloseTo(right.y, 1)
+      expect((left.y - 140) * (mid.y - 140)).toBeLessThan(0)
+      // Stay tight to the edge midpoint (~12px each way, not pulled far toward node borders).
+      expect(Math.abs(left.y - 140)).toBeLessThanOrEqual(14)
+      expect(Math.abs(mid.y - 140)).toBeLessThanOrEqual(14)
+    }
+  })
+
+  it('keeps label shifts tight to the midpoint even on long edges', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['a1', { cx: 100, cy: 50, hw: 80, hh: 30 }],
+      ['b1', { cx: 100, cy: 850, hw: 80, hh: 30 }],
+      ['a2', { cx: 180, cy: 50, hw: 80, hh: 30 }],
+      ['b2', { cx: 180, cy: 850, hw: 80, hh: 30 }],
+    ])
+    const edges = [
+      { id: 'e1', source: 'a1', target: 'b1', data: { connectionIds: ['c1'], label: 'Long span connection A' } },
+      { id: 'e2', source: 'a2', target: 'b2', data: { connectionIds: ['c2'], label: 'Long span connection B' } },
+    ]
+
+    const boxes = placedBoxes(edges, nodeRects)
+    expectAllClear(boxes)
+    for (const box of boxes) {
+      expect(Math.abs(box.y - 450)).toBeLessThanOrEqual(14)
+    }
+  })
+
+  it('separates mixed-direction adjacent edges (one downward, one upward) in opposite screen directions', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['a1', { cx: 100, cy: 50, hw: 90, hh: 30 }],
+      ['b1', { cx: 100, cy: 230, hw: 90, hh: 30 }],
+      ['a2', { cx: 210, cy: 50, hw: 90, hh: 30 }],
+      ['b2', { cx: 210, cy: 230, hw: 90, hh: 30 }],
+    ])
+    const edges = [
+      { id: 'e-down', source: 'a1', target: 'b1', data: { connectionIds: ['c1'], label: 'Long downward label text' } },
+      { id: 'e-up', source: 'b2', target: 'a2', data: { connectionIds: ['c2'], label: 'Long upward label text' } },
+    ]
+
+    const boxes = placedBoxes(edges, nodeRects)
+    expectAllClear(boxes)
+    expect(boxes[0].y).toBeLessThan(140)
+    expect(boxes[1].y).toBeGreaterThan(140)
+  })
+
+  it('staggers horizontally stacked labels in a left-to-right layout', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['src', { cx: 80, cy: 140, hw: 60, hh: 35 }],
+      ['t1', { cx: 420, cy: 120, hw: 60, hh: 18 }],
+      ['t2', { cx: 420, cy: 160, hw: 60, hh: 18 }],
+    ])
+    const edges = [
+      { id: 'e1', source: 'src', target: 't1', data: { connectionIds: ['c1'], label: 'Read primary' } },
+      { id: 'e2', source: 'src', target: 't2', data: { connectionIds: ['c2'], label: 'Read replica' } },
+    ]
+
+    const boxes = placedBoxes(edges, nodeRects)
+    expectAllClear(boxes)
+    expect(boxes[0].x).not.toBeCloseTo(boxes[1].x, 1)
+  })
+
+  it('clamps shifted labels away from endpoint component cards when vertical space is tight', () => {
+    const top: Rect = { cx: 200, cy: 50, hw: 100, hh: 30 } // bottom at y=80
+    const b1: Rect = { cx: 140, cy: 150, hw: 90, hh: 30 } // top at y=120 (only 40px gap)
+    const b2: Rect = { cx: 260, cy: 150, hw: 90, hh: 30 }
+    const nodeRects = new Map<string, Rect>([
+      ['top', top],
+      ['b1', b1],
+      ['b2', b2],
+    ])
+    const edges = [
+      { id: 'e1', source: 'top', target: 'b1', data: { connectionIds: ['c1'], label: 'First tight edge label' } },
+      { id: 'e2', source: 'top', target: 'b2', data: { connectionIds: ['c2'], label: 'Second tight edge label' } },
+    ]
+
+    const boxes = placedBoxes(edges, nodeRects)
+    for (const box of boxes) {
+      // Label box must not invade the top or bottom node cards.
+      expect(box.y - box.height / 2).toBeGreaterThanOrEqual(top.cy + top.hh)
+      expect(box.y + box.height / 2).toBeLessThanOrEqual(b1.cy - b1.hh)
+    }
+  })
+
+  it('leaves non-colliding edges and already-clear bidirectional pairs untouched', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['a', { cx: 100, cy: 50, hw: 80, hh: 30 }],
+      ['b', { cx: 100, cy: 250, hw: 80, hh: 30 }],
+      ['c', { cx: 500, cy: 50, hw: 80, hh: 30 }],
+      ['d', { cx: 500, cy: 250, hw: 80, hh: 30 }],
+    ])
+    const edges = [
+      {
+        id: 'ab',
+        source: 'a',
+        target: 'b',
+        data: { connectionIds: ['c1'], hasReverse: true, label: 'Request', reverseLabel: { label: 'Response' } },
+      },
+      {
+        id: 'ba',
+        source: 'b',
+        target: 'a',
+        data: { connectionIds: ['c2'], hasReverse: true, label: 'Response', reverseLabel: { label: 'Request' } },
+      },
+      { id: 'cd', source: 'c', target: 'd', data: { connectionIds: ['c3'], label: 'Isolated edge' } },
+    ]
+
+    const offsets = computeEdgeLabelOffsets(edges, nodeRects)
+    expect(offsets.size).toBe(0)
+  })
+
+  it('keeps isPointInEdgeLabelBox in sync when labelT shifts a label off the midpoint', () => {
+    const sr: Rect = { cx: 100, cy: 50, hw: 60, hh: 30 }
+    const tr: Rect = { cx: 100, cy: 250, hw: 60, hh: 30 }
+    const shifted: FloatingEdgeData = { connectionIds: ['c1'], label: 'HTTPS', labelT: 0.25 }
+    const [sx, sy, tx, ty] = edgeEndpoints(sr, tr)
+    const [lx, ly] = edgeLabelPosition(sr, tr, sx, sy, tx, ty, shifted)
+
+    expect(isPointInEdgeLabelBox(sr, tr, shifted, { x: lx, y: ly })).toBe(true)
+    expect(isPointInEdgeLabelBox(sr, tr, shifted, { x: 100, y: 150 })).toBe(false)
   })
 })

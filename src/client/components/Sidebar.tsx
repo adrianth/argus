@@ -41,6 +41,19 @@ export type SidebarResizeResult = {
   width: number
 }
 
+/** Matches an unmodified `s` key press (ignoring key repeat and modifier combos like Cmd/Ctrl+S). */
+export function isSidebarToggleShortcut(e: {
+  key: string
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  repeat?: boolean
+}): boolean {
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return false
+  return e.key.toLowerCase() === 's'
+}
+
 /** Resolves a dragged sidebar width into either a live preview-hide or a clamped visible width. */
 export function resolveSidebarResize(rawWidth: number, viewportWidth = window.innerWidth): SidebarResizeResult {
   if (rawWidth < SIDEBAR_HIDE_THRESHOLD) {
@@ -664,7 +677,7 @@ const KIND_LABEL: Record<string, string> = {
         className="sidebar-resizer"
         role="separator"
         aria-orientation="vertical"
-        title="Drag to resize or double-click to hide"
+        title="Drag to resize or double-click to hide (S)"
         onPointerDown={startResize}
         onPointerMove={onResize}
         onPointerUp={endResize}

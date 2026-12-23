@@ -55,7 +55,7 @@ import {
 } from './messageLoader'
 import { isCopyShortcut, isEditableTarget, isPasteShortcut } from './clipboard'
 import { Diagram, type DiagramHistoryHandle, type FocusRequest } from './components/Diagram'
-import { Sidebar } from './components/Sidebar'
+import { isSidebarToggleShortcut, Sidebar } from './components/Sidebar'
 import { DiagnosticsPanel } from './components/DiagnosticsPanel'
 import { Search } from './components/Search'
 import { isThemeToggleShortcut, ThemeContext, useThemeMode, type ThemeMode } from './theme'
@@ -605,6 +605,22 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [themeMode, setThemeMode])
+
+  // Plain `s` toggles sidebar visibility when a selection or active flow is present.
+  useEffect(() => {
+    if (!selection && !activeFlow) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
+      if (!isSidebarToggleShortcut(e)) return
+      const target = e.target as HTMLElement | null
+      if (isEditableTarget(target) || target?.tagName === 'SELECT') return
+      e.preventDefault()
+      setSidebarDragHidden(false)
+      setSidebarHidden((prev) => !prev)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selection, activeFlow])
 
   const canBack = history.index > 0
   const canForward = history.index < history.items.length - 1

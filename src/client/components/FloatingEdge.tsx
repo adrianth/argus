@@ -61,6 +61,8 @@ export interface FloatingEdgeData extends EdgeLabelSpec, Record<string, unknown>
   hoverDetails?: boolean
   /** Pointer coordinates in flow space while hovering the connection. */
   hoverPoint?: { x: number; y: number }
+  /** Resolved path parameter `t` in `[0, 1]` when shifted to avoid overlapping neighboring edge labels. */
+  labelT?: number
 }
 
 export interface Rect {
@@ -228,7 +230,7 @@ export function estimateEdgeLabelSize(
   const rawWidth = chars * 6 + 16
   const width = Math.min(EDGE_LABEL_MAX_WIDTH, rawWidth)
   const linesPerItem = Math.max(1, Math.ceil(rawWidth / EDGE_LABEL_MAX_WIDTH))
-  const height = (12 + 14 * linesPerItem) * (spec.stepItems?.length ?? 1)
+  const height = (6 + 14 * linesPerItem) * (spec.stepItems?.length ?? 1)
   return { width, height }
 }
 
@@ -291,6 +293,37 @@ export function edgePath(
   return { path, labelX, labelY }
 }
 
+/** Evaluates a point along the edge path at parameter `t` in `[0, 1]`. */
+export function edgePathPoint(
+  sr: Rect,
+  tr: Rect,
+  sx: number,
+  sy: number,
+  tx: number,
+  ty: number,
+  style: ConnectorStyle = 'straight',
+  t = 0.5,
+): [number, number] {
+  if (style === 'straight') {
+    return [sx + (tx - sx) * t, sy + (ty - sy) * t]
+  }
+  const sourcePosition = rectFace(sr, sx, sy)
+  const targetPosition = rectFace(tr, tx, ty)
+  const mx = (sx + tx) / 2
+  const my = (sy + ty) / 2
+  const isHoriz = (pos: Position) => pos === Position.Left || pos === Position.Right
+  const c1x = isHoriz(sourcePosition) ? mx : sx
+  const c1y = isHoriz(sourcePosition) ? sy : my
+  const c2x = isHoriz(targetPosition) ? mx : tx
+  const c2y = isHoriz(targetPosition) ? ty : my
+  const u = 1 - t
+  const u2 = u * u
+  const t2 = t * t
+  const x = u2 * u * sx + 3 * u2 * t * c1x + 3 * u * t2 * c2x + t2 * t * tx
+  const y = u2 * u * sy + 3 * u2 * t * c1y + 3 * u * t2 * c2y + t2 * t * ty
+  return [x, y]
+}
+
 export function edgeLabelPosition(
   sr: Rect,
   tr: Rect,
@@ -301,6 +334,9 @@ export function edgeLabelPosition(
   data: FloatingEdgeData,
 ): [number, number] {
   const style = data.connectorStyle ?? 'straight'
+  if (data.labelT !== undefined) {
+    return edgePathPoint(sr, tr, sx, sy, tx, ty, style, data.labelT)
+  }
   const { labelX: mx, labelY: my } = edgePath(sr, tr, sx, sy, tx, ty, style)
   if (!data.hasReverse || !hasVisibleEdgeLabel(data)) return [mx, my]
   if (
@@ -332,6 +368,374 @@ export function edgeLabelPosition(
     gap += 2
   }
   return [mx - (dx * gap) / 2, my - (dy * gap) / 2]
+}
+
+const LABEL_COLLISION_GAP = 3
+const LABEL_ENDPOINT_MARGIN = 4
+const LABEL_T_MIN = 0.12
+const LABEL_T_MAX = 0.88
+const OVERLAP_EPS = 1e-3
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v))
+}
+
+function boxOverlapArea(
+  ax: number,
+  ay: number,
+  ahw: number,
+  ahh: number,
+  bx: number,
+  by: number,
+  bhw: number,
+  bhh: number,
+  gap = 0,
+): number {
+  const ox = ahw + bhw + gap - Math.abs(ax - bx)
+  if (ox <= OVERLAP_EPS) return 0
+  const oy = ahh + bhh + gap - Math.abs(ay - by)
+  if (oy <= OVERLAP_EPS) return 0
+  return ox * oy
+}
+
+interface LabelPlacementItem {
+  id: string
+  source: string
+  target: string
+  hasReverse: boolean
+  sr: Rect
+  tr: Rect
+  sx: number
+  sy: number
+  tx: number
+  ty: number
+  hw: number
+  hh: number
+  baseX: number
+  baseY: number
+  baseEpOverlap: number
+  t0: number
+  t: number
+  x: number
+  y: number
+  moved: boolean
+}
+
+export interface EdgeLabelLayoutOptions {
+  connectorStyle?: ConnectorStyle
+  showLifecycleBadges?: boolean
+  showConfidenceBadges?: boolean
+}
+
+/**
+ * Computes per-edge path parameters `t` in `[0, 1]` to de-overlap colliding edge labels.
+ * Only edges whose baseline label boxes collide with another visible label are adjusted;
+ * non-colliding edges (including already-clear bidirectional pairs) are omitted from the result.
+ */
+export function computeEdgeLabelOffsets(
+  edges: readonly Pick<Edge<FloatingEdgeData>, 'id' | 'source' | 'target' | 'data'>[],
+  nodeRects: ReadonlyMap<string, Rect>,
+  options: EdgeLabelLayoutOptions = {},
+): Map<string, number> {
+  const style = options.connectorStyle ?? 'straight'
+  const showLifecycle = options.showLifecycleBadges
+  const showConfidence = options.showConfidenceBadges
+
+  const evalPoint = (item: Pick<LabelPlacementItem, 'sr' | 'tr' | 'sx' | 'sy' | 'tx' | 'ty'>, t: number) =>
+    edgePathPoint(item.sr, item.tr, item.sx, item.sy, item.tx, item.ty, style, t)
+
+  const endpointOverlap = (
+    item: Pick<LabelPlacementItem, 'sr' | 'tr' | 'hw' | 'hh'>,
+    x: number,
+    y: number,
+  ): number =>
+    boxOverlapArea(x, y, item.hw, item.hh, item.sr.cx, item.sr.cy, item.sr.hw, item.sr.hh, LABEL_ENDPOINT_MARGIN) +
+    boxOverlapArea(x, y, item.hw, item.hh, item.tr.cx, item.tr.cy, item.tr.hw, item.tr.hh, LABEL_ENDPOINT_MARGIN)
+
+  const items: LabelPlacementItem[] = []
+  for (const e of edges) {
+    if (!e.data) continue
+    const sr = nodeRects.get(e.source)
+    const tr = nodeRects.get(e.target)
+    if (!sr || !tr || (sr.hw <= 0 && sr.hh <= 0) || (tr.hw <= 0 && tr.hh <= 0)) continue
+
+    const effectiveData: FloatingEdgeData = {
+      ...e.data,
+      connectorStyle: style,
+      showLifecycleBadges: showLifecycle,
+      showConfidenceBadges: showConfidence,
+      labelT: undefined,
+    }
+    if (!hasVisibleEdgeLabel(effectiveData)) continue
+
+    const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, effectiveData.hasReverse)
+    const [baseX, baseY] = edgeLabelPosition(sr, tr, sx, sy, tx, ty, effectiveData)
+    const { width, height } = estimateEdgeLabelSize(effectiveData, showLifecycle, showConfidence)
+    const hw = width / 2
+    const hh = height / 2
+
+    let t0 = 0.5
+    if (effectiveData.hasReverse) {
+      const dx = tx - sx
+      const dy = ty - sy
+      const lenSq = dx * dx + dy * dy
+      if (lenSq > 1) {
+        t0 = clamp(((baseX - sx) * dx + (baseY - sy) * dy) / lenSq, LABEL_T_MIN, LABEL_T_MAX)
+      }
+    }
+
+    const baseEpOverlap = endpointOverlap({ sr, tr, hw, hh }, baseX, baseY)
+    items.push({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      hasReverse: !!effectiveData.hasReverse,
+      sr,
+      tr,
+      sx,
+      sy,
+      tx,
+      ty,
+      hw,
+      hh,
+      baseX,
+      baseY,
+      baseEpOverlap,
+      t0,
+      t: t0,
+      x: baseX,
+      y: baseY,
+      moved: false,
+    })
+  }
+
+  const n = items.length
+  if (n < 2) return new Map()
+
+  const isBidirectionalPair = (a: LabelPlacementItem, b: LabelPlacementItem) =>
+    a.hasReverse && b.hasReverse && a.source === b.target && a.target === b.source
+
+  // Find baseline collisions and group colliding edges into connected components.
+  const adj: number[][] = Array.from({ length: n }, () => [])
+  for (let i = 0; i < n; i++) {
+    const a = items[i]
+    for (let j = i + 1; j < n; j++) {
+      const b = items[j]
+      if (isBidirectionalPair(a, b)) continue
+      if (boxOverlapArea(a.x, a.y, a.hw, a.hh, b.x, b.y, b.hw, b.hh, LABEL_COLLISION_GAP) > 0) {
+        adj[i].push(j)
+        adj[j].push(i)
+      }
+    }
+  }
+
+  const visited = new Uint8Array(n)
+  const clusters: number[][] = []
+  for (let i = 0; i < n; i++) {
+    if (visited[i] || adj[i].length === 0) continue
+    const cluster: number[] = []
+    const queue = [i]
+    visited[i] = 1
+    while (queue.length > 0) {
+      const curr = queue.pop()!
+      cluster.push(curr)
+      for (const next of adj[curr]) {
+        if (!visited[next]) {
+          visited[next] = 1
+          queue.push(next)
+        }
+      }
+    }
+    clusters.push(cluster)
+  }
+
+  const totalLabelOverlap = (idx: number, x: number, y: number): number => {
+    const self = items[idx]
+    let sum = 0
+    for (let j = 0; j < n; j++) {
+      if (j === idx) continue
+      const other = items[j]
+      sum += boxOverlapArea(x, y, self.hw, self.hh, other.x, other.y, other.hw, other.hh, LABEL_COLLISION_GAP)
+    }
+    return sum
+  }
+
+  const result = new Map<string, number>()
+
+  for (const cluster of clusters) {
+    let minX = Infinity
+    let maxX = -Infinity
+    let minY = Infinity
+    let maxY = -Infinity
+    for (const idx of cluster) {
+      const item = items[idx]
+      if (item.baseX < minX) minX = item.baseX
+      if (item.baseX > maxX) maxX = item.baseX
+      if (item.baseY < minY) minY = item.baseY
+      if (item.baseY > maxY) maxY = item.baseY
+    }
+    const horizontalSpread = maxX - minX >= maxY - minY
+
+    cluster.sort((ai, bi) => {
+      const a = items[ai]
+      const b = items[bi]
+      const primary = horizontalSpread ? a.baseX - b.baseX : a.baseY - b.baseY
+      if (Math.abs(primary) > 1e-3) return primary
+      const secondary = horizontalSpread ? a.baseY - b.baseY : a.baseX - b.baseX
+      if (Math.abs(secondary) > 1e-3) return secondary
+      return a.id.localeCompare(b.id)
+    })
+
+    const tierDts = new Map<number, number>()
+    const prefDirs = new Map<number, number>()
+
+    // Phase 1: try both symmetric alternating polarities (-1,+1,-1... vs +1,-1,+1...) and pick the cleaner one.
+    // On converging fan-out/fan-in rays, moving outer labels toward the wider end avoids pulling them together.
+    const applyPolarity = (startSign: -1 | 1) => {
+      const trial = new Map<number, { t: number; x: number; y: number; moved: boolean; tDir: number; epExcess: number }>()
+      for (let rank = 0; rank < cluster.length; rank++) {
+        const idx = cluster[rank]
+        const item = items[idx]
+        const prefScreenDir = rank % 2 === 0 ? startSign : -startSign
+        const [pMinusX, pMinusY] = evalPoint(item, clamp(item.t0 - 0.01, 0, 1))
+        const [pPlusX, pPlusY] = evalPoint(item, clamp(item.t0 + 0.01, 0, 1))
+        const dxdt = (pPlusX - pMinusX) / 0.02
+        const dydt = (pPlusY - pMinusY) / 0.02
+        const axisDeriv = horizontalSpread ? dydt : dxdt
+        const tDir = axisDeriv >= 0 ? prefScreenDir : -prefScreenDir
+
+        const labelSpan = horizontalSpread ? item.hh * 2 + LABEL_COLLISION_GAP : item.hw * 2 + LABEL_COLLISION_GAP
+        const axisSpeed = Math.abs(axisDeriv)
+        const pathSpeed = Math.hypot(dxdt, dydt) || 1
+        const rawDt = axisSpeed > 1 ? (labelSpan / 2 + 0.5) / axisSpeed : (item.hw * 2 + LABEL_COLLISION_GAP) / (2 * pathSpeed)
+        const tierDt = clamp(rawDt, 0.005, 0.24)
+        tierDts.set(idx, tierDt)
+
+        let step = tierDt
+        let chosenT = clamp(item.t0 + tDir * step, LABEL_T_MIN, LABEL_T_MAX)
+        let [cx, cy] = evalPoint(item, chosenT)
+        for (let attempt = 0; attempt < 6; attempt++) {
+          if (endpointOverlap(item, cx, cy) <= item.baseEpOverlap + OVERLAP_EPS) break
+          step *= 0.5
+          chosenT = clamp(item.t0 + tDir * step, LABEL_T_MIN, LABEL_T_MAX)
+          ;[cx, cy] = evalPoint(item, chosenT)
+        }
+        if (endpointOverlap(item, cx, cy) > item.baseEpOverlap + OVERLAP_EPS) {
+          chosenT = item.t0
+          ;[cx, cy] = [item.baseX, item.baseY]
+        }
+        const epExcess = Math.max(0, endpointOverlap(item, cx, cy) - item.baseEpOverlap)
+        trial.set(idx, { t: chosenT, x: cx, y: cy, moved: Math.abs(chosenT - item.t0) > 1e-4, tDir, epExcess })
+      }
+      let totalEp = 0
+      let totalOv = 0
+      for (let i = 0; i < cluster.length; i++) {
+        const ai = cluster[i]
+        const a = items[ai]
+        const ta = trial.get(ai)!
+        totalEp += ta.epExcess
+        for (let j = i + 1; j < cluster.length; j++) {
+          const bi = cluster[j]
+          const b = items[bi]
+          const tb = trial.get(bi)!
+          totalOv += boxOverlapArea(ta.x, ta.y, a.hw, a.hh, tb.x, tb.y, b.hw, b.hh, LABEL_COLLISION_GAP)
+        }
+      }
+      return { trial, totalEp, totalOv }
+    }
+
+    const neg = applyPolarity(-1)
+    const pos = applyPolarity(1)
+    const chosen =
+      pos.totalEp < neg.totalEp - OVERLAP_EPS ||
+      (Math.abs(pos.totalEp - neg.totalEp) <= OVERLAP_EPS && pos.totalOv < neg.totalOv - OVERLAP_EPS)
+        ? pos
+        : neg
+
+    for (const idx of cluster) {
+      const item = items[idx]
+      const state = chosen.trial.get(idx)!
+      item.t = state.t
+      item.x = state.x
+      item.y = state.y
+      item.moved = state.moved
+      prefDirs.set(idx, state.tDir)
+    }
+
+    // Phase 2: resolve any remaining overlaps (e.g. 3+ wide labels or crossing edges) via bounded search.
+    const GRID_STEPS = 18
+    for (let pass = 0; pass < 3; pass++) {
+      let changed = false
+      for (const idx of cluster) {
+        const item = items[idx]
+        const curLabelOv = totalLabelOverlap(idx, item.x, item.y)
+        const curEpExcess = Math.max(0, endpointOverlap(item, item.x, item.y) - item.baseEpOverlap)
+        if (curLabelOv <= OVERLAP_EPS && curEpExcess <= OVERLAP_EPS) continue
+
+        const tierDt = tierDts.get(idx) ?? 0.1
+        const tDir = prefDirs.get(idx) ?? 1
+
+        const candidates: number[] = [item.t, item.t0]
+        for (const k of [0.5, 1, 1.5, 2, 2.5, 3, 4]) {
+          candidates.push(clamp(item.t0 + tDir * k * tierDt, LABEL_T_MIN, LABEL_T_MAX))
+          candidates.push(clamp(item.t0 - tDir * k * tierDt, LABEL_T_MIN, LABEL_T_MAX))
+        }
+        for (let s = 0; s <= GRID_STEPS; s++) {
+          candidates.push(LABEL_T_MIN + ((LABEL_T_MAX - LABEL_T_MIN) * s) / GRID_STEPS)
+        }
+
+        let bestT = item.t
+        let bestX = item.x
+        let bestY = item.y
+        let bestEpExcess = curEpExcess
+        let bestLabelOv = curLabelOv
+        let bestDist = Math.abs(item.t - item.t0)
+        let bestDirPenalty = (item.t - item.t0) * tDir >= -1e-4 ? 0 : 1
+
+        for (const candT of candidates) {
+          const [cx, cy] = evalPoint(item, candT)
+          const epExcess = Math.max(0, endpointOverlap(item, cx, cy) - item.baseEpOverlap)
+          if (epExcess > bestEpExcess + OVERLAP_EPS) continue
+          const labelOv = totalLabelOverlap(idx, cx, cy)
+          const dist = Math.abs(candT - item.t0)
+          const dirPenalty = (candT - item.t0) * tDir >= -1e-4 ? 0 : 1
+
+          const isBetter =
+            epExcess < bestEpExcess - OVERLAP_EPS ||
+            (Math.abs(epExcess - bestEpExcess) <= OVERLAP_EPS &&
+              (labelOv < bestLabelOv - OVERLAP_EPS ||
+                (Math.abs(labelOv - bestLabelOv) <= OVERLAP_EPS &&
+                  (dist < bestDist - 1e-4 || (Math.abs(dist - bestDist) <= 1e-4 && dirPenalty < bestDirPenalty)))))
+
+          if (isBetter) {
+            bestT = candT
+            bestX = cx
+            bestY = cy
+            bestEpExcess = epExcess
+            bestLabelOv = labelOv
+            bestDist = dist
+            bestDirPenalty = dirPenalty
+          }
+        }
+
+        if (Math.abs(bestT - item.t) > 1e-4) {
+          item.t = bestT
+          item.x = bestX
+          item.y = bestY
+          item.moved = Math.abs(bestT - item.t0) > 1e-4
+          changed = true
+        }
+      }
+      if (!changed) break
+    }
+
+    for (const idx of cluster) {
+      const item = items[idx]
+      if (item.moved) result.set(item.id, item.t)
+    }
+  }
+
+  return result
 }
 
 export interface EndpointSummary {

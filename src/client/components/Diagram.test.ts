@@ -1051,6 +1051,36 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(hoveredComponentZ).toBeGreaterThan(selectedZ)
   })
 
+  it('keeps child components of a selected container above connections over that container while stacking nested containers by depth', () => {
+    const parentContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: false, isActiveContainer: true, connected: false, depth: 0 },
+    )!
+    const selectedChildContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: true, inActiveContainer: true, isActiveContainer: true, connected: false, depth: 1 },
+    )!
+    const grandchildContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: true, isActiveContainer: false, connected: false, depth: 2 },
+    )!
+    const componentInSelectedChildZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: false, inActiveContainer: true, isActiveContainer: false, connected: false, depth: 2 },
+    )!
+    const collapsedInSelectedChildZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: true } },
+      { selected: false, inActiveContainer: true, isActiveContainer: false, connected: false, depth: 2 },
+    )!
+    const overContainerEdgeZ = computeEdgeZIndex({ selected: false, overContainer: true })
+
+    expect(selectedChildContainerZ).toBeGreaterThan(parentContainerZ)
+    expect(grandchildContainerZ).toBeGreaterThan(selectedChildContainerZ)
+    expect(overContainerEdgeZ).toBeGreaterThan(grandchildContainerZ)
+    expect(componentInSelectedChildZ).toBeGreaterThan(overContainerEdgeZ)
+    expect(collapsedInSelectedChildZ).toBeGreaterThan(overContainerEdgeZ)
+  })
+
   it('checks whether a flow-space point lies inside a container rect', () => {
     const rect = { x: 100, y: 200, width: 300, height: 150 }
     expect(isPointInNodeRect({ x: 100, y: 200 }, rect)).toBe(true)

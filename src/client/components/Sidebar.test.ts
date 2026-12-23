@@ -5,6 +5,7 @@ import type { Architecture } from '../model'
 import {
   clampFlowHeight,
   clampSidebarWidth,
+  isSidebarToggleShortcut,
   MIN_SIDEBAR_WIDTH,
   resolveSidebarResize,
   Sidebar,
@@ -337,7 +338,7 @@ describe('Sidebar drag-to-hide resize', () => {
     const visible = renderToStaticMarkup(createElement(Sidebar, baseProps))
     expect(visible).toContain('class="sidebar"')
     expect(visible).not.toMatch(/<aside[^>]*aria-hidden="true"/)
-    expect(visible).toContain('title="Drag to resize or double-click to hide"')
+    expect(visible).toContain('title="Drag to resize or double-click to hide (S)"')
 
     const hidden = renderToStaticMarkup(createElement(Sidebar, { ...baseProps, hidden: true }))
     expect(hidden).toContain('class="sidebar sidebar--hidden"')
@@ -347,6 +348,38 @@ describe('Sidebar drag-to-hide resize', () => {
     expect(preview).toContain('class="sidebar sidebar--preview-hidden"')
     expect(preview).toMatch(/<aside[^>]*aria-hidden="true"/)
     expect(preview).toContain('class="sidebar-resizer"')
+  })
+})
+
+describe('isSidebarToggleShortcut', () => {
+  it('matches unmodified s and S', () => {
+    expect(
+      isSidebarToggleShortcut({ key: 's', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false }),
+    ).toBe(true)
+    expect(
+      isSidebarToggleShortcut({ key: 'S', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false }),
+    ).toBe(true)
+  })
+
+  it('ignores modified shortcuts, repeated keydowns, and unrelated keys', () => {
+    expect(
+      isSidebarToggleShortcut({ key: 's', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false }),
+    ).toBe(false)
+    expect(
+      isSidebarToggleShortcut({ key: 's', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false }),
+    ).toBe(false)
+    expect(
+      isSidebarToggleShortcut({ key: 's', metaKey: false, ctrlKey: false, shiftKey: true, altKey: false }),
+    ).toBe(false)
+    expect(
+      isSidebarToggleShortcut({ key: 's', metaKey: false, ctrlKey: false, shiftKey: false, altKey: true }),
+    ).toBe(false)
+    expect(
+      isSidebarToggleShortcut({ key: 's', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, repeat: true }),
+    ).toBe(false)
+    expect(
+      isSidebarToggleShortcut({ key: 't', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false }),
+    ).toBe(false)
   })
 })
 

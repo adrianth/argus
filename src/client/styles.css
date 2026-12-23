@@ -442,6 +442,11 @@ background-size: 14px 14px;
 .toolbar[data-fit='compact']:has(.control-shrinkable) .spacer {
   display: none;
 }
+@media (max-width: 749px) {
+  .toolbar .app-brand {
+    display: none;
+  }
+}
 .search-results {
   position: absolute;
   z-index: 50;

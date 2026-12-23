@@ -48,11 +48,13 @@ import {
   CONNECTOR_STYLE_LABELS,
   CONNECTOR_STYLES,
   FloatingEdge,
+  computeEdgeLabelOffsets,
   isPointInEdgeLabelBox,
   rectOf,
   type ConnectorStyle,
   type EdgeLinkDirection,
   type FloatingEdgeData,
+  type Rect,
 } from './FloatingEdge'
 import { UiIcon } from '../icons'
 
@@ -754,7 +756,7 @@ const EDGE_Z = 20
 // Connections touching a selected component are drawn above it; an explicitly selected connection is above those.
 const LINKED_EDGE_Z = SELECTED_NODE_Z + 1
 const SELECTED_EDGE_Z = LINKED_EDGE_Z + 1
-// Connections touching a selected container or its descendants; drawn above the selected container.
+// Connections touching a selected container or its descendants; drawn above the selected container and below its child components.
 const OVER_CONTAINER_EDGE_Z = 1300
 // Hovered components, collapsed groups, and connections sit above all non-hovered elements.
 const HOVERED_NODE_Z = 2800
@@ -1021,9 +1023,12 @@ export function computeNodeZIndex(
   if (node.type === 'container') {
     const collapsed = !!node.data && 'collapsed' in node.data && !!node.data.collapsed
     if (hovered && collapsed) return HOVERED_NODE_Z
+    if ((selected || inActiveContainer) && collapsed) return SELECTED_NODE_Z
     if (connected && collapsed) return CONNECTED_NODE_Z
-    if (isActiveContainer) return inActiveContainer ? NESTED_CONTAINER_Z : SELECTED_CONTAINER_Z
+    if (inHoveredContainer && collapsed) return HOVERED_CONTAINER_NODE_Z
+    if (isActiveContainer) return inActiveContainer ? NESTED_CONTAINER_Z + Math.max(0, depth - 1) : SELECTED_CONTAINER_Z
     if (hovered || inHoveredContainer) return (inActiveContainer ? NESTED_CONTAINER_Z : HOVERED_CONTAINER_Z) + depth
+    if (inActiveContainer) return NESTED_CONTAINER_Z + Math.max(0, depth - 1)
     return node.zIndex
   }
   if (hovered) return HOVERED_NODE_Z
@@ -1928,6 +1933,42 @@ export function Diagram({
       return !!n.selected === selected && n.zIndex === zIndex && data === n.data ? n : { ...n, selected, zIndex, data }
     })
   }, [nodes, selectedIds, activeContainers, connectedNodeIds, hoveredNodeId, hoveredExpandedContainerId, showLifecycleBadges, showConfidenceBadges])
+  // Compute label path offsets independent of selection/hover/dimming so labels stay stable during interaction.
+  const edgeLabelOffsets = useMemo(() => {
+    const byId = new Map(nodes.map((n) => [n.id, n]))
+    const absPos = new Map<string, { x: number; y: number }>()
+    const resolvePos = (id: string): { x: number; y: number } => {
+      const cached = absPos.get(id)
+      if (cached) return cached
+      const node = byId.get(id)
+      if (!node) return { x: 0, y: 0 }
+      const parent = node.parentId ? resolvePos(node.parentId) : { x: 0, y: 0 }
+      const pos = { x: parent.x + node.position.x, y: parent.y + node.position.y }
+      absPos.set(id, pos)
+      return pos
+    }
+    const nodeRects = new Map<string, Rect>()
+    for (const n of nodes) {
+      const internal = getInternalNode(n.id)
+      const w =
+        n.measured?.width ??
+        internal?.measured?.width ??
+        n.width ??
+        (typeof n.style?.width === 'number' ? n.style.width : 0)
+      const h =
+        n.measured?.height ??
+        internal?.measured?.height ??
+        n.height ??
+        (typeof n.style?.height === 'number' ? n.style.height : 0)
+      const pos = resolvePos(n.id)
+      nodeRects.set(n.id, { cx: pos.x + w / 2, cy: pos.y + h / 2, hw: w / 2, hh: h / 2 })
+    }
+    return computeEdgeLabelOffsets(edges, nodeRects, {
+      connectorStyle,
+      showLifecycleBadges,
+      showConfidenceBadges,
+    })
+  }, [edges, nodes, connectorStyle, showLifecycleBadges, showConfidenceBadges, getInternalNode])
   const renderEdges = useMemo(() => {
     const parents = new Map(nodes.map((n) => [n.id, n.parentId]))
     // True when the node is an active container, or sits inside one.
@@ -1949,6 +1990,7 @@ export function Diagram({
       const linkDirection = edgeLinkDirection(e, selectedNodeIds, selected)
       const over = inActiveContainer(e.source) || inActiveContainer(e.target)
       const overHovered = inHoveredContainer(e.source) || inHoveredContainer(e.target)
+      const labelT = edgeLabelOffsets.get(e.id)
       const { hovered, hoverDetails } = resolveEdgeHoverState({
         edgeId: e.id,
         dimmed,
@@ -1961,7 +2003,12 @@ export function Diagram({
         tNode &&
         e.data &&
         hoveredEdge &&
-        isPointInEdgeLabelBox(rectOf(sNode), rectOf(tNode), e.data, hoveredEdge.point)
+        isPointInEdgeLabelBox(
+          rectOf(sNode),
+          rectOf(tNode),
+          { ...e.data, connectorStyle, showLifecycleBadges, showConfidenceBadges, labelT },
+          hoveredEdge.point,
+        )
       )
       const hoverPoint = resolveEdgeHoverPoint({ hoverDetails, hoveredEdge, pointInLabelBox })
       // The arrow is a React Flow marker with its own color and size, so it must follow the selection and hover state alongside the line.
@@ -1973,16 +2020,16 @@ export function Diagram({
           ? stepIndex + 1
           : undefined
       const zIndex = computeEdgeZIndex({ hovered, selected, linkDirection, overContainer: over, overHoveredContainer: overHovered })
-      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && !!e.data?.overHoveredContainer === overHovered && !!e.data?.hovered === hovered && !!e.data?.hoverDetails === hoverDetails && e.data?.hoverPoint === hoverPoint && e.data?.activeStep === activeStep && e.data?.connectorStyle === connectorStyle && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && m?.color === color && m.width === size && m.height === size) return e
+      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && !!e.data?.overHoveredContainer === overHovered && !!e.data?.hovered === hovered && !!e.data?.hoverDetails === hoverDetails && e.data?.hoverPoint === hoverPoint && e.data?.activeStep === activeStep && e.data?.connectorStyle === connectorStyle && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && e.data?.labelT === labelT && m?.color === color && m.width === size && m.height === size) return e
       return {
         ...e,
         selected,
         zIndex,
-        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, overHoveredContainer: overHovered, hovered, hoverDetails, hoverPoint, activeStep, connectorStyle, showLifecycleBadges, showConfidenceBadges },
+        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, overHoveredContainer: overHovered, hovered, hoverDetails, hoverPoint, activeStep, connectorStyle, showLifecycleBadges, showConfidenceBadges, labelT },
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
-  }, [edges, nodes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredExpandedContainerId, hoveredEdge, flow, stepIndex, connectorStyle, showLifecycleBadges, showConfidenceBadges, getInternalNode, getViewport, store])
+  }, [edges, nodes, edgeLabelOffsets, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredExpandedContainerId, hoveredEdge, flow, stepIndex, connectorStyle, showLifecycleBadges, showConfidenceBadges, getInternalNode, getViewport, store])
 
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(() => !!getFullscreenElement(document))
   const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false)
@@ -2473,7 +2520,7 @@ export function Diagram({
                 className="diagram-reopen-sidebar"
                 onClick={onReopenSidebar}
                 disabled={!canReopenSidebar}
-                title={canReopenSidebar ? 'Show sidebar' : 'Show sidebar (select an entity first)'}
+                title={canReopenSidebar ? 'Show sidebar (S)' : 'Show sidebar (select an entity first)'}
                 aria-label="Show sidebar"
               >
                 <UiIcon name="panel-right-open" size={16} />
