@@ -139,6 +139,8 @@ export default function App() {
   const [perspectiveId, setPerspectiveId] = useState<string | undefined>(() => (embedded ? embeddedPerspectiveId : undefined))
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => embeddedCollapsed)
   const [selection, setSelection] = useState<Selection | null>(null)
+  const [sidebarHidden, setSidebarHidden] = useState(false)
+  const [sidebarDragHidden, setSidebarDragHidden] = useState(false)
   const [history, setHistory] = useState<{ items: Selection[]; index: number }>({ items: [], index: -1 })
   const [flowId, setFlowId] = useState(() => (embedded ? embeddedFlowId : ''))
   const [stepIndex, setStepIndex] = useState(0)
@@ -234,6 +236,8 @@ export default function App() {
     setUrlLoading(false)
     setLiveError(null)
     setSelection(null)
+    setSidebarHidden(false)
+    setSidebarDragHidden(false)
     setHistory({ items: [], index: -1 })
     commandHistoryRef.current = clearHistory(commandHistoryRef.current)
     setPerspectiveId(init.perspectiveId)
@@ -562,7 +566,7 @@ export default function App() {
 
   // In the regular view, Escape closes the sidebar by clearing the selection.
   useEffect(() => {
-    if (activeFlow || !selection) return
+    if (activeFlow || !selection || sidebarHidden || sidebarDragHidden) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       const el = e.target as HTMLElement | null
@@ -571,7 +575,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activeFlow, selection])
+  }, [activeFlow, selection, sidebarHidden, sidebarDragHidden])
 
   // Left/Right arrow keys navigate selection history when not inside an editable field or select.
   useEffect(() => {
@@ -1229,6 +1233,9 @@ export default function App() {
                   stepIndex={stepIndex}
                   onSelect={select}
                   onCloseFlow={() => chooseFlow('')}
+                  showSidebarButton={sidebarHidden || sidebarDragHidden}
+                  canReopenSidebar={!!selection || !!activeFlow}
+                  onReopenSidebar={() => setSidebarHidden(false)}
                   onRecordCommand={recordCommand}
                   historyHandleRef={diagramHistoryRef}
                   showControls={uiConfig.controls}
@@ -1236,7 +1243,7 @@ export default function App() {
                   documentKey={documentKey}
                 />
               </ReactFlowProvider>
-              {selection && (
+              {(selection || activeFlow) && (
                 <Sidebar
                   arch={arch}
                   selection={selection}
@@ -1249,6 +1256,13 @@ export default function App() {
                   stepIndex={stepIndex}
                   onStep={goToStep}
                   onPickFlow={chooseFlow}
+                  hidden={sidebarHidden}
+                  previewHidden={sidebarDragHidden}
+                  onDragHideChange={setSidebarDragHidden}
+                  onHide={() => {
+                    setSidebarDragHidden(false)
+                    setSidebarHidden(true)
+                  }}
                 />
               )}
             </>

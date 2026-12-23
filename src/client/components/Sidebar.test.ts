@@ -2,7 +2,14 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { Architecture } from '../model'
-import { clampFlowHeight, Sidebar } from './Sidebar'
+import {
+  clampFlowHeight,
+  clampSidebarWidth,
+  MIN_SIDEBAR_WIDTH,
+  resolveSidebarResize,
+  Sidebar,
+  SIDEBAR_HIDE_THRESHOLD,
+} from './Sidebar'
 import {
   ArtifactViewer,
   getArtifactChips,
@@ -262,12 +269,84 @@ describe('Sidebar flow resizer', () => {
     expect(withFlow).toContain('class="flow-resizer" role="separator" aria-orientation="horizontal"')
   })
 
+  it('shows only the flow panel when a flow is active and nothing is selected', () => {
+    const arch = makeArch()
+    const html = renderToStaticMarkup(
+      createElement(Sidebar, {
+        arch,
+        selection: null,
+        onNavigate: () => {},
+        canBack: false,
+        canForward: false,
+        onBack: () => {},
+        onForward: () => {},
+        flow: {
+          id: 'checkout',
+          name: 'Checkout',
+          steps: [{ connection: 'api-db' }],
+          sources: [],
+          artifacts: [],
+        },
+      }),
+    )
+
+    expect(html).toContain('class="flow-panel flow-panel--solo"')
+    expect(html).toContain('Checkout')
+    expect(html).not.toContain('flow-resizer')
+    expect(html).not.toContain('sidebar-body')
+    expect(html).not.toContain('aria-label="Back"')
+  })
+
   it('clamps flow panel height within minimum and details-preserving bounds', () => {
     expect(clampFlowHeight(20, 600)).toBe(80)
     expect(clampFlowHeight(250, 600)).toBe(250)
     expect(clampFlowHeight(550, 600)).toBe(480)
     expect(clampFlowHeight(20, 600, 110)).toBe(110)
     expect(clampFlowHeight(20, 180, 110)).toBe(110)
+  })
+})
+
+describe('Sidebar drag-to-hide resize', () => {
+  it('enters preview-hide below 180px and resumes clamped resizing at or above 180px', () => {
+    expect(SIDEBAR_HIDE_THRESHOLD).toBe(180)
+    expect(MIN_SIDEBAR_WIDTH).toBe(260)
+
+    expect(resolveSidebarResize(179, 1200)).toEqual({ previewHidden: true, width: 260 })
+    expect(resolveSidebarResize(40, 1200)).toEqual({ previewHidden: true, width: 260 })
+    expect(resolveSidebarResize(-20, 1200)).toEqual({ previewHidden: true, width: 260 })
+
+    expect(resolveSidebarResize(180, 1200)).toEqual({ previewHidden: false, width: 260 })
+    expect(resolveSidebarResize(259, 1200)).toEqual({ previewHidden: false, width: 260 })
+    expect(resolveSidebarResize(420, 1200)).toEqual({ previewHidden: false, width: 420 })
+    expect(resolveSidebarResize(1100, 1200)).toEqual({ previewHidden: false, width: 960 })
+    expect(clampSidebarWidth(100, 1200)).toBe(260)
+  })
+
+  it('applies hidden and preview-hidden classes while keeping the resizer rendered', () => {
+    const arch = makeArch()
+    const baseProps = {
+      arch,
+      selection: { type: 'entity' as const, id: 'api' },
+      onNavigate: () => {},
+      canBack: false,
+      canForward: false,
+      onBack: () => {},
+      onForward: () => {},
+    }
+
+    const visible = renderToStaticMarkup(createElement(Sidebar, baseProps))
+    expect(visible).toContain('class="sidebar"')
+    expect(visible).not.toMatch(/<aside[^>]*aria-hidden="true"/)
+    expect(visible).toContain('title="Drag to resize or double-click to hide"')
+
+    const hidden = renderToStaticMarkup(createElement(Sidebar, { ...baseProps, hidden: true }))
+    expect(hidden).toContain('class="sidebar sidebar--hidden"')
+    expect(hidden).toMatch(/<aside[^>]*aria-hidden="true"/)
+
+    const preview = renderToStaticMarkup(createElement(Sidebar, { ...baseProps, previewHidden: true }))
+    expect(preview).toContain('class="sidebar sidebar--preview-hidden"')
+    expect(preview).toMatch(/<aside[^>]*aria-hidden="true"/)
+    expect(preview).toContain('class="sidebar-resizer"')
   })
 })
 

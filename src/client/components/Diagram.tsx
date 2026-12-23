@@ -732,6 +732,9 @@ interface Props {
   stepIndex?: number
   onSelect: (s: Selection | null) => void
   onCloseFlow?: () => void
+  showSidebarButton?: boolean
+  canReopenSidebar?: boolean
+  onReopenSidebar?: () => void
   onRecordCommand?: (command: HistoryCommand) => void
   historyHandleRef?: RefObject<DiagramHistoryHandle | null>
   showControls?: boolean
@@ -1084,6 +1087,9 @@ export function Diagram({
   stepIndex,
   onSelect,
   onCloseFlow,
+  showSidebarButton = false,
+  canReopenSidebar = false,
+  onReopenSidebar,
   onRecordCommand,
   historyHandleRef,
   showControls = true,
@@ -2443,16 +2449,37 @@ export function Diagram({
             {arch.document.lastReviewed && <div>Last reviewed: {arch.document.lastReviewed}</div>}
           </div>
         )}
-        {flow && onCloseFlow && (
-          <button
-            type="button"
-            className="diagram-close-flow icon-btn"
-            onClick={onCloseFlow}
-            title="Close flow (Esc)"
+        {((flow && onCloseFlow) || showSidebarButton) && (
+          <div
+            className="diagram-top-right"
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
           >
-            <UiIcon name="x" size={14} />
-            Close flow
-          </button>
+            {flow && onCloseFlow && (
+              <button
+                type="button"
+                className="diagram-close-flow icon-btn"
+                onClick={onCloseFlow}
+                title="Close flow (Esc)"
+              >
+                <UiIcon name="x" size={14} />
+                Close flow
+              </button>
+            )}
+            {showSidebarButton && (
+              <button
+                type="button"
+                className="diagram-reopen-sidebar"
+                onClick={onReopenSidebar}
+                disabled={!canReopenSidebar}
+                title={canReopenSidebar ? 'Show sidebar' : 'Show sidebar (select an entity first)'}
+                aria-label="Show sidebar"
+              >
+                <UiIcon name="panel-right-open" size={16} />
+              </button>
+            )}
+          </div>
         )}
         {showControls && (
           <Controls showInteractive={false} showFitView={false} showZoom={false}>

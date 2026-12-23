@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent, type ReactNode, type SyntheticEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type SyntheticEvent } from 'react'
 import type { Architecture, Described, Flow } from '../model'
 import { displayName, kindOf } from '../model'
 import type { Selection } from '../context'
@@ -7,7 +7,7 @@ import { TypeIcon, UiIcon, typeClass } from '../icons'
 
 interface Props {
   arch: Architecture
-  selection: Selection
+  selection: Selection | null
   onNavigate: (id: string) => void
   canBack: boolean
   canForward: boolean
@@ -17,16 +17,36 @@ interface Props {
   stepIndex?: number
   onStep?: (index: number) => void
   onPickFlow?: (id: string) => void
+  hidden?: boolean
+  previewHidden?: boolean
+  onDragHideChange?: (hidden: boolean) => void
+  onHide?: () => void
 }
 
 const SIDEBAR_WIDTH_KEY = 'argus.sidebarWidth'
+const SIDEBAR_RESIZING_CLASS = 'is-resizing-sidebar'
 const DEFAULT_SIDEBAR_WIDTH = 380
+export const MIN_SIDEBAR_WIDTH = 260
+export const SIDEBAR_HIDE_THRESHOLD = 180
 const FLOW_HEIGHT_KEY = 'argus.flowPanelHeight'
 const MIN_FLOW_HEIGHT = 80
 const MIN_DETAILS_HEIGHT = 120
 
-function clampSidebarWidth(width: number) {
-  return Math.min(Math.max(width, 260), window.innerWidth * 0.8)
+export function clampSidebarWidth(width: number, viewportWidth = window.innerWidth) {
+  return Math.min(Math.max(width, MIN_SIDEBAR_WIDTH), viewportWidth * 0.8)
+}
+
+export type SidebarResizeResult = {
+  previewHidden: boolean
+  width: number
+}
+
+/** Resolves a dragged sidebar width into either a live preview-hide or a clamped visible width. */
+export function resolveSidebarResize(rawWidth: number, viewportWidth = window.innerWidth): SidebarResizeResult {
+  if (rawWidth < SIDEBAR_HIDE_THRESHOLD) {
+    return { previewHidden: true, width: MIN_SIDEBAR_WIDTH }
+  }
+  return { previewHidden: false, width: clampSidebarWidth(rawWidth, viewportWidth) }
 }
 
 export function clampFlowHeight(height: number, sidebarHeight: number, minHeight = MIN_FLOW_HEIGHT) {
@@ -129,7 +149,23 @@ function Chips({ items }: { items: string[] }) {
   )
 }
 
-export function Sidebar({ arch, selection, onNavigate, canBack, canForward, onBack, onForward, flow, stepIndex = 0, onStep, onPickFlow }: Props) {
+export function Sidebar({
+  arch,
+  selection,
+  onNavigate,
+  canBack,
+  canForward,
+  onBack,
+  onForward,
+  flow,
+  stepIndex = 0,
+  onStep,
+  onPickFlow,
+  hidden = false,
+  previewHidden = false,
+  onDragHideChange,
+  onHide,
+}: Props) {
   const nameOf = (id: string) =>
     displayName(arch.components[id] ?? arch.groups[id] ?? arch.connections[id] ?? { id })
 
@@ -292,7 +328,10 @@ const KIND_LABEL: Record<string, string> = {
   flowHeightRef.current = flowHeight
 
   const flowPanel = flow && (
-    <div className="flow-panel" style={flowHeight != null ? { height: flowHeight, maxHeight: 'calc(100% - 120px)' } : undefined}>
+    <div
+      className={`flow-panel${selection ? '' : ' flow-panel--solo'}`}
+      style={selection && flowHeight != null ? { height: flowHeight, maxHeight: 'calc(100% - 120px)' } : undefined}
+    >
       <header ref={flowHeaderRef}>
         <div className="sidebar-heading">
           <h2>{flow.name || flow.id}</h2>
@@ -338,7 +377,9 @@ const KIND_LABEL: Record<string, string> = {
   let subtitle: ReactNode
   let body: ReactNode = null
 
-  if (selection.type === 'bundle') {
+  if (!selection) {
+    // No entity selected (flow-only sidebar).
+  } else if (selection.type === 'bundle') {
     title = `${selection.connectionIds.length} connections`
     subtitle = `${nameOf(selection.source)} → ${nameOf(selection.target)}`
     body = (
@@ -486,18 +527,103 @@ const KIND_LABEL: Record<string, string> = {
   }
 
   const [width, setWidth] = useState(loadSidebarWidth)
-  const startResize = (e: PointerEvent<HTMLDivElement>) => e.currentTarget.setPointerCapture(e.pointerId)
+  const widthRef = useRef(width)
+  widthRef.current = width
+  const preDragWidthRef = useRef(width)
+  const resizingRef = useRef(false)
+  const resizePointerIdRef = useRef<number | null>(null)
+  const resizerRef = useRef<HTMLDivElement>(null)
+  const previewHiddenRef = useRef(false)
+  const onDragHideChangeRef = useRef(onDragHideChange)
+  onDragHideChangeRef.current = onDragHideChange
+
+  const setResizingClass = (active: boolean) => {
+    document.body.classList.toggle(SIDEBAR_RESIZING_CLASS, active)
+  }
+
+  const cancelResize = () => {
+    if (!resizingRef.current) return
+    const pointerId = resizePointerIdRef.current
+    if (pointerId !== null && resizerRef.current?.hasPointerCapture(pointerId)) {
+      resizerRef.current.releasePointerCapture(pointerId)
+    }
+    resizingRef.current = false
+    resizePointerIdRef.current = null
+    setResizingClass(false)
+    if (previewHiddenRef.current) {
+      previewHiddenRef.current = false
+      onDragHideChangeRef.current?.(false)
+    }
+    widthRef.current = preDragWidthRef.current
+    setWidth(preDragWidthRef.current)
+  }
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !resizingRef.current) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      cancelResize()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      setResizingClass(false)
+      if (previewHiddenRef.current) {
+        previewHiddenRef.current = false
+        onDragHideChangeRef.current?.(false)
+      }
+    }
+  }, [])
+
+  const startResize = (e: PointerEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    resizingRef.current = true
+    resizePointerIdRef.current = e.pointerId
+    preDragWidthRef.current = widthRef.current
+    previewHiddenRef.current = false
+    setResizingClass(true)
+  }
   const onResize = (e: PointerEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
-    setWidth(clampSidebarWidth(window.innerWidth - e.clientX))
+    if (!resizingRef.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+    const next = resolveSidebarResize(window.innerWidth - e.clientX, window.innerWidth)
+    if (next.previewHidden !== previewHiddenRef.current) {
+      previewHiddenRef.current = next.previewHidden
+      onDragHideChange?.(next.previewHidden)
+    }
+    if (!next.previewHidden) {
+      widthRef.current = next.width
+      setWidth(next.width)
+    }
   }
   const endResize = (e: PointerEvent<HTMLDivElement>) => {
-    e.currentTarget.releasePointerCapture(e.pointerId)
+    if (!resizingRef.current) return
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    resizingRef.current = false
+    resizePointerIdRef.current = null
+    setResizingClass(false)
+    if (previewHiddenRef.current) {
+      previewHiddenRef.current = false
+      widthRef.current = preDragWidthRef.current
+      setWidth(preDragWidthRef.current)
+      onHide?.()
+      return
+    }
     try {
-      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(width))
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(widthRef.current))
     } catch {
       // Storage may be unavailable (e.g. privacy mode); the width just won't persist.
     }
+  }
+  const onResizeCancel = (e: PointerEvent<HTMLDivElement>) => {
+    if (!resizingRef.current) return
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    cancelResize()
   }
 
   const startFlowResize = (e: PointerEvent<HTMLDivElement>) => e.currentTarget.setPointerCapture(e.pointerId)
@@ -519,19 +645,34 @@ const KIND_LABEL: Record<string, string> = {
     }
   }
 
+  const sidebarClassName = `sidebar${previewHidden ? ' sidebar--preview-hidden' : hidden ? ' sidebar--hidden' : ''}`
+
+  const hideSidebar = () => {
+    if (resizingRef.current) cancelResize()
+    onHide?.()
+  }
+
   return (
-    <aside ref={sidebarRef} className="sidebar" style={{ width }}>
+    <aside
+      ref={sidebarRef}
+      className={sidebarClassName}
+      style={{ width }}
+      aria-hidden={hidden || previewHidden || undefined}
+    >
       <div
+        ref={resizerRef}
         className="sidebar-resizer"
         role="separator"
         aria-orientation="vertical"
+        title="Drag to resize or double-click to hide"
         onPointerDown={startResize}
         onPointerMove={onResize}
         onPointerUp={endResize}
-        onPointerCancel={endResize}
+        onPointerCancel={onResizeCancel}
+        onDoubleClick={hideSidebar}
       />
       {flowPanel}
-      {flow && (
+      {flow && selection && (
         <div
           className="flow-resizer"
           role="separator"
@@ -542,21 +683,25 @@ const KIND_LABEL: Record<string, string> = {
           onPointerCancel={endFlowResize}
         />
       )}
-      <header>
-        <div className="sidebar-heading">
-          <h2>{title}</h2>
-          {subtitle && <div className="muted">{subtitle}</div>}
-        </div>
-        <div className="nav-buttons">
-          <button className="nav-btn" aria-label="Back" title="Back (←)" disabled={!canBack} onClick={onBack}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
-          </button>
-          <button className="nav-btn" aria-label="Forward" title="Forward (→)" disabled={!canForward} onClick={onForward}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 5l7 7-7 7" /></svg>
-          </button>
-        </div>
-      </header>
-      <div className="sidebar-body">{body}</div>
+      {selection && (
+        <>
+          <header>
+            <div className="sidebar-heading">
+              <h2>{title}</h2>
+              {subtitle && <div className="muted">{subtitle}</div>}
+            </div>
+            <div className="nav-buttons">
+              <button className="nav-btn" aria-label="Back" title="Back (←)" disabled={!canBack} onClick={onBack}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
+              </button>
+              <button className="nav-btn" aria-label="Forward" title="Forward (→)" disabled={!canForward} onClick={onForward}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 5l7 7-7 7" /></svg>
+              </button>
+            </div>
+          </header>
+          <div className="sidebar-body">{body}</div>
+        </>
+      )}
     </aside>
   )
 }
