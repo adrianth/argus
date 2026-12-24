@@ -18,7 +18,7 @@ import {
 import { toPng } from 'html-to-image'
 import type { Architecture } from '../model'
 import { displayName, type Flow } from '../model'
-import { projectGraph } from '../graph'
+import { projectGraph, type Graph } from '../graph'
 import {
   COLLAPSED_SIZE,
   COMPONENT_SIZE,
@@ -31,6 +31,7 @@ import {
   clampNodeSpacing,
   computeLayout,
   containerTopPadding,
+  type Box,
   type LayoutKind,
 } from '../layout'
 import {
@@ -59,8 +60,6 @@ import {
 import { UiIcon } from '../icons'
 
 const SHOW_GRID_KEY = 'argus.showGrid'
-const SHOW_LIFECYCLE_BADGES_KEY = 'argus.showLifecycleBadges'
-const SHOW_CONFIDENCE_BADGES_KEY = 'argus.showConfidenceBadges'
 
 function loadFlag(key: string, defaultOn: boolean) {
   try {
@@ -541,6 +540,93 @@ export function shouldAnimateLayoutTransition(
   if (!prev || prev.arch !== next.arch) return false
   if (prev.perspectiveId !== next.perspectiveId) return false
   return true
+}
+
+export interface LayoutCache {
+  get(graph: Graph, layout: LayoutKind, spacing: number): Map<string, Box> | undefined
+  set(graph: Graph, layout: LayoutKind, spacing: number, boxes: Map<string, Box>): void
+}
+
+/** Caches deterministic ELK layout boxes by projected graph identity, layout algorithm, and clamped spacing. */
+export function createLayoutCache(): LayoutCache {
+  const byGraph = new WeakMap<Graph, Map<string, Map<string, Box>>>()
+  const keyOf = (layout: LayoutKind, spacing: number) => `${layout}|${clampNodeSpacing(spacing)}`
+  return {
+    get(graph, layout, spacing) {
+      return byGraph.get(graph)?.get(keyOf(layout, spacing))
+    },
+    set(graph, layout, spacing, boxes) {
+      let map = byGraph.get(graph)
+      if (!map) {
+        map = new Map()
+        byGraph.set(graph, map)
+      }
+      map.set(keyOf(layout, spacing), boxes)
+    },
+  }
+}
+
+/**
+ * Returns the previous node's React Flow `measured` dimensions when a layout update keeps
+ * its type, target width/height, and container collapsed state unchanged. Preserving `measured`
+ * prevents React Flow from unmounting and remounting all connected edges during re-layout.
+ */
+export function preservedNodeMeasured(
+  prev: Pick<FlowNode, 'type' | 'width' | 'height' | 'measured' | 'data'> | undefined,
+  next: Pick<FlowNode, 'type' | 'width' | 'height' | 'data'>,
+): { width?: number; height?: number } | undefined {
+  if (!prev?.measured?.width || !prev.measured.height) return undefined
+  if (prev.type !== next.type) return undefined
+  if (prev.width !== next.width || prev.height !== next.height) return undefined
+  if (
+    next.type === 'container' &&
+    Boolean((prev.data as ContainerData | undefined)?.collapsed) !==
+      Boolean((next.data as ContainerData | undefined)?.collapsed)
+  ) {
+    return undefined
+  }
+  return prev.measured
+}
+
+export function areLayoutNodesUnchanged(
+  prev: readonly Pick<FlowNode, 'id' | 'type' | 'parentId' | 'position' | 'width' | 'height'>[],
+  next: readonly Pick<FlowNode, 'id' | 'type' | 'parentId' | 'position' | 'width' | 'height'>[],
+): boolean {
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i++) {
+    const a = prev[i]
+    const b = next[i]
+    if (
+      a.id !== b.id ||
+      a.type !== b.type ||
+      a.parentId !== b.parentId ||
+      a.position.x !== b.position.x ||
+      a.position.y !== b.position.y ||
+      a.width !== b.width ||
+      a.height !== b.height
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+/** Reuses the existing node reference on a same-graph rerun when its geometry and selection did not change. */
+export function reuseUnchangedRerunNode(prev: FlowNode | undefined, next: FlowNode): FlowNode {
+  if (
+    prev &&
+    !prev.selected &&
+    prev.type === next.type &&
+    prev.parentId === next.parentId &&
+    prev.zIndex === next.zIndex &&
+    prev.position.x === next.position.x &&
+    prev.position.y === next.position.y &&
+    prev.width === next.width &&
+    prev.height === next.height
+  ) {
+    return prev
+  }
+  return next
 }
 
 export function isZoomWheelModifier(event: Pick<WheelEvent, 'metaKey' | 'ctrlKey'>, isMac: boolean): boolean {
@@ -1218,7 +1304,7 @@ export function edgeArrowSize({ selected, hovered = false }: { selected: boolean
   return selected || hovered ? SELECTED_ARROW_SIZE : ARROW_SIZE
 }
 
-/** Maps plain F / Shift+F key events to diagram viewport actions. */
+/** Maps plain F / Shift+F / L key events to diagram actions. */
 export function diagramShortcutAction(e: {
   key: string
   metaKey: boolean
@@ -1226,10 +1312,12 @@ export function diagramShortcutAction(e: {
   shiftKey: boolean
   altKey: boolean
   repeat?: boolean
-}): 'fullscreen' | 'fitView' | null {
+}): 'fullscreen' | 'fitView' | 'toggleLifecycleBadges' | null {
   if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return null
-  if (e.key.toLowerCase() !== 'f') return null
-  return e.shiftKey ? 'fitView' : 'fullscreen'
+  const key = e.key.toLowerCase()
+  if (key === 'f') return e.shiftKey ? 'fitView' : 'fullscreen'
+  if (key === 'l' && !e.shiftKey) return 'toggleLifecycleBadges'
+  return null
 }
 
 export function Diagram({
@@ -1268,8 +1356,8 @@ export function Diagram({
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>([])
   const [animate, setAnimate] = useState(false)
   const [showGrid, setShowGrid] = useState(() => loadFlag(SHOW_GRID_KEY, true))
-  const [showLifecycleBadges, setShowLifecycleBadges] = useState(() => loadFlag(SHOW_LIFECYCLE_BADGES_KEY, false))
-  const [showConfidenceBadges, setShowConfidenceBadges] = useState(() => loadFlag(SHOW_CONFIDENCE_BADGES_KEY, false))
+  const [showLifecycleBadges, setShowLifecycleBadges] = useState(true)
+  const [showConfidenceBadges, setShowConfidenceBadges] = useState(false)
   const [connectorStyle, setConnectorStyle] = useState<ConnectorStyle>('straight')
   const [overlaysMenuOpen, setOverlaysMenuOpen] = useState(false)
   const overlaysMenuRef = useRef<HTMLDivElement>(null)
@@ -1327,15 +1415,11 @@ export function Diagram({
     saveFlag(SHOW_GRID_KEY, next)
     setShowGrid(next)
   }
-  const toggleLifecycleBadges = () => {
-    const next = !showLifecycleBadges
-    saveFlag(SHOW_LIFECYCLE_BADGES_KEY, next)
-    setShowLifecycleBadges(next)
-  }
+  const toggleLifecycleBadges = useCallback(() => {
+    setShowLifecycleBadges((prev) => !prev)
+  }, [])
   const toggleConfidenceBadges = () => {
-    const next = !showConfidenceBadges
-    saveFlag(SHOW_CONFIDENCE_BADGES_KEY, next)
-    setShowConfidenceBadges(next)
+    setShowConfidenceBadges((prev) => !prev)
   }
   useEffect(() => {
     if (!showControls) setOverlaysMenuOpen(false)
@@ -1372,6 +1456,8 @@ export function Diagram({
 
   const fitAllNext = useRef(true)
   const layoutPending = useRef(false)
+  const layoutCacheRef = useRef<LayoutCache | null>(null)
+  layoutCacheRef.current ??= createLayoutCache()
   const focusRef = useRef<FocusRequest | null>(null)
   const runId = useRef(0)
   const nodesRef = useRef<FlowNode[]>([])
@@ -1703,6 +1789,7 @@ export function Diagram({
       [...prev.collapsed].every((c) => collapsed.has(c))
     const prevBoxes = new Map(nodesRef.current.map((n) => [n.id, n]))
     const reusable = onlyCollapsed && graph.nodes.every((n) => prevBoxes.has(n.id))
+    const cachedBoxes = reusable ? undefined : layoutCacheRef.current!.get(graph, layout, spacing)
     layoutPending.current = true
     const layoutPromise = reusable
       ? Promise.resolve(
@@ -1717,10 +1804,16 @@ export function Diagram({
             }),
           ),
         )
-      : computeLayout(graph.nodes, graph.edges, layout, spacing)
+      : cachedBoxes
+        ? Promise.resolve(cachedBoxes)
+        : computeLayout(graph.nodes, graph.edges, layout, spacing).then((boxes) => {
+            layoutCacheRef.current!.set(graph, layout, spacing, boxes)
+            return boxes
+          })
     layoutPromise
       .then((boxes) => {
         if (id !== runId.current) return
+        const prevNodesById = new Map(nodesRef.current.map((n) => [n.id, n]))
         const fNodes: FlowNode[] = graph.nodes.flatMap((n): FlowNode[] => {
           const box = boxes.get(n.id)
           if (!box) return []
@@ -1732,34 +1825,43 @@ export function Diagram({
             parentId: n.parentId,
             expandParent: !!n.parentId,
           }
+          const prevNode = prevNodesById.get(n.id)
           if (n.kind === 'group') {
             const c = arch.groups[n.id]
-            return [
-              {
-                ...base,
-                type: 'container',
-                zIndex: 0,
-                data: { label: displayName(c), collapsed: !!n.collapsed, memberCount: n.memberCount ?? 0, depth: n.depth },
-              },
-            ]
+            const nextNode: FlowNode = {
+              ...base,
+              type: 'container',
+              zIndex: 0,
+              data: { label: displayName(c), collapsed: !!n.collapsed, memberCount: n.memberCount ?? 0, depth: n.depth },
+            }
+            if (isRerun) {
+              const reused = reuseUnchangedRerunNode(prevNode, nextNode)
+              if (reused === prevNode) return [reused]
+            }
+            const measured = preservedNodeMeasured(prevNode, nextNode)
+            return [measured ? { ...nextNode, measured } : nextNode]
           }
           const c = arch.components[n.componentId ?? n.id]
-          return [
-            {
-              ...base,
-              type: 'component',
-              zIndex: 10,
-              data: {
-                componentId: n.componentId,
-                label: displayName(c),
-                description: c.description,
-                type: c.type,
-                technology: c.technology.join(', '),
-                lifecycle: c.lifecycle,
-                confidence: c.confidence,
-              },
+          const nextNode: FlowNode = {
+            ...base,
+            type: 'component',
+            zIndex: 10,
+            data: {
+              componentId: n.componentId,
+              label: displayName(c),
+              description: c.description,
+              type: c.type,
+              technology: c.technology.join(', '),
+              lifecycle: c.lifecycle,
+              confidence: c.confidence,
             },
-          ]
+          }
+          if (isRerun) {
+            const reused = reuseUnchangedRerunNode(prevNode, nextNode)
+            if (reused === prevNode) return [reused]
+          }
+          const measured = preservedNodeMeasured(prevNode, nextNode)
+          return [measured ? { ...nextNode, measured } : nextNode]
         })
         const fEdges: FlowEdge[] = graph.edges.map((e) => {
           const steps = flow
@@ -1825,9 +1927,15 @@ export function Diagram({
           clearTimeout(animateTimerRef.current)
           animateTimerRef.current = null
         }
-        setAnimate(animateTransition)
-        setNodes(fNodes)
-        setEdges(fEdges)
+        const nodesUnchanged = isRerun && areLayoutNodesUnchanged(nodesRef.current, fNodes)
+        const edgesUnchanged =
+          isRerun &&
+          edgesRef.current.length === fEdges.length &&
+          edgesRef.current.every((e, idx) => e.id === fEdges[idx].id)
+        const shouldAnimate = animateTransition && !nodesUnchanged
+        setAnimate(shouldAnimate)
+        if (!nodesUnchanged) setNodes(fNodes)
+        if (!edgesUnchanged) setEdges(fEdges)
         if (spacingAnchorBefore) {
           const anchored = viewportAnchoredAfterSpacing({
             prevBoxes: spacingAnchorBefore,
@@ -1838,7 +1946,7 @@ export function Diagram({
           if (anchored) {
             fullscreenRecenterRef.current?.cancel()
             savedFullscreenViewRef.current = null
-            void setViewport(anchored, animateTransition ? { duration: 400 } : undefined)
+            void setViewport(anchored, shouldAnimate ? { duration: 400 } : undefined)
           }
         }
         if (rerunBefore && onRecordCommand) {
@@ -1868,7 +1976,7 @@ export function Diagram({
             applyFocus(pendingFocus)
           }
         }, 60)
-        if (animateTransition) {
+        if (shouldAnimate) {
           animateTimerRef.current = setTimeout(() => {
             animateTimerRef.current = null
             setAnimate(false)
@@ -2552,11 +2660,12 @@ export function Diagram({
       if (isEditableTarget(e.target as HTMLElement | null)) return
       e.preventDefault()
       if (action === 'fullscreen') toggleFullscreen()
-      else handleFitView()
+      else if (action === 'fitView') handleFitView()
+      else toggleLifecycleBadges()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [toggleFullscreen, handleFitView])
+  }, [toggleFullscreen, handleFitView, toggleLifecycleBadges])
 
   const diagramRef = useRef<HTMLDivElement>(null)
   const savePng = async () => {
@@ -2893,7 +3002,7 @@ export function Diagram({
                     <input type="checkbox" checked={showGrid} onChange={toggleGrid} />
                     <span>Grid</span>
                   </label>
-                  <label className="controls-menu-option">
+                  <label className="controls-menu-option" title="Toggle lifecycle badges (L)">
                     <input type="checkbox" checked={showLifecycleBadges} onChange={toggleLifecycleBadges} />
                     <span>Lifecycle</span>
                   </label>

@@ -13,6 +13,7 @@ import {
   edgePathPoint,
   endpointSummary,
   estimateEdgeLabelSize,
+  fitTextBatch,
   getSinusoidPath,
   hasVisibleEdgeLabel,
   isEdgeLabelInView,
@@ -585,3 +586,57 @@ describe('edge label collision avoidance', () => {
     expect(isPointInEdgeLabelBox(sr, tr, shifted, { x: 100, y: 150 })).toBe(false)
   })
 })
+
+describe('fitTextBatch', () => {
+  it('performs all DOM reads before any style writes and skips single-line or disconnected elements', () => {
+    const ops: string[] = []
+    const makeEl = (id: string, opts: { offsetWidth: number; boxWidth: number; connected?: boolean }) => {
+      let width = ''
+      return {
+        id,
+        isConnected: opts.connected ?? true,
+        get offsetWidth() {
+          ops.push(`read:${id}`)
+          return opts.offsetWidth
+        },
+        getBoundingClientRect() {
+          return { width: opts.boxWidth }
+        },
+        style: {
+          get width() {
+            return width
+          },
+          set width(v: string) {
+            ops.push(`write:${id}=${v}`)
+            width = v
+          },
+        },
+      }
+    }
+
+    const wrappedA = makeEl('a', { offsetWidth: 200, boxWidth: 100 }) // scale = 0.5
+    const singleLine = makeEl('b', { offsetWidth: 80, boxWidth: 40 })
+    const disconnected = makeEl('c', { offsetWidth: 200, boxWidth: 100, connected: false })
+    const wrappedD = makeEl('d', { offsetWidth: 200, boxWidth: 200 }) // scale = 1.0
+
+    const rectsByEl = new Map<object, { width: number }[]>([
+      [wrappedA, [{ width: 70 }, { width: 55 }]],
+      [singleLine, [{ width: 40 }]],
+      [disconnected, [{ width: 60 }, { width: 40 }]],
+      [wrappedD, [{ width: 132.2 }, { width: 90 }]],
+    ])
+
+    fitTextBatch([wrappedA, singleLine, disconnected, wrappedD], (el) => rectsByEl.get(el) ?? [])
+
+    // Every read must precede every write (no interleaved read-write layout thrashing).
+    const firstWrite = ops.findIndex((o) => o.startsWith('write:'))
+    const lastRead = ops.reduce((idx, o, i) => (o.startsWith('read:') ? i : idx), -1)
+    expect(firstWrite).toBeGreaterThan(lastRead)
+
+    expect(wrappedA.style.width).toBe('141px') // ceil(70 / 0.5) + 1
+    expect(singleLine.style.width).toBe('')
+    expect(disconnected.style.width).toBe('')
+    expect(wrappedD.style.width).toBe('134px') // ceil(132.2 / 1) + 1
+  })
+})
+

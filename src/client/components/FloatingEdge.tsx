@@ -173,20 +173,78 @@ export function edgeMotionTiming(
   }
 }
 
+export interface FitTextElement {
+  isConnected?: boolean
+  style: { width: string }
+  offsetWidth: number
+  getBoundingClientRect(): { width: number }
+}
+
+export type MeasureTextLineRects = (el: FitTextElement) => readonly { width: number }[]
+
+function defaultMeasureLineRects(el: FitTextElement): readonly { width: number }[] {
+  const range = document.createRange()
+  range.selectNodeContents(el as unknown as Node)
+  return Array.from(range.getClientRects())
+}
+
+/**
+ * Measures and shrinks wrapped label spans in two phases (all DOM reads, then all style writes)
+ * so mounting hundreds of edge labels triggers a single layout pass instead of N forced reflows.
+ */
+export function fitTextBatch(
+  elements: Iterable<FitTextElement>,
+  measureLineRects: MeasureTextLineRects = defaultMeasureLineRects,
+): void {
+  const updates: [FitTextElement, string][] = []
+  for (const el of elements) {
+    if (el.isConnected === false) continue
+    const offsetWidth = el.offsetWidth
+    const boxWidth = el.getBoundingClientRect().width
+    if (!offsetWidth || !boxWidth) continue
+    const rects = measureLineRects(el)
+    if (rects.length <= 1) continue
+    let widest = 0
+    for (const r of rects) {
+      if (r.width > widest) widest = r.width
+    }
+    const scale = boxWidth / offsetWidth
+    if (Number.isFinite(widest) && widest > 0 && scale > 0) {
+      updates.push([el, `${Math.ceil(widest / scale) + 1}px`])
+    }
+  }
+  for (const [el, width] of updates) {
+    el.style.width = width
+  }
+}
+
+const pendingFitText = new Set<HTMLSpanElement>()
+let fitTextScheduled = false
+
+function scheduleFitText(el: HTMLSpanElement) {
+  pendingFitText.add(el)
+  if (fitTextScheduled) return
+  fitTextScheduled = true
+  queueMicrotask(() => {
+    fitTextScheduled = false
+    if (pendingFitText.size === 0) return
+    const batch = Array.from(pendingFitText)
+    pendingFitText.clear()
+    fitTextBatch(batch)
+  })
+}
+
 /** A wrapped label keeps the full available width; shrink the text to its widest line. */
 function FitText({ text }: { text?: string }) {
   const ref = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    el.style.width = ''
-    const box = el.getBoundingClientRect()
-    if (!el.offsetWidth || !box.width) return
-    const range = document.createRange()
-    range.selectNodeContents(el)
-    const widest = Math.max(...Array.from(range.getClientRects(), (r) => r.width))
-    const scale = box.width / el.offsetWidth
-    if (Number.isFinite(widest) && widest > 0) el.style.width = `${Math.ceil(widest / scale) + 1}px`
+    if (el.style.width) el.style.width = ''
+    scheduleFitText(el)
+    return () => {
+      pendingFitText.delete(el)
+    }
   }, [text])
   return <span ref={ref}>{text}</span>
 }

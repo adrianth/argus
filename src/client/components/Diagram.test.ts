@@ -2,6 +2,7 @@ import { NodeChangeset } from '@xyflow/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
   advanceEdgeHoverOnMove,
+  areLayoutNodesUnchanged,
   attachViewportGestures,
   boundsOfBoxes,
   computeAbsoluteBoxes,
@@ -9,6 +10,7 @@ import {
   computeNodeZIndex,
   computeReadableFocusViewport,
   createFullscreenRecenterController,
+  createLayoutCache,
   createLongPressController,
   diagramShortcutAction,
   edgeArrowSize,
@@ -40,9 +42,11 @@ import {
   MIN_ZOOM,
   nodesAfterNodeClick,
   pinchViewport,
+  preservedNodeMeasured,
   requestNativeFullscreen,
   resolveEdgeHoverPoint,
   resolveEdgeHoverState,
+  reuseUnchangedRerunNode,
   selectionAfterNodeClick,
   shouldAnimateLayoutTransition,
   shouldHideEdgeHoverCursor,
@@ -1292,12 +1296,22 @@ describe('diagramShortcutAction', () => {
     expect(diagramShortcutAction({ key: 'f', metaKey: false, ctrlKey: false, shiftKey: true, altKey: false })).toBe('fitView')
   })
 
+  it('maps L to toggleLifecycleBadges regardless of letter case', () => {
+    expect(diagramShortcutAction({ key: 'l', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe('toggleLifecycleBadges')
+    expect(diagramShortcutAction({ key: 'L', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe('toggleLifecycleBadges')
+  })
+
   it('ignores modified shortcuts, repeated keydowns, and unrelated keys', () => {
     expect(diagramShortcutAction({ key: 'f', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
     expect(diagramShortcutAction({ key: 'f', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false })).toBeNull()
     expect(diagramShortcutAction({ key: 'f', metaKey: false, ctrlKey: false, shiftKey: false, altKey: true })).toBeNull()
     expect(diagramShortcutAction({ key: 'F', metaKey: true, ctrlKey: false, shiftKey: true, altKey: false })).toBeNull()
     expect(diagramShortcutAction({ key: 'f', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, repeat: true })).toBeNull()
+    expect(diagramShortcutAction({ key: 'l', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
+    expect(diagramShortcutAction({ key: 'l', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false })).toBeNull()
+    expect(diagramShortcutAction({ key: 'l', metaKey: false, ctrlKey: false, shiftKey: true, altKey: false })).toBeNull()
+    expect(diagramShortcutAction({ key: 'l', metaKey: false, ctrlKey: false, shiftKey: false, altKey: true })).toBeNull()
+    expect(diagramShortcutAction({ key: 'l', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, repeat: true })).toBeNull()
     expect(diagramShortcutAction({ key: 'g', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
   })
 })
@@ -1669,3 +1683,102 @@ describe('touch hover suppression and long press controller', () => {
     }
   })
 })
+
+describe('layout caching and measured preservation', () => {
+  it('caches layout boxes by graph identity, layout kind, and clamped spacing', () => {
+    const cache = createLayoutCache()
+    const g1 = { nodes: [], edges: [] }
+    const g2 = { nodes: [], edges: [] }
+    const stressBoxes = new Map([['a', { x: 0, y: 0, width: 196, height: 64 }]])
+    const layeredBoxes = new Map([['a', { x: 30, y: 60, width: 196, height: 64 }]])
+
+    cache.set(g1, 'stress', 1, stressBoxes)
+    cache.set(g1, 'layered-down', 1.24, layeredBoxes)
+
+    expect(cache.get(g1, 'stress', 1)).toBe(stressBoxes)
+    // Clamped spacing rounds to 1 decimal place so equivalent spacings hit the same entry.
+    expect(cache.get(g1, 'layered-down', 1.2)).toBe(layeredBoxes)
+    expect(cache.get(g1, 'stress', 1.5)).toBeUndefined()
+    // A new projected graph (e.g. after collapse, perspective, or YAML change) misses cleanly.
+    expect(cache.get(g2, 'stress', 1)).toBeUndefined()
+  })
+
+  it('preserves measured dimensions only when node type, target size, and container collapse state match', () => {
+    const prevComponent = {
+      type: 'component',
+      width: 196,
+      height: 64,
+      measured: { width: 196, height: 64 },
+      data: { label: 'API' },
+    }
+    expect(
+      preservedNodeMeasured(prevComponent, { type: 'component', width: 196, height: 64, data: { label: 'API' } }),
+    ).toEqual({ width: 196, height: 64 })
+    expect(
+      preservedNodeMeasured(prevComponent, { type: 'component', width: 220, height: 64, data: { label: 'API' } }),
+    ).toBeUndefined()
+    expect(
+      preservedNodeMeasured(prevComponent, { type: 'container', width: 196, height: 64, data: { label: 'API', collapsed: false, memberCount: 1 } }),
+    ).toBeUndefined()
+    expect(
+      preservedNodeMeasured({ ...prevComponent, measured: undefined }, { type: 'component', width: 196, height: 64, data: { label: 'API' } }),
+    ).toBeUndefined()
+
+    const prevContainer = {
+      type: 'container',
+      width: 228,
+      height: 72,
+      measured: { width: 228, height: 72 },
+      data: { label: 'Group', collapsed: true, memberCount: 2 },
+    }
+    expect(
+      preservedNodeMeasured(prevContainer, {
+        type: 'container',
+        width: 228,
+        height: 72,
+        data: { label: 'Group', collapsed: true, memberCount: 2 },
+      }),
+    ).toEqual({ width: 228, height: 72 })
+    expect(
+      preservedNodeMeasured(prevContainer, {
+        type: 'container',
+        width: 228,
+        height: 72,
+        data: { label: 'Group', collapsed: false, memberCount: 2 },
+      }),
+    ).toBeUndefined()
+  })
+
+  it('detects when rerun layout nodes are unchanged versus moved, resized, or restored', () => {
+    const base = [
+      { id: 'a', type: 'component', parentId: undefined, position: { x: 0, y: 0 }, width: 196, height: 64 },
+      { id: 'b', type: 'component', parentId: 'g1', position: { x: 15, y: 45 }, width: 196, height: 64 },
+    ]
+    expect(areLayoutNodesUnchanged(base, base.map((n) => ({ ...n, position: { ...n.position } })))).toBe(true)
+    expect(areLayoutNodesUnchanged(base, [{ ...base[0], position: { x: 30, y: 0 } }, base[1]])).toBe(false)
+    expect(areLayoutNodesUnchanged(base, [base[0]])).toBe(false)
+    expect(areLayoutNodesUnchanged(base, [base[0], { ...base[1], height: 80 }])).toBe(false)
+  })
+
+  it('reuses untouched node references during same-graph reruns unless moved, resized, or selected', () => {
+    const prev = {
+      id: 'a',
+      type: 'component',
+      zIndex: 10,
+      position: { x: 0, y: 0 },
+      width: 196,
+      height: 64,
+      measured: { width: 196, height: 64 },
+      data: { label: 'API' },
+    }
+    const nextSame = { ...prev, data: { label: 'API' } }
+    expect(reuseUnchangedRerunNode(prev, nextSame)).toBe(prev)
+
+    const nextMoved = { ...nextSame, position: { x: 30, y: 0 } }
+    expect(reuseUnchangedRerunNode(prev, nextMoved)).toBe(nextMoved)
+
+    const prevSelected = { ...prev, selected: true }
+    expect(reuseUnchangedRerunNode(prevSelected, nextSame)).toBe(nextSame)
+  })
+})
+
