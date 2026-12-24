@@ -63,6 +63,9 @@ A single drawn line standing in for several connections that join the same pair 
 **View**:
 The current layout algorithm and collapse state. Kept apart from the architecture data.
 
+**Layout**:
+A pair of algorithms written `outer+inner`, each one of `stress`, `grid`, `layered-down`, `layered-right`, `mrtree` or `radial`. The **outer layout** arranges top-level nodes; the **inner layout** arranges the members inside each group that holds only components. Groups containing other groups always use `grid`. A bare `layered-down` or `layered-right` is **unified**: one layered pass across the whole hierarchy.
+
 **Export**:
 A single standalone HTML file with the architecture and the current view baked in, readable offline in any browser.
 _Avoid_: Snapshot, bundle

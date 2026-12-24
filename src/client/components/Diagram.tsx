@@ -18,9 +18,16 @@ import {
 import { toPng } from 'html-to-image'
 import type { Architecture } from '../model'
 import { displayName, type Flow } from '../model'
-import { projectGraph, type Graph } from '../graph'
+import { collapsibleGroupIds, projectGraph, type Graph } from '../graph'
 import {
-  COLLAPSED_SIZE,
+  boxesForCollapse,
+  boxesForExpand,
+  collapseExpandKind,
+  newlyCollapsedIds,
+  newlyExpandedIds,
+  type CollapseGeometryCache,
+} from '../collapseGeometry'
+import {
   COMPONENT_SIZE,
   CONTAINER_PADDING,
   DEFAULT_NODE_SPACING,
@@ -42,7 +49,7 @@ import {
   type HistoryCommand,
   type NodeGeometryMap,
 } from '../history'
-import { EdgeLabelHoverContext, type EdgeLabelHoverInfo, type Selection } from '../context'
+import { EdgeLabelHoverContext, useActions, type EdgeLabelHoverInfo, type Selection } from '../context'
 import { isEditableTarget } from '../clipboard'
 import { ComponentNode, ContainerNode, type ComponentData, type ContainerData } from './nodes'
 import {
@@ -84,6 +91,8 @@ const edgeTypes = { floating: FloatingEdge }
 const SNAP_GRID: [number, number] = [GRID_SIZE, GRID_SIZE]
 export const MIN_ZOOM = 0.05
 export const MAX_ZOOM = 3
+/** Cap for fit-view (and fit-on-load): never enlarge past natural component size on large screens. */
+export const FIT_VIEW_MAX_ZOOM = 1.2
 const READABLE_FOCUS_MAX_ZOOM = 0.9
 const FOCUS_PADDING = 80
 
@@ -304,7 +313,7 @@ export function fitPaddingPxForBounds(
     minPx = FIT_PADDING_MIN_PX,
     maxPx = FIT_PADDING_MAX_PX,
     minZoom = MIN_ZOOM,
-    maxZoom = MAX_ZOOM,
+    maxZoom = FIT_VIEW_MAX_ZOOM,
   }: { flowPadding?: number; minPx?: number; maxPx?: number; minZoom?: number; maxZoom?: number } = {},
 ): number {
   const fitZoom = Math.min(
@@ -324,7 +333,7 @@ export function viewportFittingBounds(
     minPx = FIT_PADDING_MIN_PX,
     maxPx = FIT_PADDING_MAX_PX,
     minZoom = MIN_ZOOM,
-    maxZoom = MAX_ZOOM,
+    maxZoom = FIT_VIEW_MAX_ZOOM,
   }: { flowPadding?: number; minPx?: number; maxPx?: number; minZoom?: number; maxZoom?: number } = {},
 ): Viewport {
   const fitZoom = Math.min(
@@ -442,7 +451,7 @@ export function createFullscreenRecenterController({
     } else {
       const scaled = viewportKeepingCenter(center, size, computeZoom(size, current.zoom))
       if (activeFitBounds && activeFitBounds.width > 0 && activeFitBounds.height > 0) {
-        const fitted = viewportFittingBounds(activeFitBounds, size, { minZoom, maxZoom })
+        const fitted = viewportFittingBounds(activeFitBounds, size, { minZoom })
         // When the full diagram would still have unused space around it at the scaled zoom, snap to fit view.
         next = scaled.zoom <= fitted.zoom + 1e-6 ? fitted : scaled
       } else {
@@ -805,6 +814,8 @@ export interface DiagramHistoryHandle {
   removeNodes: (nodeIds: readonly string[]) => void
   isDragging: () => boolean
   finishActiveDrag: () => CanvasGeometryCommand | null
+  /** Re-runs the current layout, like double-clicking the canvas background. */
+  rerunLayout: () => void
 }
 
 interface Props {
@@ -821,7 +832,6 @@ interface Props {
   onSelect: (s: Selection | null) => void
   onCloseFlow?: () => void
   showSidebarButton?: boolean
-  canReopenSidebar?: boolean
   onReopenSidebar?: () => void
   onRecordCommand?: (command: HistoryCommand) => void
   historyHandleRef?: RefObject<DiagramHistoryHandle | null>
@@ -1304,7 +1314,7 @@ export function edgeArrowSize({ selected, hovered = false }: { selected: boolean
   return selected || hovered ? SELECTED_ARROW_SIZE : ARROW_SIZE
 }
 
-/** Maps plain F / Shift+F / L key events to diagram actions. */
+/** Maps plain F / Shift+F / L / R key events to diagram actions. */
 export function diagramShortcutAction(e: {
   key: string
   metaKey: boolean
@@ -1312,11 +1322,12 @@ export function diagramShortcutAction(e: {
   shiftKey: boolean
   altKey: boolean
   repeat?: boolean
-}): 'fullscreen' | 'fitView' | 'toggleLifecycleBadges' | null {
+}): 'fullscreen' | 'fitView' | 'toggleLifecycleBadges' | 'rerunLayout' | null {
   if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return null
   const key = e.key.toLowerCase()
   if (key === 'f') return e.shiftKey ? 'fitView' : 'fullscreen'
   if (key === 'l' && !e.shiftKey) return 'toggleLifecycleBadges'
+  if (key === 'r' && !e.shiftKey) return 'rerunLayout'
   return null
 }
 
@@ -1334,7 +1345,6 @@ export function Diagram({
   onSelect,
   onCloseFlow,
   showSidebarButton = false,
-  canReopenSidebar = false,
   onReopenSidebar,
   onRecordCommand,
   historyHandleRef,
@@ -1452,12 +1462,18 @@ export function Diagram({
   }, [getViewport, setViewport])
 
   const graph = useMemo(() => projectGraph(arch, collapsed, perspectiveId), [arch, collapsed, perspectiveId])
+  const { collapseAllGroups, expandAllGroups } = useActions()
+  const collapsibleIds = useMemo(() => collapsibleGroupIds(arch, perspectiveId), [arch, perspectiveId])
+  const canCollapseAll = collapsibleIds.some((id) => !collapsed.has(id))
+  const canExpandAll = collapsibleIds.some((id) => collapsed.has(id))
   const [rerunKey, setRerunKey] = useState(0)
 
   const fitAllNext = useRef(true)
   const layoutPending = useRef(false)
   const layoutCacheRef = useRef<LayoutCache | null>(null)
   layoutCacheRef.current ??= createLayoutCache()
+  const collapseGeometryCacheRef = useRef<CollapseGeometryCache | null>(null)
+  collapseGeometryCacheRef.current ??= new Map()
   const focusRef = useRef<FocusRequest | null>(null)
   const runId = useRef(0)
   const nodesRef = useRef<FlowNode[]>([])
@@ -1479,6 +1495,35 @@ export function Diagram({
     rerunKey: number
     spacing: number
   } | null>(null)
+
+  const finishActiveDrag = useCallback((): CanvasGeometryCommand | null => {
+    if (!dragActiveRef.current) return null
+    const before = dragBeforeRef.current
+    const label = dragLabelRef.current
+    dragActiveRef.current = false
+    dragBeforeRef.current = null
+    // End d3-drag immediately (e.g. during macOS three-finger-drag release delay) so a delayed OS mouseup cannot re-apply the drag.
+    // Dispatch on a DOM Node (not window) so XYDrag's `domNode.contains(event.target)` succeeds as the event bubbles to window.
+    ;(diagramRef.current ?? document.body).dispatchEvent(
+      new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }),
+    )
+    if (!before) return null
+    const diff = diffNodeGeometry(before, captureNodeGeometry(nodesRef.current))
+    if (!diff) return null
+    return {
+      type: 'canvas-geometry',
+      scope: 'canvas',
+      label,
+      before: diff.before,
+      after: diff.after,
+    }
+  }, [])
+
+  const rerunLayout = useCallback(() => {
+    const finished = finishActiveDrag()
+    if (finished) onRecordCommand?.(finished)
+    setRerunKey((k) => k + 1)
+  }, [finishActiveDrag, onRecordCommand])
 
   useEffect(() => {
     if (!historyHandleRef) return
@@ -1522,33 +1567,13 @@ export function Diagram({
         })
       },
       isDragging: () => dragActiveRef.current,
-      finishActiveDrag: () => {
-        if (!dragActiveRef.current) return null
-        const before = dragBeforeRef.current
-        const label = dragLabelRef.current
-        dragActiveRef.current = false
-        dragBeforeRef.current = null
-        // End d3-drag immediately (e.g. during macOS three-finger-drag release delay) so a delayed OS mouseup cannot re-apply the drag.
-        // Dispatch on a DOM Node (not window) so XYDrag's `domNode.contains(event.target)` succeeds as the event bubbles to window.
-        ;(diagramRef.current ?? document.body).dispatchEvent(
-          new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }),
-        )
-        if (!before) return null
-        const diff = diffNodeGeometry(before, captureNodeGeometry(nodesRef.current))
-        if (!diff) return null
-        return {
-          type: 'canvas-geometry',
-          scope: 'canvas',
-          label,
-          before: diff.before,
-          after: diff.after,
-        }
-      },
+      finishActiveDrag,
+      rerunLayout,
     }
     return () => {
       historyHandleRef.current = null
     }
-  }, [historyHandleRef, setNodes, setEdges])
+  }, [historyHandleRef, setNodes, setEdges, finishActiveDrag, rerunLayout])
 
   useEffect(() => {
     return () => {
@@ -1682,7 +1707,7 @@ export function Diagram({
         bounds && size && size.width > 0 && size.height > 0
           ? fitPaddingPxForBounds(bounds, { width: size.width, height: size.height })
           : FIT_PADDING_MIN_PX
-      void fitView({ duration, padding })
+      void fitView({ duration, padding, maxZoom: FIT_VIEW_MAX_ZOOM })
     },
     [captureDiagramBounds, fitView, store],
   )
@@ -1778,38 +1803,46 @@ export function Diagram({
     const rerunBefore = isRerun ? captureNodeGeometry(nodesRef.current) : null
     const spacingAnchorBefore = isSpacingChange ? computeAbsoluteBoxes(nodesRef.current) : null
 
-    // Collapsing only: keep existing positions instead of re-running the layout.
-    const onlyCollapsed =
-      prev &&
+    // Pure collapse/expand: keep exterior positions; never run a full-graph layout.
+    const viewStable =
+      !!prev &&
       prev.arch === arch &&
       prev.perspectiveId === perspectiveId &&
       prev.layout === layout &&
       prev.spacing === spacing &&
-      collapsed.size > prev.collapsed.size &&
-      [...prev.collapsed].every((c) => collapsed.has(c))
-    const prevBoxes = new Map(nodesRef.current.map((n) => [n.id, n]))
-    const reusable = onlyCollapsed && graph.nodes.every((n) => prevBoxes.has(n.id))
-    const cachedBoxes = reusable ? undefined : layoutCacheRef.current!.get(graph, layout, spacing)
+      prev.flow === flow
+    const collapseKind = viewStable ? collapseExpandKind(prev.collapsed, collapsed) : 'mixed'
+    const collapseCache = collapseGeometryCacheRef.current!
     layoutPending.current = true
-    const layoutPromise = reusable
-      ? Promise.resolve(
-          new Map(
-            graph.nodes.map((n) => {
-              const p = prevBoxes.get(n.id)!
-              const size =
-                n.kind === 'group' && n.collapsed
-                  ? COLLAPSED_SIZE
-                  : { width: p.width ?? 0, height: p.height ?? 0 }
-              return [n.id, { x: p.position.x, y: p.position.y, ...size }] as const
-            }),
-          ),
-        )
-      : cachedBoxes
+    let layoutPromise: Promise<Map<string, Box>>
+    if (collapseKind === 'collapse') {
+      layoutPromise = Promise.resolve(
+        boxesForCollapse({
+          graphNodes: graph.nodes,
+          prevNodes: nodesRef.current,
+          newlyCollapsed: newlyCollapsedIds(prev!.collapsed, collapsed),
+          cache: collapseCache,
+        }),
+      )
+    } else if (collapseKind === 'expand') {
+      layoutPromise = boxesForExpand({
+        graph,
+        prevNodes: nodesRef.current,
+        newlyExpanded: newlyExpandedIds(prev!.collapsed, collapsed),
+        cache: collapseCache,
+        layout,
+        spacing,
+      })
+    } else {
+      collapseCache.clear()
+      const cachedBoxes = layoutCacheRef.current!.get(graph, layout, spacing)
+      layoutPromise = cachedBoxes
         ? Promise.resolve(cachedBoxes)
         : computeLayout(graph.nodes, graph.edges, layout, spacing).then((boxes) => {
             layoutCacheRef.current!.set(graph, layout, spacing, boxes)
             return boxes
           })
+    }
     layoutPromise
       .then((boxes) => {
         if (id !== runId.current) return
@@ -2661,11 +2694,12 @@ export function Diagram({
       e.preventDefault()
       if (action === 'fullscreen') toggleFullscreen()
       else if (action === 'fitView') handleFitView()
+      else if (action === 'rerunLayout') rerunLayout()
       else toggleLifecycleBadges()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [toggleFullscreen, handleFitView, toggleLifecycleBadges])
+  }, [toggleFullscreen, handleFitView, toggleLifecycleBadges, rerunLayout])
 
   const diagramRef = useRef<HTMLDivElement>(null)
   const savePng = async () => {
@@ -2967,8 +3001,7 @@ export function Diagram({
                 type="button"
                 className="diagram-reopen-sidebar"
                 onClick={onReopenSidebar}
-                disabled={!canReopenSidebar}
-                title={canReopenSidebar ? 'Show sidebar (S)' : 'Show sidebar (select an entity first)'}
+                title="Show sidebar (S)"
                 aria-label="Show sidebar"
               >
                 <UiIcon name="panel-right-open" size={16} />
@@ -3010,6 +3043,26 @@ export function Diagram({
                     <input type="checkbox" checked={showConfidenceBadges} onChange={toggleConfidenceBadges} />
                     <span>Confidence</span>
                   </label>
+                  <div className="controls-menu-divider" role="separator" />
+                  <div className="controls-menu-section-label">Groups</div>
+                  <button
+                    type="button"
+                    className="controls-menu-option"
+                    disabled={!canCollapseAll}
+                    onClick={collapseAllGroups}
+                  >
+                    <UiIcon name="copy-minus" size={15} className="controls-menu-icon" />
+                    <span>Collapse all</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="controls-menu-option"
+                    disabled={!canExpandAll}
+                    onClick={expandAllGroups}
+                  >
+                    <UiIcon name="copy-plus" size={15} className="controls-menu-icon" />
+                    <span>Expand all</span>
+                  </button>
                   <div className="controls-menu-divider" role="separator" />
                   <div className="controls-menu-section-label">Connectors</div>
                   {CONNECTOR_STYLES.map((style) => (
@@ -3076,7 +3129,7 @@ export function Diagram({
                   } as CSSProperties
                 }
                 aria-label="Spacing between components"
-                title="Adjust spacing between components"
+                title="Adjust spacing between components (not between groups)"
                 onChange={(e) => scheduleSpacing(Number(e.target.value))}
                 onPointerUp={(e) => {
                   flushSpacing()

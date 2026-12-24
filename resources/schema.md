@@ -243,7 +243,11 @@ Recognized values with dedicated icons (any other string is accepted and rendere
 
 ### Layout
 
-`stress` | `mrtree` | `layered-down` | `layered-right` | `force` | `radial`
+`outer+inner`, where `outer` and `inner` are each one of `stress` | `grid` | `layered-down` | `layered-right` | `mrtree` | `radial` (36 combinations, e.g. `stress+grid`, `grid+radial`, `layered-down+layered-right`), or bare `layered-down` | `layered-right` for a unified layered layout across the whole hierarchy.
+
+The outer algorithm arranges top-level nodes; the inner algorithm arranges members of each group that contains only components. Intermediate groups containing child groups always pack their children using `grid`.
+
+Shorthands and legacy values: bare `stress`, `grid` and `radial` resolve to `<name>+layered-down`, bare `mrtree` resolves to `mrtree+mrtree`, and legacy `force` silently normalizes to `stress+layered-down`.
 
 ---
 

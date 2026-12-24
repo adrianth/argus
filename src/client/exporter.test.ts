@@ -16,7 +16,7 @@ describe('buildExportHtml', () => {
 
     const out = buildExportHtml(
       template,
-      { fileName: 'demo.yaml', yaml: 'schemaVersion: "2.0"\n', view: { layout: 'stress', collapsed: [] } },
+      { fileName: 'demo.yaml', yaml: 'schemaVersion: "2.0"\n', view: { layout: 'stress+grid', collapsed: [] } },
       'My Arch',
     )
 

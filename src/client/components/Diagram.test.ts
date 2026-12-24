@@ -24,6 +24,7 @@ import {
   FIT_FLOW_PADDING,
   FIT_PADDING_MAX_PX,
   FIT_PADDING_MIN_PX,
+  FIT_VIEW_MAX_ZOOM,
   fitPaddingPxForBounds,
   getConnectedNodeIds,
   getFullscreenElement,
@@ -1301,6 +1302,15 @@ describe('diagramShortcutAction', () => {
     expect(diagramShortcutAction({ key: 'L', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe('toggleLifecycleBadges')
   })
 
+  it('maps R to rerunLayout regardless of letter case, ignoring modified and repeated keydowns', () => {
+    expect(diagramShortcutAction({ key: 'r', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe('rerunLayout')
+    expect(diagramShortcutAction({ key: 'R', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe('rerunLayout')
+    expect(diagramShortcutAction({ key: 'r', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
+    expect(diagramShortcutAction({ key: 'r', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false })).toBeNull()
+    expect(diagramShortcutAction({ key: 'R', metaKey: false, ctrlKey: false, shiftKey: true, altKey: false })).toBeNull()
+    expect(diagramShortcutAction({ key: 'r', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, repeat: true })).toBeNull()
+  })
+
   it('ignores modified shortcuts, repeated keydowns, and unrelated keys', () => {
     expect(diagramShortcutAction({ key: 'f', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
     expect(diagramShortcutAction({ key: 'f', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false })).toBeNull()
@@ -1450,14 +1460,26 @@ describe('viewportFittingBounds', () => {
     expect(rightMargin).toBeCloseTo(FIT_PADDING_MIN_PX, 6)
   })
 
-  it('clamps padding down to FIT_PADDING_MAX_PX on small diagrams', () => {
-    const bounds = { x: 0, y: 0, width: 400, height: 200 }
+  it('clamps padding down to FIT_PADDING_MAX_PX when the diagram nearly fills the viewport', () => {
+    // Width-limited at zoom 1 after the padding ceiling: (1200 - 2*40) / 1120 = 1.
+    const bounds = { x: 0, y: 0, width: 1120, height: 720 }
     const size = { width: 1200, height: 800 }
     const viewport = viewportFittingBounds(bounds, size)
+    expect(viewport.zoom).toBeCloseTo(1, 6)
     const leftMargin = viewport.x + bounds.x * viewport.zoom
     const rightMargin = size.width - (leftMargin + bounds.width * viewport.zoom)
     expect(leftMargin).toBeCloseTo(FIT_PADDING_MAX_PX, 6)
     expect(rightMargin).toBeCloseTo(FIT_PADDING_MAX_PX, 6)
+  })
+
+  it('caps fit zoom at FIT_VIEW_MAX_ZOOM so small diagrams stay natural-sized on large screens', () => {
+    const bounds = { x: 0, y: 0, width: 400, height: 200 }
+    const size = { width: 2560, height: 1440 }
+    const viewport = viewportFittingBounds(bounds, size)
+    expect(viewport.zoom).toBe(FIT_VIEW_MAX_ZOOM)
+    const center = viewportCenterInFlow(viewport, size)
+    expect(center.x).toBeCloseTo(bounds.x + bounds.width / 2, 6)
+    expect(center.y).toBeCloseTo(bounds.y + bounds.height / 2, 6)
   })
 
   it('gives tall and wide busy diagrams the same screen-pixel edge margin regardless of viewport aspect ratio', () => {
@@ -1692,15 +1714,15 @@ describe('layout caching and measured preservation', () => {
     const stressBoxes = new Map([['a', { x: 0, y: 0, width: 196, height: 64 }]])
     const layeredBoxes = new Map([['a', { x: 30, y: 60, width: 196, height: 64 }]])
 
-    cache.set(g1, 'stress', 1, stressBoxes)
+    cache.set(g1, 'stress+grid', 1, stressBoxes)
     cache.set(g1, 'layered-down', 1.24, layeredBoxes)
 
-    expect(cache.get(g1, 'stress', 1)).toBe(stressBoxes)
+    expect(cache.get(g1, 'stress+grid', 1)).toBe(stressBoxes)
     // Clamped spacing rounds to 1 decimal place so equivalent spacings hit the same entry.
     expect(cache.get(g1, 'layered-down', 1.2)).toBe(layeredBoxes)
-    expect(cache.get(g1, 'stress', 1.5)).toBeUndefined()
+    expect(cache.get(g1, 'stress+grid', 1.5)).toBeUndefined()
     // A new projected graph (e.g. after collapse, perspective, or YAML change) misses cleanly.
-    expect(cache.get(g2, 'stress', 1)).toBeUndefined()
+    expect(cache.get(g2, 'stress+grid', 1)).toBeUndefined()
   })
 
   it('preserves measured dimensions only when node type, target size, and container collapse state match', () => {

@@ -316,13 +316,40 @@ components:
   - id: svc
     name: Service
 `)
-    expect(architecture!.document?.defaults).toEqual({ layout: 'force' })
+    expect(architecture!.document?.defaults).toEqual({ layout: 'stress+layered-down' })
     expect(diagnostics).toEqual([
       expect.objectContaining({
         severity: 'warning',
         message: expect.stringContaining('document.defaults.focus must be a list'),
       }),
     ])
+  })
+
+  it('normalizes bare shorthands and legacy force layout silently while accepting outer+inner layouts', () => {
+    for (const [input, expected] of [
+      ['stress', 'stress+layered-down'],
+      ['mrtree', 'mrtree+mrtree'],
+      ['force', 'stress+layered-down'],
+      ['stress+layered-down', 'stress+layered-down'],
+      ['layered-down+grid', 'layered-down+grid'],
+      ['grid', 'grid+layered-down'],
+      ['radial', 'radial+layered-down'],
+      ['radial+stress', 'radial+stress'],
+      ['grid+mrtree', 'grid+mrtree'],
+    ]) {
+      const { architecture, diagnostics } = parseArchitecture(`schemaVersion: "2.0"
+document:
+  id: d
+  name: D
+  defaults:
+    layout: ${input}
+components:
+  - id: svc
+    name: Service
+`)
+      expect(architecture!.document?.defaults?.layout).toBe(expected)
+      expect(diagnostics).toEqual([])
+    }
   })
 
   it('warns on cross-field defaults mismatches (perspective/flow conflict and hidden focus IDs)', () => {

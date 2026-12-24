@@ -1,18 +1,127 @@
 import ELK from 'elkjs/lib/elk.bundled.js'
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api'
 import type { GEdge, GNode } from './graph'
-import type { LayoutKind } from './model'
+import { OUTER_LAYOUT_IDS, isLayeredLayout } from './model'
+import type { InnerLayout, LayeredLayout, LayoutKind, OuterLayout } from './model'
 
-export type { LayoutKind }
+export type { InnerLayout, LayoutKind, OuterLayout }
 
-export const LAYOUTS: { id: LayoutKind; label: string }[] = [
-  { id: 'stress', label: 'Stress' },
-  { id: 'mrtree', label: 'Mr. Tree' },
-  { id: 'layered-down', label: 'Layered ↓' },
-  { id: 'layered-right', label: 'Layered →' },
-  { id: 'force', label: 'Force' },
-  { id: 'radial', label: 'Radial' },
-]
+export interface InnerLayoutOption {
+  id: InnerLayout
+  label: string
+  description: string
+  layout: LayoutKind
+}
+
+export interface OuterLayoutOption {
+  id: OuterLayout
+  label: string
+  description: string
+  inners: readonly InnerLayoutOption[]
+}
+
+const LAYOUT_LABELS: Readonly<Record<OuterLayout, string>> = {
+  stress: 'Stress',
+  grid: 'Grid',
+  'layered-down': 'Layered ↓',
+  'layered-right': 'Layered →',
+  mrtree: 'Mr. Tree',
+  radial: 'Radial',
+}
+
+const UNIFIED_LABELS: Readonly<Record<LayeredLayout, string>> = {
+  'layered-down': 'Unified ↓',
+  'layered-right': 'Unified →',
+}
+
+export const OUTER_LAYOUT_HINT = 'How top-level groups and ungrouped components are arranged.'
+export const INNER_LAYOUT_HINT =
+  'How components are arranged inside each group. Groups that contain other groups always pack them in a grid.'
+
+const OUTER_DESCRIPTIONS: Readonly<Record<OuterLayout, string>> = {
+  stress:
+    'Places connected groups and components near each other and pushes unrelated ones apart, aiming for even line lengths. Good for spotting clusters.',
+  grid: 'Packs groups and components into compact rows, ignoring connections. Good for a space-efficient overview.',
+  'layered-down':
+    'Arranges groups and components in rows so connections flow from top to bottom, with as few line crossings as possible. Good for request paths and pipelines.',
+  'layered-right':
+    'Arranges groups and components in columns so connections flow from left to right, with as few line crossings as possible. Good for request paths and pipelines.',
+  mrtree:
+    'Arranges groups and components as a tree that branches downward from the ones nothing points to. Connections that would form loops are ignored when placing items.',
+  radial:
+    'Puts the most connected group or component in the center and places the rest in rings around it, one ring per step away. Extra connections that would form loops are ignored when placing items.',
+}
+
+const INNER_DESCRIPTIONS: Readonly<Record<OuterLayout, string>> = {
+  stress:
+    'Inside each group, places connected components near each other and pushes unrelated ones apart. Only connections within the group count.',
+  grid: 'Inside each group, packs components into compact rows, ignoring connections.',
+  'layered-down':
+    'Inside each group, arranges components in rows so connections flow from top to bottom. Only connections within the group count.',
+  'layered-right':
+    'Inside each group, arranges components in columns so connections flow from left to right. Only connections within the group count.',
+  mrtree:
+    'Inside each group, arranges components as a tree that branches downward from the ones nothing points to. Only connections within the group count.',
+  radial:
+    'Inside each group, puts the most connected component in the center with the rest in rings around it. Only connections within the group count.',
+}
+
+const UNIFIED_DESCRIPTIONS: Readonly<Record<LayeredLayout, string>> = {
+  'layered-down':
+    'Lays out the whole diagram in one pass so every connection, including those between groups, flows from top to bottom. Components line up across group borders, and groups stretch to fit.',
+  'layered-right':
+    'Lays out the whole diagram in one pass so every connection, including those between groups, flows from left to right. Components line up across group borders, and groups stretch to fit.',
+}
+
+export const OUTER_LAYOUTS: readonly OuterLayoutOption[] = OUTER_LAYOUT_IDS.map((outer) => ({
+  id: outer,
+  label: LAYOUT_LABELS[outer],
+  description: OUTER_DESCRIPTIONS[outer],
+  inners: [
+    ...(isLayeredLayout(outer)
+      ? [{ id: 'unified' as const, label: UNIFIED_LABELS[outer], description: UNIFIED_DESCRIPTIONS[outer], layout: outer }]
+      : []),
+    ...OUTER_LAYOUT_IDS.map((inner) => ({
+      id: inner,
+      label: LAYOUT_LABELS[inner],
+      description: INNER_DESCRIPTIONS[inner],
+      layout: `${outer}+${inner}` as const,
+    })),
+  ],
+}))
+
+const LAYOUT_PARTS = new Map<LayoutKind, { outer: OuterLayout; inner: InnerLayout }>()
+for (const outer of OUTER_LAYOUTS) {
+  for (const inner of outer.inners) {
+    LAYOUT_PARTS.set(inner.layout, { outer: outer.id, inner: inner.id })
+  }
+}
+
+export function splitLayoutKind(kind: LayoutKind): { outer: OuterLayout; inner: InnerLayout } {
+  return LAYOUT_PARTS.get(kind) ?? { outer: 'stress', inner: 'grid' }
+}
+
+export function outerLayoutOption(outer: OuterLayout): OuterLayoutOption {
+  return OUTER_LAYOUTS.find((o) => o.id === outer) ?? OUTER_LAYOUTS[0]
+}
+
+/** Resolves a `(outer, inner)` selection to a valid `LayoutKind`, falling back to `outer+grid` if incompatible. */
+export function layoutForOuterInner(outer: OuterLayout, inner: InnerLayout): LayoutKind {
+  return outerLayoutOption(outer).inners.find((i) => i.id === inner)?.layout ?? `${outer}+grid`
+}
+
+/** Concise label for toolbar display (e.g. `Radial · Stress`, or `Layered ↓` when unified). */
+export function formatLayoutLabel(kind: LayoutKind): string {
+  const { outer, inner } = splitLayoutKind(kind)
+  return inner === 'unified' ? LAYOUT_LABELS[outer] : `${LAYOUT_LABELS[outer]} · ${LAYOUT_LABELS[inner]}`
+}
+
+export const LAYOUTS: { id: LayoutKind; label: string }[] = OUTER_LAYOUTS.flatMap((outer) =>
+  outer.inners.map((inner) => ({
+    id: inner.layout,
+    label: formatLayoutLabel(inner.layout),
+  })),
+)
 
 export interface Box {
   x: number
@@ -113,8 +222,16 @@ function scaleSpacing(px: number, spacing: number): number {
   return Math.max(1, Math.round(px * spacing))
 }
 
+function gridOptions(t: number, spacing: number, isOuter: boolean): Record<string, string> {
+  return {
+    'elk.algorithm': 'rectpacking',
+    'elk.aspectRatio': '1.5',
+    'elk.spacing.nodeNode': String(scaleSpacing(isOuter ? 40 : lerpInt(20, 45, t), spacing)),
+  }
+}
+
 function innerLayeredOptions(direction: 'DOWN' | 'RIGHT', t: number, spacing: number): Record<string, string> {
-  // Leaf containers in large non-layered diagrams stay compact so outer stress/force/tree layouts don't bloat;
+  // Leaf containers in large non-layered diagrams stay compact so outer layouts don't bloat;
   // small graphs / focused flows get extra breathing room so edge & step labels don't collide.
   return layeredOptions(direction, {
     nodeNode: scaleSpacing(lerpInt(25, direction === 'DOWN' ? 90 : 75, t), spacing),
@@ -125,16 +242,70 @@ function innerLayeredOptions(direction: 'DOWN' | 'RIGHT', t: number, spacing: nu
   })
 }
 
+function radialOptions(t: number, spacing: number): Record<string, string> {
+  return {
+    'elk.algorithm': 'radial',
+    'elk.spacing.nodeNode': String(scaleSpacing(lerpInt(35, 75, t), spacing)),
+    'elk.radial.radius': String(scaleSpacing(lerpInt(100, 200, t), spacing)),
+  }
+}
+
+function innerOptionsFor(inner: OuterLayout, t: number, spacing: number): Record<string, string> {
+  switch (inner) {
+    case 'grid':
+      return gridOptions(t, spacing, false)
+    case 'layered-down':
+      return innerLayeredOptions('DOWN', t, spacing)
+    case 'layered-right':
+      return innerLayeredOptions('RIGHT', t, spacing)
+    case 'stress':
+      return {
+        'elk.algorithm': 'stress',
+        'elk.stress.desiredEdgeLength': String(scaleSpacing(lerpInt(150, 250, t), spacing)),
+        'elk.spacing.nodeNode': String(scaleSpacing(lerpInt(30, 60, t), spacing)),
+      }
+    case 'radial':
+      return radialOptions(t, spacing)
+    case 'mrtree':
+      return {
+        'elk.algorithm': 'mrtree',
+        'elk.spacing.nodeNode': String(scaleSpacing(lerpInt(30, 90, t), spacing)),
+      }
+  }
+}
+
+/** ELK algorithms that ignore node sizes, so their results need `separateOverlaps`. */
+function isSizeBlind(layout: InnerLayout): boolean {
+  return layout === 'stress' || layout === 'radial' || layout === 'mrtree'
+}
+
 function smallGraphFactor(leafCount: number): number {
   return Math.max(0, Math.min(1, (18 - leafCount) / 12))
 }
 
-function optionsFor(kind: LayoutKind, leafCount = 18, spacing = DEFAULT_NODE_SPACING): Record<string, string> {
+function leafCountOf(nodes: GNode[]): number {
+  return nodes.filter((n) => n.kind === 'component' || n.collapsed).length
+}
+
+/** Expanded group (not a collapsed leaf stand-in). */
+function isExpandedGroup(n: GNode): boolean {
+  return n.kind === 'group' && !n.collapsed
+}
+
+/**
+ * Returns the slider multiplier only when every child is a leaf (component or collapsed group).
+ * Containers that pack expanded groups keep the default so group↔group gaps stay fixed.
+ */
+function spacingForChildren(kids: GNode[] | undefined, spacing: number): number {
+  return kids?.some(isExpandedGroup) ? DEFAULT_NODE_SPACING : spacing
+}
+
+function outerOptionsFor(outer: OuterLayout, leafCount = 18, spacing = DEFAULT_NODE_SPACING): Record<string, string> {
   const t = smallGraphFactor(leafCount)
-  switch (kind) {
+  switch (outer) {
     case 'layered-down':
     case 'layered-right': {
-      const down = kind === 'layered-down'
+      const down = outer === 'layered-down'
       return layeredOptions(down ? 'DOWN' : 'RIGHT', {
         nodeNode: scaleSpacing(lerpInt(45, down ? 90 : 75, t), spacing),
         nodeNodeBetweenLayers: scaleSpacing(lerpInt(down ? 75 : 105, down ? 105 : 150, t), spacing),
@@ -143,13 +314,8 @@ function optionsFor(kind: LayoutKind, leafCount = 18, spacing = DEFAULT_NODE_SPA
         componentComponent: scaleSpacing(lerpInt(45, 75, t), spacing),
       })
     }
-    case 'force':
-      return {
-        'elk.algorithm': 'force',
-        'elk.spacing.nodeNode': String(scaleSpacing(40, spacing)),
-        'elk.force.iterations': '600',
-        'elk.force.repulsion': String(Number((7 * spacing).toFixed(2))),
-      }
+    case 'grid':
+      return gridOptions(t, spacing, true)
     case 'stress':
       return {
         'elk.algorithm': 'stress',
@@ -157,11 +323,7 @@ function optionsFor(kind: LayoutKind, leafCount = 18, spacing = DEFAULT_NODE_SPA
         'elk.spacing.nodeNode': String(scaleSpacing(80, spacing)),
       }
     case 'radial':
-      return {
-        'elk.algorithm': 'radial',
-        'elk.spacing.nodeNode': String(scaleSpacing(lerpInt(35, 75, t), spacing)),
-        'elk.radial.radius': String(scaleSpacing(lerpInt(100, 200, t), spacing)),
-      }
+      return radialOptions(t, spacing)
     case 'mrtree':
       return {
         'elk.algorithm': 'mrtree',
@@ -170,37 +332,139 @@ function optionsFor(kind: LayoutKind, leafCount = 18, spacing = DEFAULT_NODE_SPA
   }
 }
 
-function buildElkGraph(
-  nodes: GNode[],
-  edges: GEdge[],
-  kind: LayoutKind,
-  tops: Map<string, number>,
-  spacing: number,
-): ElkNode {
-  const byId = new Map(nodes.map((n) => [n.id, n]))
+const ROOT_ID = '__root__'
+
+function childrenByParent(nodes: GNode[]): Map<string | undefined, GNode[]> {
   const childrenOf = new Map<string | undefined, GNode[]>()
   for (const n of nodes) {
     const list = childrenOf.get(n.parentId) ?? []
     list.push(n)
     childrenOf.set(n.parentId, list)
   }
-  const leafCount = nodes.filter((n) => n.kind === 'component' || n.collapsed).length
+  return childrenOf
+}
+
+/** Expanded groups whose members are all components, i.e. the groups the inner layout applies to. */
+function isLeafGroup(n: GNode, childrenOf: Map<string | undefined, GNode[]>): boolean {
+  const kids = childrenOf.get(n.id)
+  return n.kind === 'group' && !n.collapsed && !!kids?.length && !kids.some((k) => k.kind === 'group')
+}
+
+/**
+ * Groups each edge under its endpoints' lowest common ancestor, attached to the sibling subtrees holding them.
+ * With `unified`, every edge goes on the root between its real endpoints, since ELK routes it across the hierarchy.
+ */
+function edgesByAncestor(nodes: GNode[], edges: GEdge[], unified = false): Map<string, ElkExtendedEdge[]> {
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const chain = (id: string): string[] => {
+    const out = [id]
+    for (let p = byId.get(id)?.parentId; p; p = byId.get(p)?.parentId) out.push(p)
+    out.push(ROOT_ID)
+    return out
+  }
+  const byAncestor = new Map<string, ElkExtendedEdge[]>()
+  const seen = new Set<string>()
+  edges.forEach((e, i) => {
+    const sc = chain(e.source)
+    const tc = chain(e.target)
+    if (sc.includes(e.target) || tc.includes(e.source)) return
+    const lca = unified ? ROOT_ID : sc.find((id) => tc.includes(id))!
+    const s = unified ? e.source : sc[sc.indexOf(lca) - 1]
+    const t = unified ? e.target : tc[tc.indexOf(lca) - 1]
+    const key = `${lca}|${s}|${t}`
+    if (seen.has(key)) return
+    seen.add(key)
+    const list = byAncestor.get(lca) ?? []
+    list.push({ id: `e:${i}`, sources: [s], targets: [t] })
+    byAncestor.set(lca, list)
+  })
+  return byAncestor
+}
+
+/**
+ * Lays out each leaf group whose inner algorithm ignores node sizes on its own, separates overlapping
+ * members, and sizes the group to fit, so the main pass can treat it as a fixed-size box.
+ */
+async function layoutSizeBlindGroups(
+  nodes: GNode[],
+  edges: GEdge[],
+  kind: LayoutKind,
+  tops: Map<string, number>,
+  spacing: number,
+): Promise<Map<string, ElkNode>> {
+  const { inner } = splitLayoutKind(kind)
+  const laid = new Map<string, ElkNode>()
+  if (inner === 'unified' || !isSizeBlind(inner)) return laid
+  const childrenOf = childrenByParent(nodes)
+  const t = smallGraphFactor(leafCountOf(nodes))
+  const options = innerOptionsFor(inner, t, spacing)
+  const byAncestor = edgesByAncestor(nodes, edges)
+  await Promise.all(
+    nodes
+      .filter((n) => isLeafGroup(n, childrenOf))
+      .map(async (g) => {
+        const children: ElkNode[] = childrenOf.get(g.id)!.map((k) => ({ id: k.id, ...COMPONENT_SIZE }))
+        const groupEdges = byAncestor.get(g.id) ?? []
+        const result: ElkNode = await elk.layout({
+          id: g.id,
+          layoutOptions: options,
+          children,
+          edges: inner === 'radial' ? spanningTreeEdges(children, groupEdges) : groupEdges,
+        })
+        const kids = result.children ?? []
+        separateOverlaps(kids, scaleSpacing(lerpInt(20, 45, t), spacing))
+        const minX = Math.min(...kids.map((c) => c.x ?? 0))
+        const minY = Math.min(...kids.map((c) => c.y ?? 0))
+        for (const c of kids) {
+          c.x = (c.x ?? 0) - minX
+          c.y = (c.y ?? 0) - minY
+        }
+        result.width = 0
+        result.height = 0
+        snapContainerChildren(result, tops)
+        laid.set(g.id, result)
+      }),
+  )
+  return laid
+}
+
+function buildElkGraph(
+  nodes: GNode[],
+  edges: GEdge[],
+  kind: LayoutKind,
+  tops: Map<string, number>,
+  spacing: number,
+  prelaid: Map<string, ElkNode>,
+): ElkNode {
+  const childrenOf = childrenByParent(nodes)
+  const leafCount = leafCountOf(nodes)
   const t = smallGraphFactor(leafCount)
-  const opts = optionsFor(kind, leafCount, spacing)
-  const innerDown = innerLayeredOptions('DOWN', t, spacing)
-  const innerRight = innerLayeredOptions('RIGHT', t, spacing)
-  const layered = kind === 'layered-down' || kind === 'layered-right'
+  const { outer, inner } = splitLayoutKind(kind)
+  const unified = inner === 'unified'
+  const topLevel = childrenOf.get(undefined) ?? []
+  // Non-unified outer packs groups at default spacing so group↔group gaps ignore the slider.
+  // Unified is one pass over the whole hierarchy (groups stretch around leaves), so it keeps the multiplier.
+  const outerOpts = outerOptionsFor(
+    outer,
+    leafCount,
+    unified ? spacing : spacingForChildren(topLevel, spacing),
+  )
+  // Intermediate groups always pack expanded child groups; keep their gaps independent of the slider.
+  const innerGrid = gridOptions(t, DEFAULT_NODE_SPACING, false)
+  const leafInnerOpts = unified ? outerOpts : innerOptionsFor(inner, t, spacing)
 
   const build = (n: GNode): ElkNode => {
     const kids = childrenOf.get(n.id)
+    const fixed = prelaid.get(n.id)
+    if (fixed) return { id: n.id, width: fixed.width, height: fixed.height }
     if (n.kind === 'group' && !n.collapsed) {
-      const hasChildGroups = kids?.some((k) => k.kind === 'group') ?? false
-      // Parent containers alternate direction by depth (RIGHT at even depths, DOWN at odd) to avoid 1-column towers.
-      const innerOpts = hasChildGroups && (n.depth ?? 0) % 2 === 0 ? innerRight : innerDown
+      // Intermediate groups pack child groups in a 2D grid to avoid tall 1-column towers.
+      // Leaf groups contain only components / collapsed groups, so they take the spacing multiplier.
+      const groupOpts = unified ? outerOpts : isLeafGroup(n, childrenOf) ? leafInnerOpts : innerGrid
       return {
         id: n.id,
         layoutOptions: {
-          ...(layered ? opts : innerOpts),
+          ...groupOpts,
           'elk.padding': `[top=${tops.get(n.id) ?? CONTAINER_PADDING.top},left=${CONTAINER_PADDING.left},bottom=${CONTAINER_PADDING.bottom},right=${CONTAINER_PADDING.right}]`,
         },
         children: kids?.map(build) ?? [],
@@ -212,45 +476,48 @@ function buildElkGraph(
   }
 
   const root: ElkNode = {
-    id: '__root__',
-    layoutOptions: layered ? { ...opts, 'elk.hierarchyHandling': 'INCLUDE_CHILDREN' } : opts,
-    children: (childrenOf.get(undefined) ?? []).map(build),
+    id: ROOT_ID,
+    layoutOptions: unified ? { ...outerOpts, 'elk.hierarchyHandling': 'INCLUDE_CHILDREN' } : outerOpts,
+    children: topLevel.map(build),
     edges: [],
   }
-  const index = new Map<string, ElkNode>([[root.id, root]])
+  const containers = new Map<string, ElkNode>([[root.id, root]])
   const register = (n: ElkNode) => {
-    index.set(n.id, n)
+    if (n.edges) containers.set(n.id, n)
     n.children?.forEach(register)
   }
   root.children!.forEach(register)
 
-  const chain = (id: string): string[] => {
-    const out = [id]
-    for (let p = byId.get(id)?.parentId; p; p = byId.get(p)?.parentId) out.push(p)
-    out.push(root.id)
-    return out
-  }
-
-  // Layered layout handles edges across the hierarchy natively. For the other algorithms each
-  // edge goes in the lowest common ancestor, attached to the sibling subtrees holding its endpoints.
-  const seen = new Set<string>()
-  edges.forEach((e, i) => {
-    const sc = chain(e.source)
-    const tc = chain(e.target)
-    if (sc.includes(e.target) || tc.includes(e.source)) return
-    const lca = layered ? root.id : sc.find((id) => tc.includes(id))!
-    const s = layered ? e.source : sc[sc.indexOf(lca) - 1]
-    const t = layered ? e.target : tc[tc.indexOf(lca) - 1]
-    const key = `${lca}|${s}|${t}`
-    if (seen.has(key)) return
-    seen.add(key)
-    const edge: ElkExtendedEdge = { id: `e:${i}`, sources: [s], targets: [t] }
-    index.get(lca)!.edges!.push(edge)
-  })
-  if (kind === 'radial') {
-    root.edges = spanningTreeEdges(root.children ?? [], root.edges ?? [])
+  // Edges inside a pre-laid group have no container here; they were already used to lay it out.
+  for (const [id, list] of edgesByAncestor(nodes, edges, unified)) {
+    const container = containers.get(id)
+    if (!container) continue
+    container.edges = container.layoutOptions?.['elk.algorithm'] === 'radial'
+      ? spanningTreeEdges(container.children ?? [], list)
+      : list
   }
   return root
+}
+
+/** Lays out the full graph once, splicing pre-laid groups' members back in. */
+async function layoutPass(
+  nodes: GNode[],
+  edges: GEdge[],
+  kind: LayoutKind,
+  tops: Map<string, number>,
+  spacing: number,
+): Promise<ElkNode> {
+  const prelaid = await layoutSizeBlindGroups(nodes, edges, kind, tops, spacing)
+  const result = await elk.layout(buildElkGraph(nodes, edges, kind, tops, spacing, prelaid))
+  const splice = (n: ElkNode) => {
+    for (const c of n.children ?? []) {
+      const fixed = prelaid.get(c.id)
+      if (fixed) c.children = fixed.children
+      else splice(c)
+    }
+  }
+  splice(result)
+  return result
 }
 
 /** Extracts an outward-directed spanning forest from the highest-degree hubs; ELK's radial requires trees. */
@@ -312,18 +579,29 @@ export async function computeLayout(
   let used = kind
   let result: ElkNode
   try {
-    result = await elk.layout(buildElkGraph(nodes, edges, kind, new Map(), factor))
+    result = await layoutPass(nodes, edges, kind, new Map(), factor)
   } catch (err) {
     if (kind === 'layered-down') throw err
     console.warn(`Layout "${kind}" failed, falling back to layered.`, err)
     used = 'layered-down'
-    result = await elk.layout(buildElkGraph(nodes, edges, used, new Map(), factor))
+    result = await layoutPass(nodes, edges, used, new Map(), factor)
   }
   // Header height depends on the container widths chosen above, so only wrapped titles need another pass.
   const tops = wrappedHeaderTops(nodes, result)
-  if (tops.size) result = await elk.layout(buildElkGraph(nodes, edges, used, tops, factor))
+  if (tops.size) result = await layoutPass(nodes, edges, used, tops, factor)
   snapContainerChildren(result, tops)
-  if (used !== 'layered-down' && used !== 'layered-right') separateOverlaps(result.children ?? [], scaleSpacing(40, factor))
+  if (isSizeBlind(splitLayoutKind(used).outer)) {
+    const byId = new Map(nodes.map((n) => [n.id, n]))
+    const leafGap = scaleSpacing(40, factor)
+    const groupGap = scaleSpacing(40, DEFAULT_NODE_SPACING)
+    separateOverlaps(result.children ?? [], (a, b) => {
+      const aNode = byId.get(a.id)
+      const bNode = byId.get(b.id)
+      // Group↔group keep the default gap; any pair that includes a leaf uses the slider.
+      if (aNode && bNode && isExpandedGroup(aNode) && isExpandedGroup(bNode)) return groupGap
+      return leafGap
+    })
+  }
   for (const child of result.children ?? []) {
     child.x = snapToGrid(child.x ?? 0)
     child.y = snapToGrid(child.y ?? 0)
@@ -347,7 +625,7 @@ function snapContainerChildren(node: ElkNode, tops: Map<string, number>) {
   for (const child of node.children ?? []) {
     if (child.children?.length) snapContainerChildren(child, tops)
   }
-  if (!node.children?.length || node.id === '__root__') return
+  if (!node.children?.length || node.id === ROOT_ID) return
 
   const topPad = tops.get(node.id) ?? CONTAINER_PADDING.top
   for (const child of node.children) {
@@ -372,14 +650,16 @@ function snapContainerChildren(node: ElkNode, tops: Map<string, number>) {
   node.height = Math.max(node.height ?? 0, maxBottom + CONTAINER_PADDING.bottom)
 }
 
-/** Pushes overlapping top-level nodes apart; ELK's force, stress and radial ignore node sizes. */
-function separateOverlaps(nodes: ElkNode[], gap = 40) {
+/** Pushes overlapping sibling nodes apart; ELK's stress, radial and mrtree ignore node sizes. */
+function separateOverlaps(nodes: ElkNode[], gap: number | ((a: ElkNode, b: ElkNode) => number) = 40) {
+  const gapBetween = typeof gap === 'function' ? gap : () => gap
   for (let pass = 0; pass < 300; pass++) {
     let moved = false
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
         const a = nodes[i]
         const b = nodes[j]
+        const pairGap = gapBetween(a, b)
         const ax = a.x ?? 0
         const ay = a.y ?? 0
         const bx = b.x ?? 0
@@ -388,13 +668,13 @@ function separateOverlaps(nodes: ElkNode[], gap = 40) {
         const ah = a.height ?? 0
         const bw = b.width ?? 0
         const bh = b.height ?? 0
-        const overlapX = Math.min(ax + aw, bx + bw) - Math.max(ax, bx) + gap
-        const overlapY = Math.min(ay + ah, by + bh) - Math.max(ay, by) + gap
+        const overlapX = Math.min(ax + aw, bx + bw) - Math.max(ax, bx) + pairGap
+        const overlapY = Math.min(ay + ah, by + bh) - Math.max(ay, by) + pairGap
         if (overlapX <= 0 || overlapY <= 0) continue
         moved = true
         // Normalize overlap by combined size+gap so wide cards aren't biased to stack vertically.
-        const normX = overlapX / ((aw + bw) / 2 + gap || 1)
-        const normY = overlapY / ((ah + bh) / 2 + gap || 1)
+        const normX = overlapX / ((aw + bw) / 2 + pairGap || 1)
+        const normY = overlapY / ((ah + bh) / 2 + pairGap || 1)
         if (normX < normY) {
           const dir = ax + aw / 2 <= bx + bw / 2 ? 1 : -1
           a.x = ax - (dir * overlapX) / 2

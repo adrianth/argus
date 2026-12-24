@@ -24,6 +24,20 @@ export function computeToolbarFit(availableWidth: number, metrics: ToolbarMetric
   return availableWidth >= Math.ceil(requiredWidth) ? 'full' : 'compact'
 }
 
+/**
+ * Horizontal offset (≤ 0) that pulls a left-aligned popover back inside the viewport when its right
+ * edge would overflow, without pushing its left edge past `margin`.
+ */
+export function popoverOverflowShift(
+  rect: { left: number; right: number },
+  viewportWidth: number,
+  margin = 8,
+): number {
+  const overflow = rect.right - (viewportWidth - margin)
+  if (overflow <= 0) return 0
+  return -Math.max(0, Math.min(overflow, rect.left - margin))
+}
+
 /** Returns the toolbar's inner content width available to flex items. */
 export function getToolbarAvailableWidth(toolbar: HTMLElement): number {
   const style = getComputedStyle(toolbar)

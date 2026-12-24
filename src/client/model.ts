@@ -52,13 +52,44 @@ export type Confidence = 'verified' | 'documented' | 'inferred' | 'unknown'
 /** Where the entity is in its life: planned, in service, being phased out, or gone. */
 export type Lifecycle = 'proposed' | 'current' | 'deprecated' | 'historical'
 
-export type LayoutKind = 'layered-down' | 'layered-right' | 'force' | 'stress' | 'radial' | 'mrtree'
+export const OUTER_LAYOUT_IDS = ['stress', 'grid', 'layered-down', 'layered-right', 'mrtree', 'radial'] as const
+export type OuterLayout = (typeof OUTER_LAYOUT_IDS)[number]
+export type LayeredLayout = 'layered-down' | 'layered-right'
+/** `unified` is a single layered pass across the whole hierarchy, so only layered outers offer it. */
+export type InnerLayout = OuterLayout | 'unified'
+
+/** `outer+inner`, or a bare layered outer meaning its unified inner. */
+export type LayoutKind = `${OuterLayout}+${OuterLayout}` | LayeredLayout
+
+export function isLayeredLayout(layout: string): layout is LayeredLayout {
+  return layout === 'layered-down' || layout === 'layered-right'
+}
 
 export const LIFECYCLES: readonly Lifecycle[] = ['proposed', 'current', 'deprecated', 'historical']
 export const INTERACTIONS: readonly Interaction[] = ['sync', 'async']
 export const STYLES: readonly Style[] = ['request-response', 'event', 'command', 'batch', 'stream']
 export const CONFIDENCES: readonly Confidence[] = ['verified', 'documented', 'inferred', 'unknown']
-export const LAYOUT_KINDS: readonly LayoutKind[] = ['stress', 'mrtree', 'layered-down', 'layered-right', 'force', 'radial']
+export const LAYOUT_KINDS: readonly LayoutKind[] = OUTER_LAYOUT_IDS.flatMap((outer): LayoutKind[] => [
+  ...(isLayeredLayout(outer) ? [outer] : []),
+  ...OUTER_LAYOUT_IDS.map((inner): LayoutKind => `${outer}+${inner}`),
+])
+
+const LAYOUT_ALIASES: Readonly<Record<string, LayoutKind>> = {
+  stress: 'stress+layered-down',
+  grid: 'grid+layered-down',
+  mrtree: 'mrtree+mrtree',
+  radial: 'radial+layered-down',
+  force: 'stress+layered-down',
+}
+
+/**
+ * Normalizes a layout string (canonical `LayoutKind`, bare shorthand such as `stress` or `radial`,
+ * or legacy `force`) to a canonical `LayoutKind`, or `undefined` if unknown.
+ */
+export function normalizeLayoutKind(value: string): LayoutKind | undefined {
+  if ((LAYOUT_KINDS as readonly string[]).includes(value)) return value as LayoutKind
+  return LAYOUT_ALIASES[value]
+}
 
 export interface Connection extends Described {
   from?: string

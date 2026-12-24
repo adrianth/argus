@@ -58,7 +58,7 @@ Recommended section order: `schemaVersion`, `document`, `components`, `perspecti
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `layout` | `string` | No | Initial layout algorithm (`stress`, `mrtree`, `layered-down`, `layered-right`, `force`, `radial`). |
+| `layout` | `string` | No | Initial layout algorithm (`outer+inner` from `stress`, `grid`, `layered-down`, `layered-right`, `mrtree`, `radial`, or unified `layered-down`/`layered-right`; see [Layout](#layout)). |
 | `perspective` | `string` | No | Defined perspective ID to open initially. Overrides `perspectives[*].default: true` and `flows[*].perspectives[0]`. |
 | `flow` | `string` | No | Defined flow ID to activate initially (without selecting step 0). |
 | `focus` | `string[]` | No | Component and/or group IDs to frame in the viewport on initial load. Must belong to and be visible in the initial perspective (and part of the default flow if `defaults.flow` is set). |
@@ -229,7 +229,7 @@ Recognized values with dedicated icons (any other string is accepted and rendere
 
 ### Layout
 
-`stress` | `mrtree` | `layered-down` | `layered-right` | `force` | `radial`
+`outer+inner` with `outer` and `inner` each one of `stress` | `grid` | `layered-down` | `layered-right` | `mrtree` | `radial` (e.g. `stress+grid`, `grid+radial`), or bare `layered-down` | `layered-right` for a unified layered layout. The inner algorithm applies to groups containing only components; groups with child groups use `grid`. (Bare `stress`/`grid`/`radial` → `<name>+layered-down`, bare `mrtree` → `mrtree+mrtree`, legacy `force` → `stress+layered-down`)
 
 ---
 

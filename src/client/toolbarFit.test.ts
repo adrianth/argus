@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { computeToolbarFit, type ToolbarMetrics } from './toolbarFit'
+import { computeToolbarFit, popoverOverflowShift, type ToolbarMetrics } from './toolbarFit'
+
+describe('popoverOverflowShift', () => {
+  it('keeps a popover that fits in place', () => {
+    expect(popoverOverflowShift({ left: 100, right: 400 }, 1200)).toBe(0)
+  })
+
+  it('shifts an overflowing popover left until its right edge clears the margin', () => {
+    expect(popoverOverflowShift({ left: 255, right: 575 }, 390)).toBe(-193)
+  })
+
+  it('never pushes the left edge past the margin when the popover is wider than the viewport', () => {
+    expect(popoverOverflowShift({ left: 100, right: 600 }, 390)).toBe(-92)
+  })
+})
 
 const SAMPLE_METRICS: ToolbarMetrics = {
   brandWidth: 96,

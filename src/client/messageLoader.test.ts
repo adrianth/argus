@@ -66,7 +66,7 @@ describe('parseYamlMessage', () => {
     ).toEqual({
       fileName: 'message.yaml',
       yaml: 'name: x',
-      defaults: { layout: 'force' },
+      defaults: { layout: 'stress+layered-down' },
     })
   })
 
@@ -106,7 +106,7 @@ describe('parseYamlMessage', () => {
         parseYamlMessage({
           type: YAML_MESSAGE_TYPE,
           yaml: 'name: x',
-          defaults: { layout: 'grid', perspective: 'runtime' },
+          defaults: { layout: 'spiral', perspective: 'runtime' },
         }),
       ).toEqual({
         fileName: 'message.yaml',
@@ -114,7 +114,7 @@ describe('parseYamlMessage', () => {
         defaults: { perspective: 'runtime' },
       })
       expect(warn).toHaveBeenCalledTimes(1)
-      expect(warn.mock.calls[0][0]).toContain('unknown defaults.layout "grid"')
+      expect(warn.mock.calls[0][0]).toContain('unknown defaults.layout "spiral"')
     } finally {
       warn.mockRestore()
     }
@@ -160,7 +160,7 @@ flows:
 
   it('uses document.defaults when no overrides are given', () => {
     expect(resolveLoadDefaults(sampleArch)).toEqual({
-      layout: 'stress',
+      layout: 'stress+layered-down',
       perspectiveId: 'logical',
       flowId: 'signup',
       diagnostics: [],
@@ -176,14 +176,14 @@ flows:
     })
 
     expect(resolveLoadDefaults(sampleArch, { perspective: 'runtime' })).toEqual({
-      layout: 'stress',
+      layout: 'stress+layered-down',
       perspectiveId: 'runtime',
       flowId: 'signup',
       diagnostics: [],
     })
 
     expect(resolveLoadDefaults(sampleArch, { flow: 'checkout' })).toEqual({
-      layout: 'stress',
+      layout: 'stress+layered-down',
       perspectiveId: 'logical',
       flowId: 'checkout',
       diagnostics: [],
@@ -191,12 +191,12 @@ flows:
 
     expect(
       resolveLoadDefaults(sampleArch, {
-        layout: 'radial',
+        layout: 'radial+grid',
         perspective: 'runtime',
         flow: 'checkout',
       }),
     ).toEqual({
-      layout: 'radial',
+      layout: 'radial+grid',
       perspectiveId: 'runtime',
       flowId: 'checkout',
       diagnostics: [],
@@ -230,7 +230,7 @@ components:
       perspective: 'missing-perspective',
       flow: 'missing-flow',
     })
-    expect(resolved.layout).toBe('stress')
+    expect(resolved.layout).toBe('stress+layered-down')
     expect(resolved.perspectiveId).toBe('logical')
     expect(resolved.flowId).toBe('signup')
     expect(resolved.diagnostics).toHaveLength(2)
@@ -241,8 +241,8 @@ components:
   })
 
   it('handles null architecture without crashing or emitting unknown-ID warnings', () => {
-    expect(resolveLoadDefaults(null, { layout: 'force', perspective: 'runtime', flow: 'checkout' })).toEqual({
-      layout: 'force',
+    expect(resolveLoadDefaults(null, { layout: 'grid+grid', perspective: 'runtime', flow: 'checkout' })).toEqual({
+      layout: 'grid+grid',
       perspectiveId: undefined,
       flowId: '',
       diagnostics: [],

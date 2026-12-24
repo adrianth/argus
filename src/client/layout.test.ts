@@ -7,11 +7,16 @@ import {
   LAYOUTS,
   MAX_NODE_SPACING,
   MIN_NODE_SPACING,
+  OUTER_LAYOUTS,
   clampNodeSpacing,
   computeLayout,
   containerTopPadding,
+  formatLayoutLabel,
+  layoutForOuterInner,
   snapToGrid,
+  splitLayoutKind,
 } from './layout'
+import { OUTER_LAYOUT_IDS } from './model'
 
 function sampleGraph(): { nodes: GNode[]; edges: GEdge[] } {
   const nodes: GNode[] = [
@@ -97,7 +102,7 @@ describe('computeLayout grid alignment', () => {
       { id: 'e2', source: 'b', target: 'c', connectionIds: ['c2'] },
       { id: 'e3', source: 'c', target: 'a', connectionIds: ['c3'] },
     ]
-    const boxes = await computeLayout(nodes, edges, 'radial')
+    const boxes = await computeLayout(nodes, edges, 'radial+grid')
     expect(warn).not.toHaveBeenCalled()
     expect(boxes.size).toBe(4)
     warn.mockRestore()
@@ -114,7 +119,7 @@ describe('computeLayout grid alignment', () => {
       target: `n${i + 1}`,
       connectionIds: [`c${i}`],
     }))
-    const boxes = await computeLayout(nodes, edges, 'radial')
+    const boxes = await computeLayout(nodes, edges, 'radial+grid')
     const xs = new Set(nodes.map((n) => boxes.get(n.id)!.x))
     expect(xs.size).toBeGreaterThan(2)
     for (let i = 0; i < nodes.length; i++) {
@@ -173,7 +178,7 @@ describe('computeLayout grid alignment', () => {
       { id: 'e3', source: 'queue', target: 'worker-b', connectionIds: ['c3'] },
     ]
 
-    const tree = await computeLayout(nodes, edges, 'mrtree')
+    const tree = await computeLayout(nodes, edges, 'mrtree+grid')
     const queueTree = tree.get('queue')!
     const aTree = tree.get('worker-a')!
     const bTree = tree.get('worker-b')!
@@ -182,7 +187,7 @@ describe('computeLayout grid alignment', () => {
     expect(treeGapY).toBeGreaterThanOrEqual(90)
     expect(treeGapX).toBeGreaterThanOrEqual(90)
 
-    const rad = await computeLayout(nodes, edges, 'radial')
+    const rad = await computeLayout(nodes, edges, 'radial+grid')
     const queueRad = rad.get('queue')!
     const aRad = rad.get('worker-a')!
     const dist = Math.hypot(aRad.x - queueRad.x, aRad.y - queueRad.y)
@@ -197,7 +202,7 @@ describe('computeLayout grid alignment', () => {
     expect(clampNodeSpacing(1.26)).toBe(1.3)
   })
 
-  it('scales distances between nodes and layers with the spacing multiplier while keeping group padding fixed', async () => {
+  it('scales distances between leaf nodes with the spacing multiplier while keeping group padding fixed', async () => {
     const nodes: GNode[] = [
       { id: 'group', kind: 'group', label: 'Services', memberCount: 3, depth: 0 },
       { id: 'api', kind: 'component', parentId: 'group' },
@@ -242,5 +247,169 @@ describe('computeLayout grid alignment', () => {
     expect(rightPad).toBeLessThan(CONTAINER_PADDING.right + GRID_SIZE)
     expect(bottomPad).toBeGreaterThanOrEqual(CONTAINER_PADDING.bottom)
     expect(bottomPad).toBeLessThan(CONTAINER_PADDING.bottom + GRID_SIZE)
+  })
+
+  it('keeps group↔group distance fixed while scaling leaf gaps inside groups', async () => {
+    const nodes: GNode[] = [
+      { id: 'g1', kind: 'group', label: 'Frontend', memberCount: 2, depth: 0 },
+      { id: 'g2', kind: 'group', label: 'Backend', memberCount: 2, depth: 0 },
+      { id: 'web', kind: 'component', parentId: 'g1' },
+      { id: 'app', kind: 'component', parentId: 'g1' },
+      { id: 'api', kind: 'component', parentId: 'g2' },
+      { id: 'db', kind: 'component', parentId: 'g2' },
+    ]
+    const edges: GEdge[] = [
+      { id: 'e1', source: 'web', target: 'app', connectionIds: ['c1'] },
+      { id: 'e2', source: 'api', target: 'db', connectionIds: ['c2'] },
+      { id: 'e3', source: 'app', target: 'api', connectionIds: ['c3'] },
+    ]
+
+    const compact = await computeLayout(nodes, edges, 'layered-down+grid', 0.5)
+    const normal = await computeLayout(nodes, edges, 'layered-down+grid', 1)
+    const wide = await computeLayout(nodes, edges, 'layered-down+grid', 2)
+
+    const groupGapY = (boxes: Map<string, { x: number; y: number; width: number; height: number }>) => {
+      const a = boxes.get('g1')!
+      const b = boxes.get('g2')!
+      const top = a.y <= b.y ? a : b
+      const bottom = a.y <= b.y ? b : a
+      return bottom.y - (top.y + top.height)
+    }
+    const leafGapY = (
+      boxes: Map<string, { x: number; y: number; width: number; height: number }>,
+      upper: string,
+      lower: string,
+    ) => {
+      const a = boxes.get(upper)!
+      const b = boxes.get(lower)!
+      return b.y - (a.y + a.height)
+    }
+
+    // Snap-to-grid can shift the gap by a mark when group sizes change; it must not track the multiplier.
+    expect(Math.abs(groupGapY(compact) - groupGapY(normal))).toBeLessThan(GRID_SIZE)
+    expect(Math.abs(groupGapY(wide) - groupGapY(normal))).toBeLessThan(GRID_SIZE)
+    expect(groupGapY(wide) / groupGapY(normal)).toBeLessThan(1.2)
+    expect(groupGapY(compact) / groupGapY(normal)).toBeGreaterThan(0.8)
+
+    expect(leafGapY(compact, 'web', 'app')).toBeLessThan(leafGapY(normal, 'web', 'app'))
+    expect(leafGapY(wide, 'web', 'app')).toBeGreaterThan(leafGapY(normal, 'web', 'app'))
+    expect(leafGapY(wide, 'web', 'app') / leafGapY(normal, 'web', 'app')).toBeGreaterThan(1.5)
+    expect(leafGapY(compact, 'api', 'db')).toBeLessThan(leafGapY(normal, 'api', 'db'))
+    expect(leafGapY(wide, 'api', 'db')).toBeGreaterThan(leafGapY(normal, 'api', 'db'))
+  })
+
+  it('keeps nested group↔group packing fixed while scaling leaf gaps in leaf groups', async () => {
+    const nodes: GNode[] = [
+      { id: 'outer', kind: 'group', label: 'Platform', memberCount: 4, depth: 0 },
+      { id: 'g1', kind: 'group', label: 'Zone A', parentId: 'outer', memberCount: 2, depth: 1 },
+      { id: 'g2', kind: 'group', label: 'Zone B', parentId: 'outer', memberCount: 2, depth: 1 },
+      { id: 'a1', kind: 'component', parentId: 'g1' },
+      { id: 'a2', kind: 'component', parentId: 'g1' },
+      { id: 'b1', kind: 'component', parentId: 'g2' },
+      { id: 'b2', kind: 'component', parentId: 'g2' },
+    ]
+    const edges: GEdge[] = [
+      { id: 'e1', source: 'a1', target: 'a2', connectionIds: ['c1'] },
+      { id: 'e2', source: 'b1', target: 'b2', connectionIds: ['c2'] },
+    ]
+
+    const compact = await computeLayout(nodes, edges, 'grid+layered-down', 0.5)
+    const normal = await computeLayout(nodes, edges, 'grid+layered-down', 1)
+    const wide = await computeLayout(nodes, edges, 'grid+layered-down', 2)
+
+    const nestedGroupGap = (boxes: Map<string, { x: number; y: number; width: number; height: number }>) => {
+      const a = boxes.get('g1')!
+      const b = boxes.get('g2')!
+      const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
+      if (overlapY > 0) {
+        return Math.max(a.x, b.x) - (Math.min(a.x, b.x) + Math.min(a.width, b.width))
+      }
+      return Math.max(a.y, b.y) - (Math.min(a.y, b.y) + Math.min(a.height, b.height))
+    }
+
+    expect(Math.abs(nestedGroupGap(compact) - nestedGroupGap(normal))).toBeLessThan(GRID_SIZE)
+    expect(Math.abs(nestedGroupGap(wide) - nestedGroupGap(normal))).toBeLessThan(GRID_SIZE)
+    expect(nestedGroupGap(wide) / nestedGroupGap(normal)).toBeLessThan(1.2)
+
+    const leafGap = (boxes: Map<string, { x: number; y: number; width: number; height: number }>) => {
+      const a = boxes.get('a1')!
+      const b = boxes.get('a2')!
+      return b.y - (a.y + a.height)
+    }
+    expect(leafGap(compact)).toBeLessThan(leafGap(normal))
+    expect(leafGap(wide)).toBeGreaterThan(leafGap(normal))
+    expect(leafGap(wide) / leafGap(normal)).toBeGreaterThan(1.5)
+  })
+
+  it('packs disconnected components in a 2D grid inside groups for stress+grid and layered-down+grid', async () => {
+    const nodes: GNode[] = [
+      { id: 'grp', kind: 'group', label: 'Services', memberCount: 6, depth: 0 },
+      ...Array.from({ length: 6 }, (_, i) => ({ id: `c${i}`, kind: 'component' as const, parentId: 'grp' })),
+    ]
+    for (const kind of ['stress+grid', 'layered-down+grid', 'grid+grid'] as const) {
+      const boxes = await computeLayout(nodes, [], kind)
+      const xs = new Set(Array.from({ length: 6 }, (_, i) => boxes.get(`c${i}`)!.x))
+      const ys = new Set(Array.from({ length: 6 }, (_, i) => boxes.get(`c${i}`)!.y))
+      expect(xs.size).toBeGreaterThan(1)
+      expect(ys.size).toBeGreaterThan(1)
+    }
+  })
+
+  it('splits, combines, and formats outer+inner layout kinds accurately', () => {
+    expect(splitLayoutKind('stress+grid')).toEqual({ outer: 'stress', inner: 'grid' })
+    expect(splitLayoutKind('layered-down')).toEqual({ outer: 'layered-down', inner: 'unified' })
+    expect(splitLayoutKind('layered-down+grid')).toEqual({ outer: 'layered-down', inner: 'grid' })
+    expect(splitLayoutKind('radial+stress')).toEqual({ outer: 'radial', inner: 'stress' })
+
+    expect(layoutForOuterInner('stress', 'layered-right')).toBe('stress+layered-right')
+    expect(layoutForOuterInner('grid', 'radial')).toBe('grid+radial')
+    expect(layoutForOuterInner('layered-down', 'layered-right')).toBe('layered-down+layered-right')
+    expect(layoutForOuterInner('layered-right', 'unified')).toBe('layered-right')
+    expect(layoutForOuterInner('radial', 'unified')).toBe('radial+grid')
+
+    expect(formatLayoutLabel('stress+grid')).toBe('Stress · Grid')
+    expect(formatLayoutLabel('layered-down')).toBe('Layered ↓')
+    expect(formatLayoutLabel('layered-down+grid')).toBe('Layered ↓ · Grid')
+    expect(formatLayoutLabel('grid+grid')).toBe('Grid · Grid')
+    expect(formatLayoutLabel('radial+mrtree')).toBe('Radial · Mr. Tree')
+  })
+
+  it('offers every inner layout for every outer, plus unified for layered outers only', () => {
+    expect(OUTER_LAYOUTS.map((o) => o.id)).toEqual(OUTER_LAYOUT_IDS)
+    for (const outer of OUTER_LAYOUTS) {
+      const unified = outer.id === 'layered-down' || outer.id === 'layered-right'
+      expect(outer.inners.map((i) => i.id)).toEqual([...(unified ? ['unified'] : []), ...OUTER_LAYOUT_IDS])
+      expect(outer.description).not.toBe('')
+      for (const inner of outer.inners) expect(inner.description).not.toBe('')
+    }
+    expect(LAYOUTS).toHaveLength(38)
+  })
+
+  it('keeps members of stress, radial, and mrtree inner groups from overlapping', async () => {
+    const nodes: GNode[] = [
+      { id: 'grp', kind: 'group', label: 'Services', memberCount: 6, depth: 0 },
+      ...Array.from({ length: 6 }, (_, i) => ({ id: `c${i}`, kind: 'component' as const, parentId: 'grp' })),
+      { id: 'other', kind: 'group', label: 'Other', memberCount: 2, depth: 0 },
+      { id: 'd0', kind: 'component', parentId: 'other' },
+      { id: 'd1', kind: 'component', parentId: 'other' },
+    ]
+    const edges: GEdge[] = [
+      ...Array.from({ length: 5 }, (_, i) => ({ id: `e${i}`, source: 'c0', target: `c${i + 1}`, connectionIds: [`x${i}`] })),
+      { id: 'cycle', source: 'c5', target: 'c1', connectionIds: ['y'] },
+      { id: 'cross', source: 'c3', target: 'd0', connectionIds: ['z'] },
+    ]
+    for (const kind of ['grid+stress', 'layered-down+radial', 'stress+mrtree', 'radial+radial'] as const) {
+      const boxes = await computeLayout(nodes, edges, kind)
+      for (const ids of [nodes.filter((n) => n.parentId === 'grp'), nodes.filter((n) => !n.parentId)]) {
+        for (let i = 0; i < ids.length; i++) {
+          for (let j = i + 1; j < ids.length; j++) {
+            const a = boxes.get(ids[i].id)!
+            const b = boxes.get(ids[j].id)!
+            const overlaps = a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+            expect(overlaps, `${kind}: ${ids[i].id} overlaps ${ids[j].id}`).toBe(false)
+          }
+        }
+      }
+    }
   })
 })

@@ -52,7 +52,7 @@ document:
   description: ... # optional; single paragraph description of the solution
   lastReviewed: "YYYY-MM-DD"
   defaults: # optional; initial viewer defaults when loading the diagram
-    layout: stress | mrtree | layered-down | layered-right | force | radial
+    layout: <outer>+<inner> | layered-down | layered-right # outer/inner: stress | grid | layered-down | layered-right | mrtree | radial
     perspective: <perspective id>
     flow: <flow id>
     focus: [<component or group id>]

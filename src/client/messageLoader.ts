@@ -2,6 +2,7 @@ import {
   LAYOUT_KINDS,
   TOOLBAR_ITEM_KEYS,
   defaultPerspectiveId,
+  normalizeLayoutKind,
   type Architecture,
   type Diagnostic,
   type LayoutKind,
@@ -20,8 +21,6 @@ export const CONFIGURE_MESSAGE_TYPE = 'argus:configure'
 export const READY_MESSAGE_TYPE = 'argus:ready'
 
 const DEFAULT_FILE_NAME = 'message.yaml'
-
-const LAYOUT_KIND_SET = new Set<string>(LAYOUT_KINDS)
 
 export { TOOLBAR_ITEM_KEYS, type ToolbarItemKey }
 
@@ -109,8 +108,9 @@ function parseLoadYamlDefaults(raw: unknown): LoadYamlDefaults | undefined {
   if (typeof record.layout === 'string') {
     const layout = record.layout.trim()
     if (layout) {
-      if (LAYOUT_KIND_SET.has(layout)) {
-        defaults.layout = layout as LayoutKind
+      const normalized = normalizeLayoutKind(layout)
+      if (normalized) {
+        defaults.layout = normalized
       } else {
         console.warn(
           `argus:load-yaml: unknown defaults.layout "${layout}" (expected one of: ${LAYOUT_KINDS.join(', ')}); ignored.`,

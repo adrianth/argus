@@ -4,11 +4,15 @@ export type Selection = { type: 'entity'; id: string } | { type: 'bundle'; edgeI
 
 export interface Actions {
   toggleContainer: (id: string) => void
+  collapseAllGroups: () => void
+  expandAllGroups: () => void
   selectEdge: (edgeId: string, connectionIds: string[], source: string, target: string, stepNumber?: number) => void
 }
 
 export const ActionsContext = createContext<Actions>({
   toggleContainer: () => {},
+  collapseAllGroups: () => {},
+  expandAllGroups: () => {},
   selectEdge: () => {},
 })
 

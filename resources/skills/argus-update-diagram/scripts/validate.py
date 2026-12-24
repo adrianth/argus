@@ -20,7 +20,13 @@ INTERACTIONS = {"sync", "async"}
 STYLES = {"request-response", "event", "command", "batch", "stream"}
 CONFIDENCES = {"verified", "documented", "inferred", "unknown"}
 LIFECYCLES = {"proposed", "current", "deprecated", "historical"}
-LAYOUT_KINDS = {"stress", "mrtree", "layered-down", "layered-right", "force", "radial"}
+LAYOUT_ALGORITHMS = ("stress", "grid", "layered-down", "layered-right", "mrtree", "radial")
+LAYOUT_KINDS = {
+    *(f"{outer}+{inner}" for outer in LAYOUT_ALGORITHMS for inner in LAYOUT_ALGORITHMS),
+    # Unified layered layouts, bare shorthands, and legacy aliases normalized by Argus
+    *LAYOUT_ALGORITHMS,
+    "force",
+}
 LEGACY_CONNECTION_TYPES = {"synchronous", "asynchronous", "event", "batch"}
 RETIRED_CONNECTION_TYPES = {"publish-subscribe", "database-access"}
 DOCUMENT_DEFAULTS_KEYS = {"layout", "perspective", "flow", "focus", "toolbar"}

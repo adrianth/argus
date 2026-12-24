@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { parseArchitecture } from './parse'
-import { filterByFlow, projectGraph, resolveFocusNodeIds, resolveNavigationTarget } from './graph'
+import {
+  collapsibleGroupIds,
+  filterByFlow,
+  projectGraph,
+  resolveFocusNodeIds,
+  resolveNavigationTarget,
+} from './graph'
 
 const arch = parseArchitecture(`schemaVersion: "1.0"
 document: {id: d, name: D}
@@ -30,6 +36,12 @@ flows:
 
 const edgeBetween = (g: ReturnType<typeof projectGraph>, s: string, t: string) =>
   g.edges.find((e) => e.source === s && e.target === t)
+
+describe('collapsibleGroupIds', () => {
+  it('returns groups that have members or child groups in the active perspective', () => {
+    expect(collapsibleGroupIds(arch).sort()).toEqual(['c1', 'c2'])
+  })
+})
 
 describe('projectGraph', () => {
   it('shows members and all connections when nothing is collapsed', () => {

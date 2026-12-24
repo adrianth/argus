@@ -2,8 +2,17 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ReactFlowProvider } from '@xyflow/react'
 import { parseArchitecture, type ParseResult } from './parse'
 import { defaultPerspectiveId, displayName, type Architecture, type Diagnostic, type Flow } from './model'
-import { filterByFlow, resolveFocusNodeIds, resolveNavigationTarget } from './graph'
-import { LAYOUTS, type LayoutKind } from './layout'
+import { collapsibleGroupIds, filterByFlow, resolveFocusNodeIds, resolveNavigationTarget } from './graph'
+import {
+  INNER_LAYOUT_HINT,
+  OUTER_LAYOUTS,
+  OUTER_LAYOUT_HINT,
+  formatLayoutLabel,
+  layoutForOuterInner,
+  outerLayoutOption,
+  splitLayoutKind,
+  type LayoutKind,
+} from './layout'
 import {
   activeLayoutPreferences,
   applyLoadedLayoutPreferences,
@@ -64,6 +73,7 @@ import {
   computeToolbarFit,
   getToolbarAvailableWidth,
   measureToolbarMetrics,
+  popoverOverflowShift,
   type ToolbarFit,
   type ToolbarMetrics,
 } from './toolbarFit'
@@ -133,7 +143,13 @@ export default function App() {
   )
   const [layoutPrefs, setLayoutPrefs] = useState<LayoutPreferenceState>(() =>
     createInitialLayoutPreferenceState(
-      embedded ? { layout: embedded.view.layout, isFlow: !!embeddedFlow } : null,
+      embedded
+        ? {
+            layout: embedded.view.layout,
+            isFlow: !!embeddedFlow,
+            documentId: embeddedArch?.document?.id,
+          }
+        : null,
     ),
   )
   const [perspectiveId, setPerspectiveId] = useState<string | undefined>(() => (embedded ? embeddedPerspectiveId : undefined))
@@ -150,6 +166,7 @@ export default function App() {
   const [dragging, setDragging] = useState(false)
   const [promptCopied, setPromptCopied] = useState(false)
   const [downloadOpen, setDownloadOpen] = useState(false)
+  const [layoutOpen, setLayoutOpen] = useState(false)
   const [urlLoading, setUrlLoading] = useState(false)
   const [urlError, setUrlError] = useState<string | null>(null)
   const [documentKey, setDocumentKey] = useState(0)
@@ -162,6 +179,8 @@ export default function App() {
   const fileInput = useRef<HTMLInputElement>(null)
   const pasteSink = useRef<HTMLDivElement>(null)
   const downloadMenuRef = useRef<HTMLDivElement>(null)
+  const layoutMenuRef = useRef<HTMLDivElement>(null)
+  const layoutPanelRef = useRef<HTMLDivElement>(null)
   const manualLoadRef = useRef(false)
   const commandHistoryRef = useRef<CommandHistory>(createHistory())
   const diagramHistoryRef = useRef<DiagramHistoryHandle | null>(null)
@@ -198,9 +217,10 @@ export default function App() {
   const showToolbar = effectiveUiConfig.toolbarVisible
   const allowDropAndPaste = !embedded && showToolbar && (toolbarVisibility.open || toolbarVisibility.paste)
   const isDownloadOpen = downloadOpen && showToolbar && toolbarVisibility.download
+  const isLayoutOpen = layoutOpen && showToolbar && toolbarVisibility.layout && !!arch
   const toolbarAutoHide = showToolbar && resolveToolbarAutoHide(effectiveUiConfig)
   const toolbarInLayout = showToolbar && !toolbarAutoHide
-  const toolbarRevealed = !toolbarAutoHide || toolbarHovered || toolbarControlFocused || isDownloadOpen
+  const toolbarRevealed = !toolbarAutoHide || toolbarHovered || toolbarControlFocused || isDownloadOpen || isLayoutOpen
 
   const perspectives = useMemo(() => Object.values(arch?.perspectives ?? {}), [arch])
   const effectivePerspectiveId = useMemo(() => {
@@ -219,9 +239,14 @@ export default function App() {
   const layout = activeFlow ? flowLayout : regularLayout
 
   const changeLayout = (kind: LayoutKind) => {
+    if (kind === layout) {
+      diagramHistoryRef.current?.rerunLayout()
+      return
+    }
     const isEmbed = embedRef.current
+    const documentId = arch?.document?.id
     setLayoutPrefs((prev) =>
-      updateLayoutPreference(prev, { embed: isEmbed, isFlow: !!activeFlow, layout: kind }),
+      updateLayoutPreference(prev, { embed: isEmbed, isFlow: !!activeFlow, layout: kind, documentId }),
     )
   }
 
@@ -245,11 +270,13 @@ export default function App() {
     setFlowId(init.flowId)
     setStepIndex(0)
     const isEmbed = embedRef.current
+    const documentId = parsed.architecture?.document?.id
     setLayoutPrefs((prev) =>
       applyLoadedLayoutPreferences(prev, {
         embed: isEmbed,
         isFlow: !!init.flowId,
         layout: init.layout,
+        documentId,
       }),
     )
     setFocus(
@@ -408,6 +435,11 @@ export default function App() {
           if (!next.delete(id)) next.add(id)
           return next
         }),
+      collapseAllGroups: () => {
+        if (!viewArch) return
+        setCollapsed(new Set(collapsibleGroupIds(viewArch, effectivePerspectiveId)))
+      },
+      expandAllGroups: () => setCollapsed(new Set()),
       selectEdge: (edgeId, connectionIds, source, target, stepNumber) => {
         if (stepNumber !== undefined && activeFlow) {
           const index = stepNumber - 1
@@ -427,7 +459,7 @@ export default function App() {
         setFocus((f) => ({ ids: [source, target], nonce: (f?.nonce ?? 0) + 1, onlyIfHidden: true }))
       },
     }),
-    [select, activeFlow],
+    [select, activeFlow, viewArch, effectivePerspectiveId],
   )
 
   // Selects an entity from anywhere in the UI, revealing it if it is hidden in a collapsed group.
@@ -606,9 +638,8 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [themeMode, setThemeMode])
 
-  // Plain `s` toggles sidebar visibility when a selection or active flow is present.
+  // Plain `s` toggles the hide-sidebar preference (works with or without a selection/flow).
   useEffect(() => {
-    if (!selection && !activeFlow) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       if (!isSidebarToggleShortcut(e)) return
@@ -620,7 +651,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selection, activeFlow])
+  }, [])
 
   const canBack = history.index > 0
   const canForward = history.index < history.items.length - 1
@@ -883,7 +914,38 @@ export default function App() {
       document.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [downloadOpen])
+  }, [isDownloadOpen])
+
+  useEffect(() => {
+    if (!isLayoutOpen) return
+    const onPointerDown = (e: PointerEvent) => {
+      if (layoutMenuRef.current && !layoutMenuRef.current.contains(e.target as Node)) {
+        setLayoutOpen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLayoutOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [isLayoutOpen])
+
+  useLayoutEffect(() => {
+    const panel = layoutPanelRef.current
+    if (!isLayoutOpen || !panel) return
+    const fit = () => {
+      panel.style.translate = ''
+      const shift = popoverOverflowShift(panel.getBoundingClientRect(), document.documentElement.clientWidth)
+      if (shift) panel.style.translate = `${shift}px 0`
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [isLayoutOpen, layout])
 
   const title = arch?.document?.name ?? loaded?.fileName ?? 'Argus'
 
@@ -1070,18 +1132,71 @@ export default function App() {
                 {toolbarVisibility.search && (
                   <Search arch={arch} onPick={(id) => navigate(id, { zoomToReadable: true })} onPickFlow={chooseFlow} />
                 )}
-                {toolbarVisibility.layout && (
-                  <label className="control" title="Layout">
-                    <span className="control-label">Layout</span>
-                    <select aria-label="Layout" value={layout} onChange={(e) => changeLayout(e.target.value as LayoutKind)}>
-                      {LAYOUTS.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
+                {toolbarVisibility.layout && (() => {
+                  const { outer: outerLayout, inner: innerLayout } = splitLayoutKind(layout)
+                  const activeOuterOption = outerLayoutOption(outerLayout)
+                  const layoutLabel = formatLayoutLabel(layout)
+                  return (
+                    <div className="control toolbar-menu" ref={layoutMenuRef} title="Layout (R to re-run)">
+                      <span className="control-label">Layout</span>
+                      <button
+                        type="button"
+                        className="layout-trigger"
+                        aria-label={`Layout: ${layoutLabel}`}
+                        aria-haspopup="dialog"
+                        aria-expanded={isLayoutOpen}
+                        onClick={() => setLayoutOpen((open) => !open)}
+                      >
+                        <span className="layout-trigger-label">{layoutLabel}</span>
+                      </button>
+                      {isLayoutOpen && (
+                        <div
+                          ref={layoutPanelRef}
+                          className="toolbar-menu-panel layout-popover"
+                          role="dialog"
+                          aria-label="Layout options"
+                        >
+                          <div className="layout-popover-section">
+                            <span className="layout-popover-heading" title={OUTER_LAYOUT_HINT}>Outer</span>
+                            <div className="layout-popover-grid" role="radiogroup" aria-label="Outer layout">
+                              {OUTER_LAYOUTS.map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  role="radio"
+                                  title={opt.description}
+                                  aria-checked={outerLayout === opt.id}
+                                  className={`layout-option${outerLayout === opt.id ? ' active' : ''}`}
+                                  onClick={() => changeLayout(layoutForOuterInner(opt.id, innerLayout))}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="layout-popover-section">
+                            <span className="layout-popover-heading" title={INNER_LAYOUT_HINT}>Inner</span>
+                            <div className="layout-popover-grid" role="radiogroup" aria-label="Inner layout">
+                              {activeOuterOption.inners.map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  role="radio"
+                                  title={opt.description}
+                                  aria-checked={innerLayout === opt.id}
+                                  className={`layout-option${innerLayout === opt.id ? ' active' : ''}`}
+                                  onClick={() => changeLayout(opt.layout)}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
                 {perspectives.length > 0 && toolbarVisibility.perspective && (
                   <label className="control control-shrinkable" title="Perspective">
                     <span className="control-label">Perspective</span>
@@ -1250,8 +1365,10 @@ export default function App() {
                   onSelect={select}
                   onCloseFlow={() => chooseFlow('')}
                   showSidebarButton={sidebarHidden || sidebarDragHidden}
-                  canReopenSidebar={!!selection || !!activeFlow}
-                  onReopenSidebar={() => setSidebarHidden(false)}
+                  onReopenSidebar={() => {
+                    setSidebarDragHidden(false)
+                    setSidebarHidden(false)
+                  }}
                   onRecordCommand={recordCommand}
                   historyHandleRef={diagramHistoryRef}
                   showControls={uiConfig.controls}

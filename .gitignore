@@ -6,6 +6,10 @@ dist-client/
 dist-server/
 *.tsbuildinfo
 
+# Python bytecode
+__pycache__/
+*.pyc
+
 # Test coverage
 coverage/
 

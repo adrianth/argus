@@ -12,7 +12,6 @@ import type {
   Flow,
   Group,
   Interaction,
-  LayoutKind,
   Lifecycle,
   Perspective,
   Severity,
@@ -21,7 +20,16 @@ import type {
   ToolbarDefaults,
   ToolbarItemKey,
 } from './model'
-import { CONFIDENCES, INTERACTIONS, LAYOUT_KINDS, LIFECYCLES, STYLES, TOOLBAR_ITEM_KEYS, kindOf } from './model'
+import {
+  CONFIDENCES,
+  INTERACTIONS,
+  LAYOUT_KINDS,
+  LIFECYCLES,
+  STYLES,
+  TOOLBAR_ITEM_KEYS,
+  kindOf,
+  normalizeLayoutKind,
+} from './model'
 
 const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const SUPPORTED_VERSIONS = new Set(['1.0', '2.0'])
@@ -906,14 +914,17 @@ function resolveDocumentDefaults(arch: Architecture, raw: unknown, add: Add) {
   if (raw.layout !== undefined && raw.layout !== null) {
     if (typeof raw.layout !== 'string') {
       add('warning', 'document.defaults.layout must be a string; it is ignored.', { path: [...basePath, 'layout'] })
-    } else if (LAYOUT_KINDS.includes(raw.layout as LayoutKind)) {
-      defaults.layout = raw.layout as LayoutKind
     } else {
-      add(
-        'warning',
-        `document.defaults has unknown layout "${raw.layout}" (expected one of: ${LAYOUT_KINDS.join(', ')}).`,
-        { path: [...basePath, 'layout'] },
-      )
+      const normalized = normalizeLayoutKind(raw.layout)
+      if (normalized) {
+        defaults.layout = normalized
+      } else {
+        add(
+          'warning',
+          `document.defaults has unknown layout "${raw.layout}" (expected one of: ${LAYOUT_KINDS.join(', ')}).`,
+          { path: [...basePath, 'layout'] },
+        )
+      }
     }
   }
 

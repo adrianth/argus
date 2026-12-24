@@ -32,6 +32,21 @@ export interface Graph {
 
 export const bundleId = (source: string, target: string) => `bundle:${source}>${target}`
 
+/**
+ * Group ids in the active perspective that can collapse (they have visible members or child groups).
+ * Matches the groups for which {@link projectGraph} honors a collapsed id.
+ */
+export function collapsibleGroupIds(arch: Architecture, perspectiveId?: string): string[] {
+  const { nodes } = projectGraph(arch, new Set(), perspectiveId)
+  return nodes
+    .filter((n) => {
+      if (n.kind !== 'group') return false
+      const g = arch.groups[n.id]
+      return (n.memberCount ?? 0) > 0 || (g?.children.length ?? 0) > 0
+    })
+    .map((n) => n.id)
+}
+
 /** Projects the architecture onto what is visible given the active perspective and collapsed groups. */
 export function projectGraph(
   arch: Architecture,

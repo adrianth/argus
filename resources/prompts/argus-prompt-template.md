@@ -10,7 +10,7 @@ document:
   description: ... # optional; single paragraph description of the solution
   lastReviewed: ... # YYYY-MM-DD
   defaults: # optional; initial viewer defaults when loading the diagram
-    layout: stress | mrtree | layered-down | layered-right | force | radial # optional
+    layout: <outer>+<inner> | layered-down | layered-right # optional; outer/inner: stress | grid | layered-down | layered-right | mrtree | radial; bare layered-* is unified
     perspective: <perspective id> # optional; overrides perspective default: true
     flow: <flow id> # optional; opens this flow initially
     focus: [<component or group id>] # optional; frames these entities in the viewport on initial load
