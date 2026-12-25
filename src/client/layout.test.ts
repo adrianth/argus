@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
+import { estimateEdgeLabelSize } from './components/FloatingEdge'
 import type { GEdge, GNode } from './graph'
 import {
+  BIDIRECTIONAL_END_CLEARANCE,
   CONTAINER_PADDING,
   DEFAULT_NODE_SPACING,
   GRID_SIZE,
   LAYOUTS,
+  LINKED_CARD_GAP,
   MAX_NODE_SPACING,
   MIN_NODE_SPACING,
   OUTER_LAYOUTS,
@@ -15,6 +18,7 @@ import {
   layoutForOuterInner,
   snapToGrid,
   splitLayoutKind,
+  type Box,
 } from './layout'
 import { OUTER_LAYOUT_IDS } from './model'
 
@@ -70,6 +74,14 @@ describe('computeLayout grid alignment', () => {
         expect(child.y).toBeGreaterThanOrEqual(CONTAINER_PADDING.top)
         expect(child.x + child.width).toBeLessThanOrEqual(parent.width - CONTAINER_PADDING.right)
         expect(child.y + child.height).toBeLessThanOrEqual(parent.height - CONTAINER_PADDING.bottom)
+      }
+
+      // Expanded groups hug their lowest child exactly, matching double-click "fit to contents".
+      for (const n of nodes) {
+        const kids = nodes.filter((k) => k.parentId === n.id).map((k) => boxes.get(k.id)!)
+        if (!kids.length) continue
+        const maxBottom = Math.max(...kids.map((k) => k.y + k.height))
+        expect(boxes.get(n.id)!.height - maxBottom).toBe(CONTAINER_PADDING.bottom)
       }
     })
   }
@@ -245,8 +257,7 @@ describe('computeLayout grid alignment', () => {
     const bottomPad = wideGroup.height - Math.max(...wideChildren.map((c) => c.y + c.height))
     expect(rightPad).toBeGreaterThanOrEqual(CONTAINER_PADDING.right)
     expect(rightPad).toBeLessThan(CONTAINER_PADDING.right + GRID_SIZE)
-    expect(bottomPad).toBeGreaterThanOrEqual(CONTAINER_PADDING.bottom)
-    expect(bottomPad).toBeLessThan(CONTAINER_PADDING.bottom + GRID_SIZE)
+    expect(bottomPad).toBe(CONTAINER_PADDING.bottom)
   })
 
   it('keeps group↔group distance fixed while scaling leaf gaps inside groups', async () => {
@@ -409,6 +420,84 @@ describe('computeLayout grid alignment', () => {
             expect(overlaps, `${kind}: ${ids[i].id} overlaps ${ids[j].id}`).toBe(false)
           }
         }
+      }
+    }
+  })
+
+  describe('bidirectional pairs', () => {
+    const label = 'Enqueue media function invocation'
+    const stackedNeed = 2 * estimateEdgeLabelSize({ label }).height + 2 * BIDIRECTIONAL_END_CLEARANCE
+    const gapBetween = (a: Box, b: Box) =>
+      Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width), b.y - (a.y + a.height), a.y - (b.y + b.height))
+    // Large diagrams get the tightest inner spacing, which is where pairs end up cramped.
+    const filler: GNode[] = [
+      { id: 'filler', kind: 'group', label: 'Filler', memberCount: 20, depth: 0 },
+      ...Array.from({ length: 20 }, (_, i) => ({ id: `f${i}`, kind: 'component' as const, parentId: 'filler' })),
+    ]
+    const pair = (s: string, t: string): GEdge[] => [
+      { id: `${s}>${t}`, source: s, target: t, connectionIds: ['x'], label, hasReverse: true },
+      { id: `${t}>${s}`, source: t, target: s, connectionIds: ['y'], label: 'Deliver request to workflow layer', hasReverse: true },
+    ]
+
+    it('opens room for both labels and arrowheads between a bidirectional pair in a layered group', async () => {
+      const nodes: GNode[] = [
+        { id: 'media', kind: 'group', label: 'Media', memberCount: 3, depth: 0 },
+        { id: 'plato', kind: 'component', parentId: 'media' },
+        { id: 'timestone', kind: 'component', parentId: 'media' },
+        { id: 'stratum', kind: 'component', parentId: 'media' },
+        { id: 'other', kind: 'group', label: 'Other', memberCount: 2, depth: 0 },
+        { id: 'o1', kind: 'component', parentId: 'other' },
+        { id: 'o2', kind: 'component', parentId: 'other' },
+        ...filler,
+      ]
+      const edges: GEdge[] = [
+        ...pair('plato', 'timestone'),
+        { id: 'ts', source: 'timestone', target: 'stratum', connectionIds: ['z'], label: 'Execute' },
+        { id: 'oo', source: 'o1', target: 'o2', connectionIds: ['w'], label: 'One way' },
+      ]
+      const boxes = await computeLayout(nodes, edges, 'grid+layered-down')
+      expect(gapBetween(boxes.get('plato')!, boxes.get('timestone')!)).toBeGreaterThanOrEqual(stackedNeed)
+      const withoutPair = await computeLayout(nodes, edges.filter((e) => !e.hasReverse), 'grid+layered-down')
+      expect(boxes.get('o2')!.y - boxes.get('o1')!.y).toBe(withoutPair.get('o2')!.y - withoutPair.get('o1')!.y)
+    })
+
+    it('opens room between a bidirectional pair at the top level', async () => {
+      const nodes: GNode[] = [
+        { id: 'a', kind: 'component' },
+        { id: 'b', kind: 'component' },
+        ...Array.from({ length: 20 }, (_, i) => ({ id: `f${i}`, kind: 'component' as const })),
+      ]
+      const boxes = await computeLayout(nodes, pair('a', 'b'), 'grid+grid')
+      expect(gapBetween(boxes.get('a')!, boxes.get('b')!)).toBeGreaterThanOrEqual(stackedNeed)
+    })
+
+    it('fits the wider label plus arrowheads between a side-by-side bidirectional pair', async () => {
+      const nodes: GNode[] = [
+        { id: 'g', kind: 'group', label: 'G', memberCount: 2, depth: 0 },
+        { id: 'a', kind: 'component', parentId: 'g' },
+        { id: 'b', kind: 'component', parentId: 'g' },
+      ]
+      const boxes = await computeLayout(nodes, pair('a', 'b'), 'grid+layered-right')
+      const a = boxes.get('a')!
+      const b = boxes.get('b')!
+      expect(a.y).toBe(b.y)
+      expect(gapBetween(a, b)).toBeGreaterThanOrEqual(estimateEdgeLabelSize({ label }).width + 2 * BIDIRECTIONAL_END_CLEARANCE)
+    })
+  })
+
+  it('leaves room for the arrow and label between connected members of size-blind inner groups', async () => {
+    const nodes: GNode[] = [
+      { id: 'grp', kind: 'group', label: 'Bridge', memberCount: 7, depth: 0 },
+      ...Array.from({ length: 7 }, (_, i) => ({ id: `c${i}`, kind: 'component' as const, parentId: 'grp' })),
+    ]
+    const pairs = [['c0', 'c1'], ['c1', 'c2'], ['c2', 'c3'], ['c3', 'c4'], ['c0', 'c3'], ['c5', 'c2'], ['c6', 'c1']]
+    const edges: GEdge[] = pairs.map(([source, target], i) => ({ id: `e${i}`, source, target, connectionIds: [`x${i}`] }))
+    const gapBetween = (a: Box, b: Box) =>
+      Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width), b.y - (a.y + a.height), a.y - (b.y + b.height))
+    for (const kind of ['grid+stress', 'grid+radial', 'grid+mrtree'] as const) {
+      const boxes = await computeLayout(nodes, edges, kind)
+      for (const [s, t] of pairs) {
+        expect(gapBetween(boxes.get(s)!, boxes.get(t)!), `${kind}: ${s}→${t}`).toBeGreaterThanOrEqual(LINKED_CARD_GAP - GRID_SIZE)
       }
     }
   })

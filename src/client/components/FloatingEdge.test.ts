@@ -575,6 +575,75 @@ describe('edge label collision avoidance', () => {
     expect(offsets.size).toBe(0)
   })
 
+  it('relaxes a short edge back to its midpoint once a colliding long edge moves clear', () => {
+    // Mirrors a short vertical edge (60px gap, midpoint y=110) whose baseline label overlaps a long crossing edge (midpoint y=115).
+    const nodeRects = new Map<string, Rect>([
+      ['top', { cx: 200, cy: 50, hw: 100, hh: 30 }], // bottom at y=80
+      ['mid', { cx: 200, cy: 170, hw: 100, hh: 30 }], // top at y=140 (60px gap, midpoint y=110)
+      ['high', { cx: 200, cy: -150, hw: 100, hh: 30 }], // bottom at y=-120
+      ['low', { cx: 200, cy: 380, hw: 100, hh: 30 }], // top at y=350 (470px gap, midpoint y=115)
+    ])
+
+    const edges = [
+      { id: 'short', source: 'top', target: 'mid', data: { connectionIds: ['c1'], label: 'Create/release/refund delivery' } },
+      { id: 'long', source: 'low', target: 'high', data: { connectionIds: ['c2'], label: 'Async delivery status event' } },
+    ]
+
+    const boxes = placedBoxes(edges, nodeRects)
+    expectAllClear(boxes)
+    const shortBox = boxes.find((b) => b.id === 'short')!
+    const longBox = boxes.find((b) => b.id === 'long')!
+    expect(shortBox.labelT).toBeUndefined()
+    expect(shortBox.y).toBeCloseTo(110, 5)
+    expect(longBox.labelT).toBeDefined()
+  })
+
+  it('prefers relaxing the shorter edge to its midpoint when both midpoints become clear', () => {
+    // Two collinear vertical edges with overlapping baselines; both shift enough in Phase 1/2
+    // that relaxing one back to t0 leaves the other needing to stay shifted.
+    const nodeRects = new Map<string, Rect>([
+      ['a1', { cx: 200, cy: 50, hw: 100, hh: 30 }], // bottom y=80
+      ['a2', { cx: 200, cy: 230, hw: 100, hh: 30 }], // top y=200 (120px gap, midpoint y=140)
+      ['b1', { cx: 200, cy: -200, hw: 100, hh: 30 }], // bottom y=-170
+      ['b2', { cx: 200, cy: 490, hw: 100, hh: 30 }], // top y=460 (630px gap, midpoint y=145)
+    ])
+    const edges = [
+      { id: 'short', source: 'a1', target: 'a2', data: { connectionIds: ['c1'], label: 'Short edge label text' } },
+      { id: 'long', source: 'b1', target: 'b2', data: { connectionIds: ['c2'], label: 'Long edge label text' } },
+    ]
+
+    const boxes = placedBoxes(edges, nodeRects)
+    expectAllClear(boxes)
+    const shortBox = boxes.find((b) => b.id === 'short')!
+    const longBox = boxes.find((b) => b.id === 'long')!
+    expect(shortBox.labelT).toBeUndefined()
+    expect(shortBox.y).toBeCloseTo(140, 5)
+    expect(longBox.labelT).toBeDefined()
+  })
+
+  it('pulls a still-shifted label back to just clear once its neighbor relaxes to its midpoint', () => {
+    // Short vertical edge whose label collides with a crossing edge's label just above it.
+    const nodeRects = new Map<string, Rect>([
+      ['playback', { cx: 998, cy: 872, hw: 98, hh: 32 }],
+      ['steering', { cx: 998, cy: 992, hw: 98, hh: 32 }],
+      ['zuul', { cx: 728, cy: 962, hw: 98, hh: 32 }],
+    ])
+    const edges = [
+      { id: 'auth', source: 'zuul', target: 'playback', data: { connectionIds: ['c1'], label: 'Playback authorization request' } },
+      { id: 'steer', source: 'playback', target: 'steering', data: { connectionIds: ['c2'], label: 'Request Open Connect selection' } },
+    ]
+
+    const boxes = placedBoxes(edges, nodeRects)
+    expectAllClear(boxes)
+    const auth = boxes.find((b) => b.id === 'auth')!
+    const steer = boxes.find((b) => b.id === 'steer')!
+    expect(auth.labelT).toBeUndefined()
+    expect(steer.labelT).toBeDefined()
+    const verticalGap = steer.y - steer.height / 2 - (auth.y + auth.height / 2)
+    expect(verticalGap).toBeGreaterThanOrEqual(0)
+    expect(verticalGap).toBeLessThanOrEqual(5)
+  })
+
   it('keeps isPointInEdgeLabelBox in sync when labelT shifts a label off the midpoint', () => {
     const sr: Rect = { cx: 100, cy: 50, hw: 60, hh: 30 }
     const tr: Rect = { cx: 100, cy: 250, hw: 60, hh: 30 }

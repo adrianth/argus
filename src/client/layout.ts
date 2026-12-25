@@ -1,5 +1,6 @@
 import ELK from 'elkjs/lib/elk.bundled.js'
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api'
+import { estimateEdgeLabelSize } from './components/FloatingEdge'
 import type { GEdge, GNode } from './graph'
 import { OUTER_LAYOUT_IDS, isLayeredLayout } from './model'
 import type { InnerLayout, LayeredLayout, LayoutKind, OuterLayout } from './model'
@@ -147,6 +148,10 @@ export const COMPONENT_SIZE = { width: 196, height: 64 }
 export const COLLAPSED_SIZE = { width: 228, height: 72 }
 export const EMPTY_CONTAINER_SIZE = { width: 220, height: 96 }
 export const CONTAINER_PADDING = { top: 45, left: 15, bottom: 15, right: 15 }
+/** Minimum gap the overlap pass leaves between connected cards in size-blind inner layouts. */
+export const LINKED_CARD_GAP = 80
+/** Room kept at each end of a bidirectional pair's labels for the arrowhead (up to ~11px when bundled). */
+export const BIDIRECTIONAL_END_CLEARANCE = 14
 
 /** Rounds a coordinate to the nearest grid mark (avoiding -0). */
 export function snapToGrid(value: number, grid = GRID_SIZE): number {
@@ -381,11 +386,94 @@ function edgesByAncestor(nodes: GNode[], edges: GEdge[], unified = false): Map<s
   return byAncestor
 }
 
+interface BidirectionalPair {
+  a: string
+  b: string
+  /** Minimum gap between the two cards when one sits above the other. */
+  stacked: number
+  /** Minimum gap between the two cards when they sit side by side. */
+  sideBySide: number
+}
+
 /**
- * Lays out each leaf group whose inner algorithm ignores node sizes on its own, separates overlapping
- * members, and sizes the group to fit, so the main pass can treat it as a fixed-size box.
+ * Bidirectional connections between siblings, keyed by parent id (`undefined` for top level). Their labels
+ * stack along vertical lines and sit centered on horizontal ones, so the gap must fit them plus both arrowheads.
  */
-async function layoutSizeBlindGroups(
+function bidirectionalPairsByParent(nodes: GNode[], edges: GEdge[]): Map<string | undefined, BidirectionalPair[]> {
+  const parentOf = new Map(nodes.map((n) => [n.id, n.parentId]))
+  const sizes = new Map<string, { a: string; b: string; heights: number; widest: number }>()
+  for (const e of edges) {
+    if (!e.hasReverse || !parentOf.has(e.source) || parentOf.get(e.source) !== parentOf.get(e.target)) continue
+    const [a, b] = e.source < e.target ? [e.source, e.target] : [e.target, e.source]
+    const key = `${a}\0${b}`
+    const entry = sizes.get(key) ?? { a, b, heights: 0, widest: 0 }
+    if (e.label) {
+      const { width, height } = estimateEdgeLabelSize({ label: e.label })
+      entry.heights += height
+      entry.widest = Math.max(entry.widest, width)
+    }
+    sizes.set(key, entry)
+  }
+  const byParent = new Map<string | undefined, BidirectionalPair[]>()
+  for (const { a, b, heights, widest } of sizes.values()) {
+    const parent = parentOf.get(a)
+    const list = byParent.get(parent) ?? []
+    list.push({
+      a,
+      b,
+      stacked: heights + 2 * BIDIRECTIONAL_END_CLEARANCE,
+      sideBySide: widest + 2 * BIDIRECTIONAL_END_CLEARANCE,
+    })
+    byParent.set(parent, list)
+  }
+  return byParent
+}
+
+/**
+ * Opens a band of space between each too-close bidirectional pair, shifting every sibling past the band
+ * by the same amount so rows and columns stay aligned. Pairs offset on both axes are left alone.
+ */
+function spreadBidirectionalPairs(kids: ElkNode[], pairs: BidirectionalPair[] | undefined) {
+  if (!pairs?.length) return
+  const byId = new Map(kids.map((k) => [k.id, k]))
+  const axes = [
+    { pos: 'y', size: 'height', crossPos: 'x', crossSize: 'width', need: (p: BidirectionalPair) => p.stacked },
+    { pos: 'x', size: 'width', crossPos: 'y', crossSize: 'height', need: (p: BidirectionalPair) => p.sideBySide },
+  ] as const
+  for (let pass = 0; pass <= pairs.length; pass++) {
+    let moved = false
+    for (const p of pairs) {
+      const a = byId.get(p.a)
+      const b = byId.get(p.b)
+      if (!a || !b) continue
+      for (const { pos, size, crossPos, crossSize, need } of axes) {
+        const crossOverlap =
+          Math.min((a[crossPos] ?? 0) + (a[crossSize] ?? 0), (b[crossPos] ?? 0) + (b[crossSize] ?? 0)) -
+          Math.max(a[crossPos] ?? 0, b[crossPos] ?? 0)
+        if (crossOverlap <= 0) continue
+        const [first, second] = (a[pos] ?? 0) <= (b[pos] ?? 0) ? [a, b] : [b, a]
+        const firstPos = first[pos] ?? 0
+        const firstEnd = firstPos + (first[size] ?? 0)
+        const secondPos = second[pos] ?? 0
+        if (secondPos - firstEnd >= need(p)) continue
+        // Keep the offset a grid multiple so snapping both cards afterwards can't shrink the gap.
+        const delta = snapUpToGrid(firstEnd - firstPos + need(p)) - (secondPos - firstPos)
+        const band = Math.min(secondPos, firstEnd)
+        for (const k of kids) {
+          if (k !== first && (k[pos] ?? 0) >= band) k[pos] = (k[pos] ?? 0) + delta
+        }
+        moved = true
+      }
+    }
+    if (!moved) return
+  }
+}
+
+/**
+ * Lays out leaf groups on their own when their inner algorithm ignores node sizes or they hold a
+ * bidirectional pair, fixes up spacing, and sizes the group to fit so the main pass can treat it as a fixed-size box.
+ */
+async function layoutLeafGroupsAlone(
   nodes: GNode[],
   edges: GEdge[],
   kind: LayoutKind,
@@ -394,14 +482,16 @@ async function layoutSizeBlindGroups(
 ): Promise<Map<string, ElkNode>> {
   const { inner } = splitLayoutKind(kind)
   const laid = new Map<string, ElkNode>()
-  if (inner === 'unified' || !isSizeBlind(inner)) return laid
+  if (inner === 'unified') return laid
+  const sizeBlind = isSizeBlind(inner)
+  const pairsByParent = bidirectionalPairsByParent(nodes, edges)
   const childrenOf = childrenByParent(nodes)
   const t = smallGraphFactor(leafCountOf(nodes))
   const options = innerOptionsFor(inner, t, spacing)
   const byAncestor = edgesByAncestor(nodes, edges)
   await Promise.all(
     nodes
-      .filter((n) => isLeafGroup(n, childrenOf))
+      .filter((n) => isLeafGroup(n, childrenOf) && (sizeBlind || pairsByParent.has(n.id)))
       .map(async (g) => {
         const children: ElkNode[] = childrenOf.get(g.id)!.map((k) => ({ id: k.id, ...COMPONENT_SIZE }))
         const groupEdges = byAncestor.get(g.id) ?? []
@@ -412,7 +502,14 @@ async function layoutSizeBlindGroups(
           edges: inner === 'radial' ? spanningTreeEdges(children, groupEdges) : groupEdges,
         })
         const kids = result.children ?? []
-        separateOverlaps(kids, scaleSpacing(lerpInt(20, 45, t), spacing))
+        if (sizeBlind) {
+          const linked = new Set(groupEdges.flatMap((e) => [`${e.sources[0]}|${e.targets[0]}`, `${e.targets[0]}|${e.sources[0]}`]))
+          const gap = scaleSpacing(lerpInt(20, 45, t), spacing)
+          // Connected cards need room between them for the arrow and its label.
+          const linkedGap = scaleSpacing(LINKED_CARD_GAP, spacing)
+          separateOverlaps(kids, (a, b) => (linked.has(`${a.id}|${b.id}`) ? Math.max(gap, linkedGap) : gap))
+        }
+        spreadBidirectionalPairs(kids, pairsByParent.get(g.id))
         const minX = Math.min(...kids.map((c) => c.x ?? 0))
         const minY = Math.min(...kids.map((c) => c.y ?? 0))
         for (const c of kids) {
@@ -507,7 +604,7 @@ async function layoutPass(
   tops: Map<string, number>,
   spacing: number,
 ): Promise<ElkNode> {
-  const prelaid = await layoutSizeBlindGroups(nodes, edges, kind, tops, spacing)
+  const prelaid = await layoutLeafGroupsAlone(nodes, edges, kind, tops, spacing)
   const result = await elk.layout(buildElkGraph(nodes, edges, kind, tops, spacing, prelaid))
   const splice = (n: ElkNode) => {
     for (const c of n.children ?? []) {
@@ -602,6 +699,7 @@ export async function computeLayout(
       return leafGap
     })
   }
+  spreadBidirectionalPairs(result.children ?? [], bidirectionalPairsByParent(nodes, edges).get(undefined))
   for (const child of result.children ?? []) {
     child.x = snapToGrid(child.x ?? 0)
     child.y = snapToGrid(child.y ?? 0)
@@ -619,7 +717,7 @@ export async function computeLayout(
 
 /**
  * Snaps every descendant node's relative (x, y) to the grid bottom-up, shifting children if needed
- * to preserve container padding and expanding container bounds to enclose the snapped children.
+ * to preserve container padding, then fits container height to the snapped children and widens it if needed.
  */
 function snapContainerChildren(node: ElkNode, tops: Map<string, number>) {
   for (const child of node.children ?? []) {
@@ -647,7 +745,7 @@ function snapContainerChildren(node: ElkNode, tops: Map<string, number>) {
   const maxRight = Math.max(...node.children.map((c) => (c.x ?? 0) + (c.width ?? 0)))
   const maxBottom = Math.max(...node.children.map((c) => (c.y ?? 0) + (c.height ?? 0)))
   node.width = Math.max(node.width ?? 0, maxRight + CONTAINER_PADDING.right)
-  node.height = Math.max(node.height ?? 0, maxBottom + CONTAINER_PADDING.bottom)
+  node.height = maxBottom + CONTAINER_PADDING.bottom
 }
 
 /** Pushes overlapping sibling nodes apart; ELK's stress, radial and mrtree ignore node sizes. */

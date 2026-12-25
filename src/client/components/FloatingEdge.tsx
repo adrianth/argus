@@ -439,6 +439,7 @@ const LABEL_ENDPOINT_MARGIN = 4
 const LABEL_T_MIN = 0.12
 const LABEL_T_MAX = 0.88
 const OVERLAP_EPS = 1e-3
+const RELAX_MAX_STEPS = 200
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v))
@@ -791,6 +792,44 @@ export function computeEdgeLabelOffsets(
         }
       }
       if (!changed) break
+    }
+
+    // Phase 3: pull moved labels back towards their baseline midpoint (t0) as far as stays clear,
+    // preferring shorter edges where off-center labels look most cramped.
+    const relaxOrder = [...cluster].sort((ai, bi) => {
+      const a = items[ai]
+      const b = items[bi]
+      const lenDiff = Math.hypot(a.tx - a.sx, a.ty - a.sy) - Math.hypot(b.tx - b.sx, b.ty - b.sy)
+      if (Math.abs(lenDiff) > 1e-3) return lenDiff
+      const distDiff = Math.abs(b.t - b.t0) - Math.abs(a.t - a.t0)
+      if (Math.abs(distDiff) > 1e-4) return distDiff
+      return a.id.localeCompare(b.id)
+    })
+    for (let pass = 0; pass < relaxOrder.length; pass++) {
+      let relaxed = false
+      for (const idx of relaxOrder) {
+        const item = items[idx]
+        if (!item.moved) continue
+        const curLabelOv = totalLabelOverlap(idx, item.x, item.y)
+        const curEpExcess = Math.max(0, endpointOverlap(item, item.x, item.y) - item.baseEpOverlap)
+        // Walk from t0 towards the current t in ~1px steps; the first acceptable spot is the closest one.
+        const span = item.t - item.t0
+        const pathLen = Math.hypot(item.tx - item.sx, item.ty - item.sy) || 1
+        const steps = Math.min(RELAX_MAX_STEPS, Math.ceil(Math.abs(span) * pathLen))
+        for (let s = 0; s < steps; s++) {
+          const candT = item.t0 + (span * s) / steps
+          const [cx, cy] = s === 0 ? [item.baseX, item.baseY] : evalPoint(item, candT)
+          if (totalLabelOverlap(idx, cx, cy) > curLabelOv + OVERLAP_EPS) continue
+          if (Math.max(0, endpointOverlap(item, cx, cy) - item.baseEpOverlap) > curEpExcess + OVERLAP_EPS) continue
+          item.t = candT
+          item.x = cx
+          item.y = cy
+          item.moved = s > 0
+          relaxed = true
+          break
+        }
+      }
+      if (!relaxed) break
     }
 
     for (const idx of cluster) {
