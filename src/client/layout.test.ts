@@ -352,6 +352,40 @@ describe('computeLayout grid alignment', () => {
     expect(leafGap(wide) / leafGap(normal)).toBeGreaterThan(1.5)
   })
 
+  it('spaces grid-packed groups of different sizes by the same whole number of grid marks', async () => {
+    const sizes = [1, 2, 3, 4, 5, 7]
+    const nodes: GNode[] = sizes.flatMap((n, g) => [
+      { id: `g${g}`, kind: 'group' as const, label: `Group ${g}`, memberCount: n, depth: 0 },
+      ...Array.from({ length: n }, (_, i) => ({ id: `g${g}c${i}`, kind: 'component' as const, parentId: `g${g}` })),
+    ])
+    const edges: GEdge[] = sizes.flatMap((n, g) =>
+      Array.from({ length: n - 1 }, (_, i) => ({
+        id: `e${g}-${i}`,
+        source: `g${g}c${i}`,
+        target: `g${g}c${i + 1}`,
+        connectionIds: [`c${g}-${i}`],
+      })),
+    )
+    for (const kind of ['grid+layered-down', 'grid+layered-right', 'grid+grid', 'grid+stress'] as const) {
+      const boxes = await computeLayout(nodes, edges, kind)
+      const groups = sizes.map((_, g) => boxes.get(`g${g}`)!)
+      const gaps = new Set<number>()
+      for (const a of groups) {
+        expect(a.width % GRID_SIZE, kind).toBe(0)
+        expect(a.height % GRID_SIZE, kind).toBe(0)
+        for (const b of groups) {
+          const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
+          const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
+          const gapX = b.x - (a.x + a.width)
+          const gapY = b.y - (a.y + a.height)
+          if (overlapY > 0 && gapX > 0 && gapX < 100) gaps.add(gapX)
+          if (overlapX > 0 && gapY > 0 && gapY < 100) gaps.add(gapY)
+        }
+      }
+      expect([...gaps], kind).toEqual([45])
+    }
+  })
+
   it('packs disconnected components in a 2D grid inside groups for stress+grid and layered-down+grid', async () => {
     const nodes: GNode[] = [
       { id: 'grp', kind: 'group', label: 'Services', memberCount: 6, depth: 0 },

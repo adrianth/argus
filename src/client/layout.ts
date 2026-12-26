@@ -144,9 +144,10 @@ export function clampNodeSpacing(value: number): number {
   return Math.round(clamped * 10) / 10
 }
 
-export const COMPONENT_SIZE = { width: 196, height: 64 }
-export const COLLAPSED_SIZE = { width: 228, height: 72 }
-export const EMPTY_CONTAINER_SIZE = { width: 220, height: 96 }
+// Sizes are grid multiples so group edges, and the gaps between groups, land on grid marks.
+export const COMPONENT_SIZE = { width: 195, height: 60 }
+export const COLLAPSED_SIZE = { width: 225, height: 75 }
+export const EMPTY_CONTAINER_SIZE = { width: 225, height: 90 }
 export const CONTAINER_PADDING = { top: 45, left: 15, bottom: 15, right: 15 }
 /** Minimum gap the overlap pass leaves between connected cards in size-blind inner layouts. */
 export const LINKED_CARD_GAP = 80
@@ -227,11 +228,11 @@ function scaleSpacing(px: number, spacing: number): number {
   return Math.max(1, Math.round(px * spacing))
 }
 
-function gridOptions(t: number, spacing: number, isOuter: boolean): Record<string, string> {
+function gridOptions(gap: number): Record<string, string> {
   return {
     'elk.algorithm': 'rectpacking',
     'elk.aspectRatio': '1.5',
-    'elk.spacing.nodeNode': String(scaleSpacing(isOuter ? 40 : lerpInt(20, 45, t), spacing)),
+    'elk.spacing.nodeNode': String(gap),
   }
 }
 
@@ -258,7 +259,7 @@ function radialOptions(t: number, spacing: number): Record<string, string> {
 function innerOptionsFor(inner: OuterLayout, t: number, spacing: number): Record<string, string> {
   switch (inner) {
     case 'grid':
-      return gridOptions(t, spacing, false)
+      return gridOptions(scaleSpacing(lerpInt(20, 45, t), spacing))
     case 'layered-down':
       return innerLayeredOptions('DOWN', t, spacing)
     case 'layered-right':
@@ -320,7 +321,7 @@ function outerOptionsFor(outer: OuterLayout, leafCount = 18, spacing = DEFAULT_N
       })
     }
     case 'grid':
-      return gridOptions(t, spacing, true)
+      return gridOptions(snapUpToGrid(scaleSpacing(40, spacing)))
     case 'stress':
       return {
         'elk.algorithm': 'stress',
@@ -470,8 +471,8 @@ function spreadBidirectionalPairs(kids: ElkNode[], pairs: BidirectionalPair[] | 
 }
 
 /**
- * Lays out leaf groups on their own when their inner algorithm ignores node sizes or they hold a
- * bidirectional pair, fixes up spacing, and sizes the group to fit so the main pass can treat it as a fixed-size box.
+ * Lays out each leaf group on its own, fixes up spacing, and snaps and sizes the group to fit, so the main pass
+ * packs fixed grid-sized boxes and nothing resizes after groups are placed.
  */
 async function layoutLeafGroupsAlone(
   nodes: GNode[],
@@ -491,7 +492,7 @@ async function layoutLeafGroupsAlone(
   const byAncestor = edgesByAncestor(nodes, edges)
   await Promise.all(
     nodes
-      .filter((n) => isLeafGroup(n, childrenOf) && (sizeBlind || pairsByParent.has(n.id)))
+      .filter((n) => isLeafGroup(n, childrenOf))
       .map(async (g) => {
         const children: ElkNode[] = childrenOf.get(g.id)!.map((k) => ({ id: k.id, ...COMPONENT_SIZE }))
         const groupEdges = byAncestor.get(g.id) ?? []
@@ -547,17 +548,15 @@ function buildElkGraph(
     unified ? spacing : spacingForChildren(topLevel, spacing),
   )
   // Intermediate groups always pack expanded child groups; keep their gaps independent of the slider.
-  const innerGrid = gridOptions(t, DEFAULT_NODE_SPACING, false)
-  const leafInnerOpts = unified ? outerOpts : innerOptionsFor(inner, t, spacing)
+  const innerGrid = gridOptions(snapUpToGrid(lerpInt(20, 45, t)))
 
   const build = (n: GNode): ElkNode => {
     const kids = childrenOf.get(n.id)
     const fixed = prelaid.get(n.id)
     if (fixed) return { id: n.id, width: fixed.width, height: fixed.height }
     if (n.kind === 'group' && !n.collapsed) {
-      // Intermediate groups pack child groups in a 2D grid to avoid tall 1-column towers.
-      // Leaf groups contain only components / collapsed groups, so they take the spacing multiplier.
-      const groupOpts = unified ? outerOpts : isLeafGroup(n, childrenOf) ? leafInnerOpts : innerGrid
+      // Leaf groups are pre-laid, so the rest pack their members in a 2D grid to avoid tall 1-column towers.
+      const groupOpts = unified ? outerOpts : innerGrid
       return {
         id: n.id,
         layoutOptions: {
@@ -744,7 +743,7 @@ function snapContainerChildren(node: ElkNode, tops: Map<string, number>) {
 
   const maxRight = Math.max(...node.children.map((c) => (c.x ?? 0) + (c.width ?? 0)))
   const maxBottom = Math.max(...node.children.map((c) => (c.y ?? 0) + (c.height ?? 0)))
-  node.width = Math.max(node.width ?? 0, maxRight + CONTAINER_PADDING.right)
+  node.width = Math.max(snapUpToGrid(node.width ?? 0), maxRight + CONTAINER_PADDING.right)
   node.height = maxBottom + CONTAINER_PADDING.bottom
 }
 
