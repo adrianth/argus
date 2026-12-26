@@ -323,6 +323,44 @@ export function filterByFlow(arch: Architecture, flow: Flow): Architecture {
   return { ...arch, connections, components, groups }
 }
 
+const groupsForComponentIn = (arch: Architecture, componentId: string, perspectiveId: string) =>
+  Object.values(arch.groups).filter((g) => g.perspectiveId === perspectiveId && g.members.includes(componentId))
+
+function isComponentVisibleIn(arch: Architecture, componentId: string, perspectiveId: string): boolean {
+  const comp = arch.components[componentId]
+  if (!comp) return false
+  const p = perspectiveId ? arch.perspectives[perspectiveId] : undefined
+  if (!p) return true
+  if (comp.perspectives && !comp.perspectives.includes(p.id)) return false
+  if (p.includeUngrouped === false && groupsForComponentIn(arch, componentId, p.id).length === 0) return false
+  return true
+}
+
+const isEndpointVisibleIn = (arch: Architecture, entityId: string, perspectiveId: string): boolean =>
+  entityId in arch.groups ? arch.groups[entityId].perspectiveId === perspectiveId : isComponentVisibleIn(arch, entityId, perspectiveId)
+
+function isConnectionVisibleIn(arch: Architecture, conn: Architecture['connections'][string], perspectiveId: string): boolean {
+  if (conn.fromGroup && arch.groups[conn.fromGroup]?.perspectiveId !== perspectiveId) return false
+  if (conn.toGroup && arch.groups[conn.toGroup]?.perspectiveId !== perspectiveId) return false
+  if (conn.from && !isEndpointVisibleIn(arch, conn.from, perspectiveId)) return false
+  if (conn.to && !isEndpointVisibleIn(arch, conn.to, perspectiveId)) return false
+  return true
+}
+
+/**
+ * True when a component, group, or connection of `arch` belongs to the view: kept by `viewArch` (the architecture
+ * filtered by any active flow) and drawn in the given perspective. Members of collapsed groups count as in view;
+ * other entity kinds (such as flows) always do.
+ */
+export function isEntityInView(arch: Architecture, viewArch: Architecture, id: string, perspectiveId: string): boolean {
+  if (!(id in arch.components || id in arch.groups || id in arch.connections)) return true
+  const conn = viewArch.connections[id]
+  if (conn) return isConnectionVisibleIn(viewArch, conn, perspectiveId)
+  const group = viewArch.groups[id]
+  if (group) return group.perspectiveId === perspectiveId
+  return isComponentVisibleIn(viewArch, id, perspectiveId)
+}
+
 export interface NavigationPlan {
   ids: string[]
   expandGroups: string[]
@@ -379,52 +417,31 @@ export function resolveNavigationTarget(
     }
   }
   const isCollapsed = (groupId: string) => collapsed.has(groupId)
-  const groupsForComponentIn = (componentId: string, pId: string) =>
-    Object.values(targetArch.groups).filter((g) => g.perspectiveId === pId && g.members.includes(componentId))
-  const groupsForComponent = (componentId: string) => groupsForComponentIn(componentId, targetPerspective)
-
-  const isComponentVisibleIn = (componentId: string, pId: string): boolean => {
-    const comp = targetArch.components[componentId]
-    if (!comp) return false
-    const p = pId ? targetArch.perspectives[pId] : undefined
-    if (!p) return true
-    if (comp.perspectives && !comp.perspectives.includes(p.id)) return false
-    if (p.includeUngrouped === false && groupsForComponentIn(componentId, p.id).length === 0) return false
-    return true
-  }
-
-  const isEndpointVisibleIn = (entityId: string, pId: string): boolean =>
-    entityId in targetArch.groups ? targetArch.groups[entityId].perspectiveId === pId : isComponentVisibleIn(entityId, pId)
-
-  const isConnectionVisibleIn = (conn: Architecture['connections'][string], pId: string): boolean => {
-    if (conn.fromGroup && targetArch.groups[conn.fromGroup]?.perspectiveId !== pId) return false
-    if (conn.toGroup && targetArch.groups[conn.toGroup]?.perspectiveId !== pId) return false
-    if (conn.from && !isEndpointVisibleIn(conn.from, pId)) return false
-    if (conn.to && !isEndpointVisibleIn(conn.to, pId)) return false
-    return true
-  }
+  const groupsForComponent = (componentId: string) => groupsForComponentIn(targetArch, componentId, targetPerspective)
 
   const findPerspectiveForComponent = (componentId: string): string => {
     const perspectives = Object.values(targetArch.perspectives)
-    const grouped = perspectives.find((p) => isComponentVisibleIn(componentId, p.id) && groupsForComponentIn(componentId, p.id).length > 0)
+    const grouped = perspectives.find(
+      (p) => isComponentVisibleIn(targetArch, componentId, p.id) && groupsForComponentIn(targetArch, componentId, p.id).length > 0,
+    )
     if (grouped) return grouped.id
-    const visible = perspectives.find((p) => isComponentVisibleIn(componentId, p.id))
+    const visible = perspectives.find((p) => isComponentVisibleIn(targetArch, componentId, p.id))
     return visible ? visible.id : ''
   }
 
   let ids = [id]
   const conn = targetArch.connections[id] ?? arch.connections[id]
   if (conn) {
-    if (!isConnectionVisibleIn(conn, targetPerspective)) {
+    if (!isConnectionVisibleIn(targetArch, conn, targetPerspective)) {
       if (
         !switchPerspectiveForGroup(conn.fromGroup) &&
         !switchPerspectiveForGroup(conn.toGroup) &&
         !switchPerspectiveForGroup(conn.from) &&
         !switchPerspectiveForGroup(conn.to)
       ) {
-        const match = Object.values(targetArch.perspectives).find((p) => isConnectionVisibleIn(conn, p.id))
+        const match = Object.values(targetArch.perspectives).find((p) => isConnectionVisibleIn(targetArch, conn, p.id))
         if (match) setTargetPerspective(match.id)
-        else if (isConnectionVisibleIn(conn, '')) setTargetPerspective('')
+        else if (isConnectionVisibleIn(targetArch, conn, '')) setTargetPerspective('')
       }
     }
     const resolveEndpoint = (x: string, scopeGroup?: string): string => {
@@ -454,7 +471,7 @@ export function resolveNavigationTarget(
     switchPerspectiveForGroup(id)
     queueAncestors(id, false)
   } else {
-    if (!isComponentVisibleIn(id, targetPerspective)) {
+    if (!isComponentVisibleIn(targetArch, id, targetPerspective)) {
       setTargetPerspective(findPerspectiveForComponent(id))
     }
     const groups = groupsForComponent(id)

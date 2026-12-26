@@ -61,9 +61,11 @@ export interface FloatingEdgeData extends EdgeLabelSpec, Record<string, unknown>
   overContainer?: boolean
   /** True when the edge touches a hovered expanded container or one of its descendants; its label is drawn above that container. */
   overHoveredContainer?: boolean
+  /** True when an expanded container is hovered and the edge does not touch it; the edge is dimmed and drawn above that container. */
+  outsideHoveredContainer?: boolean
   /** True when the pointer is hovering over the connection line. */
   hovered?: boolean
-  /** True after hovering the connection line for the dwell delay, relocating the label and showing the info box. */
+  /** True after hovering the connection line for the dwell delay, showing the info box (on a label copy at `hoverPoint` when set). */
   hoverDetails?: boolean
   /** Pointer coordinates in flow space while hovering the connection. */
   hoverPoint?: { x: number; y: number }
@@ -388,6 +390,49 @@ export function edgePathPoint(
   return [x, y]
 }
 
+/** Returns the point on the edge path closest to `point`. */
+export function nearestEdgePathPoint(
+  sr: Rect,
+  tr: Rect,
+  sx: number,
+  sy: number,
+  tx: number,
+  ty: number,
+  style: ConnectorStyle = 'straight',
+  point: { x: number; y: number },
+): [number, number] {
+  if (style === 'straight') {
+    const dx = tx - sx
+    const dy = ty - sy
+    const lenSq = dx * dx + dy * dy
+    const t = lenSq > 0 ? clamp(((point.x - sx) * dx + (point.y - sy) * dy) / lenSq, 0, 1) : 0
+    return [sx + dx * t, sy + dy * t]
+  }
+  const distSq = (t: number) => {
+    const [x, y] = edgePathPoint(sr, tr, sx, sy, tx, ty, style, t)
+    return (x - point.x) ** 2 + (y - point.y) ** 2
+  }
+  const SAMPLES = 64
+  let bestT = 0
+  let bestD = Infinity
+  for (let i = 0; i <= SAMPLES; i++) {
+    const d = distSq(i / SAMPLES)
+    if (d < bestD) {
+      bestD = d
+      bestT = i / SAMPLES
+    }
+  }
+  let lo = Math.max(0, bestT - 1 / SAMPLES)
+  let hi = Math.min(1, bestT + 1 / SAMPLES)
+  for (let i = 0; i < 30; i++) {
+    const m1 = lo + (hi - lo) / 3
+    const m2 = hi - (hi - lo) / 3
+    if (distSq(m1) < distSq(m2)) hi = m2
+    else lo = m1
+  }
+  return edgePathPoint(sr, tr, sx, sy, tx, ty, style, (lo + hi) / 2)
+}
+
 export function edgeLabelPosition(
   sr: Rect,
   tr: Rect,
@@ -436,6 +481,7 @@ export function edgeLabelPosition(
 
 const LABEL_COLLISION_GAP = 3
 const LABEL_ENDPOINT_MARGIN = 4
+const LABEL_NAME_MARGIN = 4
 const LABEL_T_MIN = 0.12
 const LABEL_T_MAX = 0.88
 const OVERLAP_EPS = 1e-3
@@ -443,6 +489,16 @@ const RELAX_MAX_STEPS = 200
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v))
+}
+
+/** Lexicographic score comparison; the first three entries are overlap areas, later ones path-parameter distances. */
+function isLowerScore(a: readonly number[], b: readonly number[]): boolean {
+  for (let i = 0; i < a.length; i++) {
+    const eps = i < 3 ? OVERLAP_EPS : 1e-4
+    if (a[i] < b[i] - eps) return true
+    if (a[i] > b[i] + eps) return false
+  }
+  return false
 }
 
 function boxOverlapArea(
@@ -479,6 +535,7 @@ interface LabelPlacementItem {
   baseX: number
   baseY: number
   baseEpOverlap: number
+  baseNameOverlap: number
   t0: number
   t: number
   x: number
@@ -490,12 +547,14 @@ export interface EdgeLabelLayoutOptions {
   connectorStyle?: ConnectorStyle
   showLifecycleBadges?: boolean
   showConfidenceBadges?: boolean
+  /** Title text boxes of visible components and groups; labels avoid these first, then each other. */
+  nameRects?: readonly Rect[]
 }
 
 /**
- * Computes per-edge path parameters `t` in `[0, 1]` to de-overlap colliding edge labels.
- * Only edges whose baseline label boxes collide with another visible label are adjusted;
- * non-colliding edges (including already-clear bidirectional pairs) are omitted from the result.
+ * Computes per-edge path parameters `t` in `[0, 1]` that move labels off component/group names and off each other.
+ * Only edges whose baseline label box covers a name or collides with another visible label are adjusted;
+ * the rest (including already-clear bidirectional pairs) are omitted from the result.
  */
 export function computeEdgeLabelOffsets(
   edges: readonly Pick<Edge<FloatingEdgeData>, 'id' | 'source' | 'target' | 'data'>[],
@@ -516,6 +575,13 @@ export function computeEdgeLabelOffsets(
   ): number =>
     boxOverlapArea(x, y, item.hw, item.hh, item.sr.cx, item.sr.cy, item.sr.hw, item.sr.hh, LABEL_ENDPOINT_MARGIN) +
     boxOverlapArea(x, y, item.hw, item.hh, item.tr.cx, item.tr.cy, item.tr.hw, item.tr.hh, LABEL_ENDPOINT_MARGIN)
+
+  const nameRects = options.nameRects ?? []
+  const nameOverlap = (item: Pick<LabelPlacementItem, 'hw' | 'hh'>, x: number, y: number): number => {
+    let sum = 0
+    for (const r of nameRects) sum += boxOverlapArea(x, y, item.hw, item.hh, r.cx, r.cy, r.hw, r.hh, LABEL_NAME_MARGIN)
+    return sum
+  }
 
   const items: LabelPlacementItem[] = []
   for (const e of edges) {
@@ -566,6 +632,7 @@ export function computeEdgeLabelOffsets(
       baseX,
       baseY,
       baseEpOverlap,
+      baseNameOverlap: nameOverlap({ hw, hh }, baseX, baseY),
       t0,
       t: t0,
       x: baseX,
@@ -575,12 +642,12 @@ export function computeEdgeLabelOffsets(
   }
 
   const n = items.length
-  if (n < 2) return new Map()
+  if (n === 0) return new Map()
 
   const isBidirectionalPair = (a: LabelPlacementItem, b: LabelPlacementItem) =>
     a.hasReverse && b.hasReverse && a.source === b.target && a.target === b.source
 
-  // Find baseline collisions and group colliding edges into connected components.
+  // Group edges whose baseline labels collide into connected components; a label covering a name seeds its own.
   const adj: number[][] = Array.from({ length: n }, () => [])
   for (let i = 0; i < n; i++) {
     const a = items[i]
@@ -597,7 +664,7 @@ export function computeEdgeLabelOffsets(
   const visited = new Uint8Array(n)
   const clusters: number[][] = []
   for (let i = 0; i < n; i++) {
-    if (visited[i] || adj[i].length === 0) continue
+    if (visited[i] || (adj[i].length === 0 && items[i].baseNameOverlap <= OVERLAP_EPS)) continue
     const cluster: number[] = []
     const queue = [i]
     visited[i] = 1
@@ -657,7 +724,13 @@ export function computeEdgeLabelOffsets(
     // Phase 1: try both symmetric alternating polarities (-1,+1,-1... vs +1,-1,+1...) and pick the cleaner one.
     // On converging fan-out/fan-in rays, moving outer labels toward the wider end avoids pulling them together.
     const applyPolarity = (startSign: -1 | 1) => {
-      const trial = new Map<number, { t: number; x: number; y: number; moved: boolean; tDir: number; epExcess: number }>()
+      const trial = new Map<
+        number,
+        { t: number; x: number; y: number; moved: boolean; tDir: number; epExcess: number; nameOv: number }
+      >()
+      const fits = (item: LabelPlacementItem, x: number, y: number) =>
+        endpointOverlap(item, x, y) <= item.baseEpOverlap + OVERLAP_EPS &&
+        nameOverlap(item, x, y) <= item.baseNameOverlap + OVERLAP_EPS
       for (let rank = 0; rank < cluster.length; rank++) {
         const idx = cluster[rank]
         const item = items[idx]
@@ -680,24 +753,27 @@ export function computeEdgeLabelOffsets(
         let chosenT = clamp(item.t0 + tDir * step, LABEL_T_MIN, LABEL_T_MAX)
         let [cx, cy] = evalPoint(item, chosenT)
         for (let attempt = 0; attempt < 6; attempt++) {
-          if (endpointOverlap(item, cx, cy) <= item.baseEpOverlap + OVERLAP_EPS) break
+          if (fits(item, cx, cy)) break
           step *= 0.5
           chosenT = clamp(item.t0 + tDir * step, LABEL_T_MIN, LABEL_T_MAX)
           ;[cx, cy] = evalPoint(item, chosenT)
         }
-        if (endpointOverlap(item, cx, cy) > item.baseEpOverlap + OVERLAP_EPS) {
+        if (!fits(item, cx, cy)) {
           chosenT = item.t0
           ;[cx, cy] = [item.baseX, item.baseY]
         }
         const epExcess = Math.max(0, endpointOverlap(item, cx, cy) - item.baseEpOverlap)
-        trial.set(idx, { t: chosenT, x: cx, y: cy, moved: Math.abs(chosenT - item.t0) > 1e-4, tDir, epExcess })
+        const nameOv = nameOverlap(item, cx, cy)
+        trial.set(idx, { t: chosenT, x: cx, y: cy, moved: Math.abs(chosenT - item.t0) > 1e-4, tDir, epExcess, nameOv })
       }
+      let totalName = 0
       let totalEp = 0
       let totalOv = 0
       for (let i = 0; i < cluster.length; i++) {
         const ai = cluster[i]
         const a = items[ai]
         const ta = trial.get(ai)!
+        totalName += ta.nameOv
         totalEp += ta.epExcess
         for (let j = i + 1; j < cluster.length; j++) {
           const bi = cluster[j]
@@ -706,16 +782,12 @@ export function computeEdgeLabelOffsets(
           totalOv += boxOverlapArea(ta.x, ta.y, a.hw, a.hh, tb.x, tb.y, b.hw, b.hh, LABEL_COLLISION_GAP)
         }
       }
-      return { trial, totalEp, totalOv }
+      return { trial, score: [totalName, totalEp, totalOv] }
     }
 
     const neg = applyPolarity(-1)
     const pos = applyPolarity(1)
-    const chosen =
-      pos.totalEp < neg.totalEp - OVERLAP_EPS ||
-      (Math.abs(pos.totalEp - neg.totalEp) <= OVERLAP_EPS && pos.totalOv < neg.totalOv - OVERLAP_EPS)
-        ? pos
-        : neg
+    const chosen = isLowerScore(pos.score, neg.score) ? pos : neg
 
     for (const idx of cluster) {
       const item = items[idx]
@@ -733,13 +805,19 @@ export function computeEdgeLabelOffsets(
       let changed = false
       for (const idx of cluster) {
         const item = items[idx]
-        const curLabelOv = totalLabelOverlap(idx, item.x, item.y)
-        const curEpExcess = Math.max(0, endpointOverlap(item, item.x, item.y) - item.baseEpOverlap)
-        if (curLabelOv <= OVERLAP_EPS && curEpExcess <= OVERLAP_EPS) continue
+        const tDir = prefDirs.get(idx) ?? 1
+        // Ranked: name overlap, extra endpoint-card overlap, label overlap, distance from t0, moving against tDir.
+        const scoreAt = (t: number, x: number, y: number) => [
+          nameOverlap(item, x, y),
+          Math.max(0, endpointOverlap(item, x, y) - item.baseEpOverlap),
+          totalLabelOverlap(idx, x, y),
+          Math.abs(t - item.t0),
+          (t - item.t0) * tDir >= -1e-4 ? 0 : 1,
+        ]
+        let best = { t: item.t, x: item.x, y: item.y, score: scoreAt(item.t, item.x, item.y) }
+        if (best.score[0] <= OVERLAP_EPS && best.score[1] <= OVERLAP_EPS && best.score[2] <= OVERLAP_EPS) continue
 
         const tierDt = tierDts.get(idx) ?? 0.1
-        const tDir = prefDirs.get(idx) ?? 1
-
         const candidates: number[] = [item.t, item.t0]
         for (const k of [0.5, 1, 1.5, 2, 2.5, 3, 4]) {
           candidates.push(clamp(item.t0 + tDir * k * tierDt, LABEL_T_MIN, LABEL_T_MAX))
@@ -749,45 +827,17 @@ export function computeEdgeLabelOffsets(
           candidates.push(LABEL_T_MIN + ((LABEL_T_MAX - LABEL_T_MIN) * s) / GRID_STEPS)
         }
 
-        let bestT = item.t
-        let bestX = item.x
-        let bestY = item.y
-        let bestEpExcess = curEpExcess
-        let bestLabelOv = curLabelOv
-        let bestDist = Math.abs(item.t - item.t0)
-        let bestDirPenalty = (item.t - item.t0) * tDir >= -1e-4 ? 0 : 1
-
         for (const candT of candidates) {
           const [cx, cy] = evalPoint(item, candT)
-          const epExcess = Math.max(0, endpointOverlap(item, cx, cy) - item.baseEpOverlap)
-          if (epExcess > bestEpExcess + OVERLAP_EPS) continue
-          const labelOv = totalLabelOverlap(idx, cx, cy)
-          const dist = Math.abs(candT - item.t0)
-          const dirPenalty = (candT - item.t0) * tDir >= -1e-4 ? 0 : 1
-
-          const isBetter =
-            epExcess < bestEpExcess - OVERLAP_EPS ||
-            (Math.abs(epExcess - bestEpExcess) <= OVERLAP_EPS &&
-              (labelOv < bestLabelOv - OVERLAP_EPS ||
-                (Math.abs(labelOv - bestLabelOv) <= OVERLAP_EPS &&
-                  (dist < bestDist - 1e-4 || (Math.abs(dist - bestDist) <= 1e-4 && dirPenalty < bestDirPenalty)))))
-
-          if (isBetter) {
-            bestT = candT
-            bestX = cx
-            bestY = cy
-            bestEpExcess = epExcess
-            bestLabelOv = labelOv
-            bestDist = dist
-            bestDirPenalty = dirPenalty
-          }
+          const score = scoreAt(candT, cx, cy)
+          if (isLowerScore(score, best.score)) best = { t: candT, x: cx, y: cy, score }
         }
 
-        if (Math.abs(bestT - item.t) > 1e-4) {
-          item.t = bestT
-          item.x = bestX
-          item.y = bestY
-          item.moved = Math.abs(bestT - item.t0) > 1e-4
+        if (Math.abs(best.t - item.t) > 1e-4) {
+          item.t = best.t
+          item.x = best.x
+          item.y = best.y
+          item.moved = Math.abs(best.t - item.t0) > 1e-4
           changed = true
         }
       }
@@ -810,6 +860,7 @@ export function computeEdgeLabelOffsets(
       for (const idx of relaxOrder) {
         const item = items[idx]
         if (!item.moved) continue
+        const curNameOv = nameOverlap(item, item.x, item.y)
         const curLabelOv = totalLabelOverlap(idx, item.x, item.y)
         const curEpExcess = Math.max(0, endpointOverlap(item, item.x, item.y) - item.baseEpOverlap)
         // Walk from t0 towards the current t in ~1px steps; the first acceptable spot is the closest one.
@@ -819,6 +870,7 @@ export function computeEdgeLabelOffsets(
         for (let s = 0; s < steps; s++) {
           const candT = item.t0 + (span * s) / steps
           const [cx, cy] = s === 0 ? [item.baseX, item.baseY] : evalPoint(item, candT)
+          if (nameOverlap(item, cx, cy) > curNameOv + OVERLAP_EPS) continue
           if (totalLabelOverlap(idx, cx, cy) > curLabelOv + OVERLAP_EPS) continue
           if (Math.max(0, endpointOverlap(item, cx, cy) - item.baseEpOverlap) > curEpExcess + OVERLAP_EPS) continue
           item.t = candT
@@ -898,8 +950,21 @@ export function isEdgeLabelInView(
   return cx - hw >= 0 && cy - hh >= 0 && cx + hw <= size.width && cy + hh <= size.height
 }
 
-/** Returns the hover pointer position when active, or the default edge label position otherwise. */
-export function resolvedEdgeLabelPosition(
+export interface EdgeLabelPlacement {
+  x: number
+  y: number
+  /** True for the copy drawn near the hover pointer while the original label stays at its default position. */
+  hoverCopy: boolean
+  /** True when this placement carries the hover info box. */
+  showInfo: boolean
+}
+
+/**
+ * Returns where to draw the edge label: at its default position, plus a copy on the path point nearest
+ * the hover pointer (carrying the info box) when hovering the line away from the label. The original is
+ * dropped when the copy would overlap it.
+ */
+export function edgeLabelPlacements(
   sr: Rect,
   tr: Rect,
   sx: number,
@@ -907,9 +972,19 @@ export function resolvedEdgeLabelPosition(
   tx: number,
   ty: number,
   data: FloatingEdgeData,
-): [number, number] {
-  if (data.hoverDetails && data.hoverPoint) return [data.hoverPoint.x, data.hoverPoint.y]
-  return edgeLabelPosition(sr, tr, sx, sy, tx, ty, data)
+): EdgeLabelPlacement[] {
+  const hoverPoint = data.hoverDetails ? data.hoverPoint : undefined
+  const [lx, ly] = edgeLabelPosition(sr, tr, sx, sy, tx, ty, data)
+  if (!hoverPoint) {
+    if (!hasVisibleEdgeLabel(data) && !data.hoverDetails) return []
+    return [{ x: lx, y: ly, hoverCopy: false, showInfo: !!data.hoverDetails }]
+  }
+  const [cx, cy] = nearestEdgePathPoint(sr, tr, sx, sy, tx, ty, data.connectorStyle, hoverPoint)
+  const copy: EdgeLabelPlacement = { x: cx, y: cy, hoverCopy: true, showInfo: true }
+  if (!hasVisibleEdgeLabel(data)) return [copy]
+  const { width, height } = estimateEdgeLabelSize(data, data.showLifecycleBadges, data.showConfidenceBadges)
+  const overlapsOriginal = boxOverlapArea(lx, ly, width / 2, height / 2, cx, cy, width / 2, height / 2) > 0
+  return overlapsOriginal ? [copy] : [{ x: lx, y: ly, hoverCopy: false, showInfo: false }, copy]
 }
 
 export function FloatingEdge({ id, source, target, data, selected, markerEnd }: EdgeProps<Edge<FloatingEdgeData>>) {
@@ -926,7 +1001,7 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
   const { path } = edgePath(sr, tr, sx, sy, tx, ty, data.connectorStyle)
   const items = data.stepItems
   const showLabel = hasVisibleEdgeLabel(data)
-  const [lx, ly] = resolvedEdgeLabelPosition(sr, tr, sx, sy, tx, ty, data)
+  const placements = edgeLabelPlacements(sr, tr, sx, sy, tx, ty, data)
   const srcInfo = data.hoverDetails ? endpointSummary(s) : null
   const tgtInfo = data.hoverDetails ? endpointSummary(t) : null
   const linkClass = data.linkDirection ? `edge-${data.linkDirection}` : undefined
@@ -950,88 +1025,91 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
           <animateMotion dur={motion.dur} begin={motion.begin} repeatCount="indefinite" path={path} />
         </circle>
       )}
-      {(showLabel || data.hoverDetails) && (
+      {placements.length > 0 && (
         <EdgeLabelRenderer>
-          <div
-            data-edge-id={id}
-            className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}${data.overHoveredContainer ? ' over-hovered-container' : ''}${data.hovered ? ' hovered' : ''}${data.hoverDetails ? ' hover-details' : ''}${data.hoverDetails && data.hoverPoint ? ' hover-relocated' : ''}${data.dimmed ? ' dimmed' : ''}`}
-            style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
-            onMouseEnter={(ev) => {
-              if (!data.dimmed) {
-                onEdgeLabelHover(id, true, {
-                  clientPoint: { x: ev.clientX, y: ev.clientY },
-                  shiftKey: ev.shiftKey,
-                })
-              }
-            }}
-            onMouseLeave={() => onEdgeLabelHover(id, false)}
-          >
-            {showLabel &&
-              (items ?? [{ n: data.step, name: data.label, lifecycle: data.lifecycle, confidence: data.confidence }]).map((i) => {
-                const labelSelected = isEdgeLabelSelected(selected, data.activeStep, i.n)
-                return (
-                  <div
-                    key={i.n ?? 'label'}
-                    className={`edge-label${labelSelected ? ' selected' : ''}${linkClass ? ` ${linkClass}` : ''}`}
-                    onClick={(ev) => {
-                      if (data.dimmed) return
-                      if (i.n !== undefined) ev.stopPropagation()
-                      selectEdge(id, data.connectionIds, source, target, i.n !== undefined ? Number(i.n) : undefined)
-                    }}
-                  >
-                    {i.n && <span className="edge-step">{i.n}</span>}
-                    {i.name && <FitText text={i.name} />}
-                    <EdgeBadges
-                      lifecycle={i.lifecycle}
-                      confidence={i.confidence}
-                      showLifecycle={data.showLifecycleBadges}
-                      showConfidence={data.showConfidenceBadges}
-                    />
-                  </div>
-                )
-              })}
-            {data.hoverDetails && (srcInfo || tgtInfo) && (
-              <div className="edge-hover-info">
-                {[srcInfo, tgtInfo].map(
-                  (info, idx) =>
-                    info && (
-                      <div key={idx} className="edge-hover-row">
-                        {idx === 1 && <UiIcon name="corner-down-right" size={14} className="edge-hover-arrow" />}
-                        <span
-                          className={`entity-type-icon${info.kind === 'component' ? ` ${typeClass(info.componentType)}` : ''}`}
-                        >
-                          {info.kind === 'container' ? (
-                            <UiIcon name="folder-open" size={13} />
-                          ) : (
-                            <TypeIcon type={info.componentType} size={13} />
-                          )}
-                        </span>
-                        <span className="edge-hover-name">{info.name}</span>
-                        {info.typeLabel && <span className="edge-hover-type">· {info.typeLabel}</span>}
-                      </div>
-                    ),
-                )}
-                {data.hoverDescriptions && data.hoverDescriptions.length > 0 && (
-                  <div className="edge-hover-description">
-                    {data.hoverDescriptions.length === 1 ? (
-                      data.hoverDescriptions[0].description
-                    ) : (
-                      <div className="edge-hover-description-list">
-                        {data.hoverDescriptions.map((item, idx) => (
-                          <div key={idx} className="edge-hover-description-item">
-                            <div className="edge-hover-description-title">
-                              {item.name ? `${idx + 1}. ${item.name}` : `${idx + 1}.`}
+          {placements.map(({ x, y, hoverCopy, showInfo }) => (
+            <div
+              key={hoverCopy ? 'hover-copy' : 'label'}
+              data-edge-id={id}
+              className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}${data.overHoveredContainer ? ' over-hovered-container' : ''}${data.outsideHoveredContainer ? ' outside-hovered-container' : ''}${data.hovered ? ' hovered' : ''}${showInfo ? ' hover-details' : ''}${hoverCopy ? ' hover-relocated' : ''}${data.dimmed ? ' dimmed' : ''}`}
+              style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
+              onMouseEnter={(ev) => {
+                if (!data.dimmed) {
+                  onEdgeLabelHover(id, true, {
+                    clientPoint: { x: ev.clientX, y: ev.clientY },
+                    shiftKey: ev.shiftKey,
+                  })
+                }
+              }}
+              onMouseLeave={() => onEdgeLabelHover(id, false)}
+            >
+              {showLabel &&
+                (items ?? [{ n: data.step, name: data.label, lifecycle: data.lifecycle, confidence: data.confidence }]).map((i) => {
+                  const labelSelected = isEdgeLabelSelected(selected, data.activeStep, i.n)
+                  return (
+                    <div
+                      key={i.n ?? 'label'}
+                      className={`edge-label${labelSelected ? ' selected' : ''}${linkClass ? ` ${linkClass}` : ''}`}
+                      onClick={(ev) => {
+                        if (data.dimmed) return
+                        if (i.n !== undefined) ev.stopPropagation()
+                        selectEdge(id, data.connectionIds, source, target, i.n !== undefined ? Number(i.n) : undefined)
+                      }}
+                    >
+                      {i.n && <span className="edge-step">{i.n}</span>}
+                      {i.name && <FitText text={i.name} />}
+                      <EdgeBadges
+                        lifecycle={i.lifecycle}
+                        confidence={i.confidence}
+                        showLifecycle={data.showLifecycleBadges}
+                        showConfidence={data.showConfidenceBadges}
+                      />
+                    </div>
+                  )
+                })}
+              {showInfo && (srcInfo || tgtInfo) && (
+                <div className="edge-hover-info">
+                  {[srcInfo, tgtInfo].map(
+                    (info, idx) =>
+                      info && (
+                        <div key={idx} className="edge-hover-row">
+                          {idx === 1 && <UiIcon name="corner-down-right" size={14} className="edge-hover-arrow" />}
+                          <span
+                            className={`entity-type-icon${info.kind === 'component' ? ` ${typeClass(info.componentType)}` : ''}`}
+                          >
+                            {info.kind === 'container' ? (
+                              <UiIcon name="folder-open" size={13} />
+                            ) : (
+                              <TypeIcon type={info.componentType} size={13} />
+                            )}
+                          </span>
+                          <span className="edge-hover-name">{info.name}</span>
+                          {info.typeLabel && <span className="edge-hover-type">· {info.typeLabel}</span>}
+                        </div>
+                      ),
+                  )}
+                  {data.hoverDescriptions && data.hoverDescriptions.length > 0 && (
+                    <div className="edge-hover-description">
+                      {data.hoverDescriptions.length === 1 ? (
+                        data.hoverDescriptions[0].description
+                      ) : (
+                        <div className="edge-hover-description-list">
+                          {data.hoverDescriptions.map((item, idx) => (
+                            <div key={idx} className="edge-hover-description-item">
+                              <div className="edge-hover-description-title">
+                                {item.name ? `${idx + 1}. ${item.name}` : `${idx + 1}.`}
+                              </div>
+                              <div className="edge-hover-description-text">{item.description}</div>
                             </div>
-                            <div className="edge-hover-description-text">{item.description}</div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
         </EdgeLabelRenderer>
       )}
     </>

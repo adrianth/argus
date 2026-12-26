@@ -16,6 +16,7 @@ import {
   containerTopPadding,
   formatLayoutLabel,
   layoutForOuterInner,
+  nodeNameRect,
   snapToGrid,
   splitLayoutKind,
   type Box,
@@ -99,6 +100,47 @@ describe('computeLayout grid alignment', () => {
     expect(containerTopPadding('Online Data Services Extended', 226, 1, () => 165)).toBe(75)
     // Without a chevron (memberCount = 0), available width increases by 32px to 199px (191px with slack).
     expect(containerTopPadding('Empty Container Title', 226, 0, () => 185)).toBe(CONTAINER_PADDING.top)
+  })
+
+  describe('nodeNameRect', () => {
+    const card = { kind: 'component' as const, label: 'API', x: 0, y: 0, width: 195, height: 60 }
+
+    it('places a one-line component title right of the icon, above the subtitle', () => {
+      // Available text width is 195 - 64.5 = 130.5; title + subtitle (16.8 + 17.4) are centred in 60px.
+      const rect = nodeNameRect(card, () => 40)!
+      expect(rect.cx).toBe(69)
+      expect(rect.cy).toBeCloseTo(12.9 + 8.4)
+      expect(rect.hw).toBe(20)
+      expect(rect.hh).toBeCloseTo(8.4)
+    })
+
+    it('clamps a wrapping component title to two full-width lines', () => {
+      const rect = nodeNameRect(card, () => 300)!
+      expect(rect.hw * 2).toBeCloseTo(130.5)
+      expect(rect.hh * 2).toBeCloseTo(33.6)
+      expect(rect.cx - rect.hw).toBe(49)
+    })
+
+    it('assumes a wrapped full-width title when no canvas can measure text', () => {
+      const rect = nodeNameRect(card, () => Infinity)!
+      expect(rect.hw * 2).toBeCloseTo(130.5)
+      expect(rect.hh * 2).toBeCloseTo(33.6)
+    })
+
+    it('places a group title after the chevron and leaves room for the collapsed member badge', () => {
+      const group = { kind: 'container' as const, label: 'Payments', x: 100, y: 50, width: 225, height: 75, memberCount: 3 }
+      // Expanded: 225 - 3 - 24 - 32 = 166px available, so a 150px title fits on one line (with 8px slack).
+      expect(nodeNameRect(group, () => 150)).toEqual({ cx: 100 + 45.5 + 75, cy: 61.5 + 12, hw: 75, hh: 12 })
+      // Collapsed: the badge (8px gap + 14px padding + 7px digit) leaves 137px, so the same title wraps.
+      const collapsed = nodeNameRect({ ...group, collapsed: true }, () => 150)!
+      expect(collapsed.hw * 2).toBe(137)
+      expect(collapsed.hh * 2).toBe(48)
+    })
+
+    it('returns null for an empty title or a card too narrow for text', () => {
+      expect(nodeNameRect({ ...card, label: '' }, () => 40)).toBeNull()
+      expect(nodeNameRect({ ...card, width: 60 }, () => 40)).toBeNull()
+    })
   })
 
   it('lays out cyclic and disconnected graphs in radial without falling back to layered', async () => {

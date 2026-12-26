@@ -74,6 +74,8 @@ export interface ContainerData extends Record<string, unknown> {
   collapsed: boolean
   memberCount: number
   depth?: number
+  /** True when the group is collapsed and its hidden contents include a selected component or group. */
+  holdsSelection?: boolean
 }
 
 export { typeClass }
@@ -137,7 +139,7 @@ export function ContainerNode({ id, data, selected }: NodeProps<Node<ContainerDa
   const { toggleContainer } = useActions()
   return (
     <div
-      className={`node container${data.collapsed ? ' collapsed' : ''}${selected ? ' selected' : ''}`}
+      className={`node container${data.collapsed ? ' collapsed' : ''}${selected ? ' selected' : ''}${data.holdsSelection ? ' holds-selection' : ''}`}
       style={{ '--depth': data.depth ?? 0 } as CSSProperties}
     >
       <Handles />

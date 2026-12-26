@@ -7,6 +7,7 @@ import {
   EdgeBadges,
   computeEdgeLabelOffsets,
   edgeEndpoints,
+  edgeLabelPlacements,
   edgeLabelPosition,
   edgeMotionTiming,
   edgePath,
@@ -19,12 +20,13 @@ import {
   isEdgeLabelInView,
   isEdgeLabelSelected,
   isPointInEdgeLabelBox,
+  nearestEdgePathPoint,
   rectFace,
-  resolvedEdgeLabelPosition,
   type ConnectorStyle,
   type FloatingEdgeData,
   type Rect,
 } from './FloatingEdge'
+import { nodeNameRect } from '../layout'
 import { LifecycleBadge } from './nodes'
 
 const parseSeconds = (v?: string) => (v ? parseFloat(v) : 0)
@@ -279,22 +281,77 @@ describe('bidirectional edge label positioning', () => {
 })
 
 describe('hover label positioning and endpoint summary', () => {
-  it('centers the label on hoverPoint only when hoverDetails is active, and falls back to midpoint otherwise', () => {
+  it('keeps the label at its midpoint and adds a copy with the info box on the line nearest hoverPoint while hoverDetails is active', () => {
     const sr: Rect = { cx: 0, cy: 0, hw: 50, hh: 25 }
-    const tr: Rect = { cx: 200, cy: 0, hw: 50, hh: 25 }
+    const tr: Rect = { cx: 300, cy: 0, hw: 50, hh: 25 }
     const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, false)
+    const mid = { x: (sx + tx) / 2, y: (sy + ty) / 2 }
     const hovered: FloatingEdgeData = {
       connectionIds: ['c1'],
       label: 'HTTPS',
       hovered: true,
       hoverDetails: true,
-      hoverPoint: { x: 142, y: 18 },
+      hoverPoint: { x: 220, y: 18 },
     }
-    expect(resolvedEdgeLabelPosition(sr, tr, sx, sy, tx, ty, hovered)).toEqual([142, 18])
-    expect(resolvedEdgeLabelPosition(sr, tr, sx, sy, tx, ty, { ...hovered, hoverDetails: false })).toEqual([
-      (sx + tx) / 2,
-      (sy + ty) / 2,
+    expect(edgeLabelPlacements(sr, tr, sx, sy, tx, ty, hovered)).toEqual([
+      { ...mid, hoverCopy: false, showInfo: false },
+      { x: 220, y: 0, hoverCopy: true, showInfo: true },
     ])
+    expect(edgeLabelPlacements(sr, tr, sx, sy, tx, ty, { ...hovered, hoverDetails: false })).toEqual([
+      { ...mid, hoverCopy: false, showInfo: false },
+    ])
+    expect(edgeLabelPlacements(sr, tr, sx, sy, tx, ty, { ...hovered, hoverPoint: undefined })).toEqual([
+      { ...mid, hoverCopy: false, showInfo: true },
+    ])
+  })
+
+  it('drops the original label when the hover copy would overlap it', () => {
+    const sr: Rect = { cx: 0, cy: 0, hw: 50, hh: 25 }
+    const tr: Rect = { cx: 300, cy: 0, hw: 50, hh: 25 }
+    const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, false)
+    const mid = (sx + tx) / 2
+    const { width } = estimateEdgeLabelSize({ label: 'HTTPS' })
+    const at = (x: number): FloatingEdgeData => ({
+      connectionIds: ['c1'],
+      label: 'HTTPS',
+      hoverDetails: true,
+      hoverPoint: { x, y: 12 },
+    })
+    expect(edgeLabelPlacements(sr, tr, sx, sy, tx, ty, at(mid + width - 1))).toEqual([
+      { x: mid + width - 1, y: 0, hoverCopy: true, showInfo: true },
+    ])
+    expect(edgeLabelPlacements(sr, tr, sx, sy, tx, ty, at(mid + width + 1))).toHaveLength(2)
+  })
+
+  it('draws only the pointer copy for unlabeled edges, and nothing when not hovered', () => {
+    const sr: Rect = { cx: 0, cy: 0, hw: 50, hh: 25 }
+    const tr: Rect = { cx: 200, cy: 0, hw: 50, hh: 25 }
+    const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, false)
+    const unlabeled: FloatingEdgeData = { connectionIds: ['c1'], hoverDetails: true, hoverPoint: { x: 142, y: 18 } }
+    expect(edgeLabelPlacements(sr, tr, sx, sy, tx, ty, unlabeled)).toEqual([
+      { x: 142, y: 0, hoverCopy: true, showInfo: true },
+    ])
+    expect(edgeLabelPlacements(sr, tr, sx, sy, tx, ty, { connectionIds: ['c1'] })).toEqual([])
+  })
+
+  it('snaps the hover point onto the edge path for straight and sinusoid connectors', () => {
+    const sr: Rect = { cx: 0, cy: 0, hw: 50, hh: 25 }
+    const tr: Rect = { cx: 300, cy: 200, hw: 50, hh: 25 }
+    const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, false)
+
+    const [ax, ay] = nearestEdgePathPoint(sr, tr, sx, sy, tx, ty, 'straight', { x: 150, y: 60 })
+    expect((ax - sx) * (ty - sy) - (ay - sy) * (tx - sx)).toBeCloseTo(0, 6)
+    expect(nearestEdgePathPoint(sr, tr, sx, sy, tx, ty, 'straight', { x: -500, y: -500 })).toEqual([sx, sy])
+
+    const onCurve = edgePathPoint(sr, tr, sx, sy, tx, ty, 'sinusoid', 0.3)
+    const [bx, by] = nearestEdgePathPoint(sr, tr, sx, sy, tx, ty, 'sinusoid', { x: onCurve[0] + 0.5, y: onCurve[1] - 0.5 })
+    expect(Math.hypot(bx - onCurve[0], by - onCurve[1])).toBeLessThan(1)
+    for (let i = 0; i <= 20; i++) {
+      const [cx, cy] = edgePathPoint(sr, tr, sx, sy, tx, ty, 'sinusoid', i / 20)
+      const p = { x: cx + 6, y: cy - 6 }
+      const [nx, ny] = nearestEdgePathPoint(sr, tr, sx, sy, tx, ty, 'sinusoid', p)
+      expect(Math.hypot(nx - p.x, ny - p.y)).toBeLessThanOrEqual(Math.hypot(cx - p.x, cy - p.y) + 1e-3)
+    }
   })
 
   it('reports whether the default edge label is in view', () => {
@@ -421,8 +478,9 @@ describe('edge label collision avoidance', () => {
     edges: { id: string; source: string; target: string; data: FloatingEdgeData }[],
     nodeRects: Map<string, Rect>,
     connectorStyle: ConnectorStyle = 'straight',
+    nameRects: Rect[] = [],
   ) {
-    const offsets = computeEdgeLabelOffsets(edges, nodeRects, { connectorStyle })
+    const offsets = computeEdgeLabelOffsets(edges, nodeRects, { connectorStyle, nameRects })
     return edges.map((e) => {
       const sr = nodeRects.get(e.source)!
       const tr = nodeRects.get(e.target)!
@@ -642,6 +700,96 @@ describe('edge label collision avoidance', () => {
     const verticalGap = steer.y - steer.height / 2 - (auth.y + auth.height / 2)
     expect(verticalGap).toBeGreaterThanOrEqual(0)
     expect(verticalGap).toBeLessThanOrEqual(5)
+  })
+
+  function nameOverlapArea(box: { x: number; y: number; width: number; height: number }, names: Rect[], margin = 0) {
+    let sum = 0
+    for (const r of names) {
+      const ox = box.width / 2 + r.hw + margin - Math.abs(box.x - r.cx)
+      const oy = box.height / 2 + r.hh + margin - Math.abs(box.y - r.cy)
+      if (ox > 0 && oy > 0) sum += ox * oy
+    }
+    return sum
+  }
+
+  it('moves a lone label off the title of a component its line passes over', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['a', { cx: 0, cy: 0, hw: 90, hh: 30 }],
+      ['b', { cx: 0, cy: 400, hw: 90, hh: 30 }],
+    ])
+    const crossed = nodeNameRect({ kind: 'component', label: 'Ledger', x: -60, y: 170, width: 195, height: 60 }, () => 50)!
+    const edges = [{ id: 'ab', source: 'a', target: 'b', data: { connectionIds: ['c1'], label: 'Writes entries' } }]
+
+    const [base] = placedBoxes(edges, nodeRects)
+    expect(nameOverlapArea(base, [crossed])).toBeGreaterThan(0)
+
+    const [box] = placedBoxes(edges, nodeRects, 'straight', [crossed])
+    expect(box.labelT).toBeDefined()
+    expect(nameOverlapArea(box, [crossed], 4)).toBe(0)
+  })
+
+  it("moves a label off its own endpoint's title towards the other end", () => {
+    const nodeRects = new Map<string, Rect>([
+      ['web', { cx: 0, cy: 0, hw: 100, hh: 30 }],
+      ['api', { cx: 300, cy: 0, hw: 100, hh: 30 }],
+    ])
+    const names = [
+      nodeNameRect({ kind: 'component', label: 'Web', x: -100, y: -30, width: 200, height: 60 }, () => 30)!,
+      nodeNameRect({ kind: 'component', label: 'Payments API', x: 200, y: -30, width: 200, height: 60 }, () => 100)!,
+    ]
+    const edges = [
+      { id: 'e', source: 'web', target: 'api', data: { connectionIds: ['c1'], label: 'Submit card authorization request' } },
+    ]
+
+    const [base] = placedBoxes(edges, nodeRects)
+    expect(nameOverlapArea(base, names)).toBeGreaterThan(0)
+
+    const [box] = placedBoxes(edges, nodeRects, 'straight', names)
+    expect(box.x).toBeLessThan(base.x)
+    expect(nameOverlapArea(box, names, 4)).toBe(0)
+  })
+
+  it('moves a label off a group header name for both connector styles', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['a', { cx: 0, cy: 0, hw: 90, hh: 30 }],
+      ['b', { cx: 0, cy: 420, hw: 90, hh: 30 }],
+    ])
+    const header = nodeNameRect(
+      { kind: 'container', label: 'Core platform', x: -40, y: 190, width: 300, height: 200, memberCount: 2 },
+      () => 110,
+    )!
+    const edges = [{ id: 'ab', source: 'a', target: 'b', data: { connectionIds: ['c1'], label: 'Sync' } }]
+
+    for (const style of CONNECTOR_STYLES) {
+      const [base] = placedBoxes(edges, nodeRects, style)
+      expect(nameOverlapArea(base, [header])).toBeGreaterThan(0)
+      const [box] = placedBoxes(edges, nodeRects, style, [header])
+      expect(nameOverlapArea(box, [header], 4)).toBe(0)
+    }
+  })
+
+  it('settles on the least name overlap when no spot along the line is clear', () => {
+    const sr: Rect = { cx: 0, cy: 0, hw: 100, hh: 30 }
+    const tr: Rect = { cx: 300, cy: 0, hw: 100, hh: 30 }
+    const nodeRects = new Map<string, Rect>([
+      ['web', sr],
+      ['api', tr],
+    ])
+    const names = [
+      nodeNameRect({ kind: 'component', label: 'Customer web portal', x: -100, y: -30, width: 200, height: 60 }, () => 135)!,
+      nodeNameRect({ kind: 'component', label: 'Payments API', x: 200, y: -30, width: 200, height: 60 }, () => 100)!,
+    ]
+    const data: FloatingEdgeData = { connectionIds: ['c1'], label: 'Submit card authorization request' }
+    const edges = [{ id: 'e', source: 'web', target: 'api', data }]
+
+    const [box] = placedBoxes(edges, nodeRects, 'straight', names)
+    const chosen = nameOverlapArea(box, names, 4)
+    expect(chosen).toBeGreaterThan(0)
+    const [sx, sy, tx, ty] = edgeEndpoints(sr, tr)
+    for (let s = 0; s <= 18; s++) {
+      const [x, y] = edgeLabelPosition(sr, tr, sx, sy, tx, ty, { ...data, labelT: 0.12 + (0.76 * s) / 18 })
+      expect(chosen).toBeLessThanOrEqual(nameOverlapArea({ x, y, width: box.width, height: box.height }, names, 4) + 1e-6)
+    }
   })
 
   it('keeps isPointInEdgeLabelBox in sync when labelT shifts a label off the midpoint', () => {

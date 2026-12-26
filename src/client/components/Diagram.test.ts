@@ -1,18 +1,25 @@
 import { NodeChangeset } from '@xyflow/react'
 import { describe, expect, it, vi } from 'vitest'
+import { CONTAINER_PADDING, containerTopPadding } from '../layout'
 import {
   advanceEdgeHoverOnMove,
   areLayoutNodesUnchanged,
   attachViewportGestures,
   boundsOfBoxes,
+  collapsedContainersHoldingSelection,
+  collectAncestorContainerIds,
+  componentsToSelectAll,
   computeAbsoluteBoxes,
   computeEdgeZIndex,
   computeNodeZIndex,
   computeReadableFocusViewport,
+  countSelectedComponents,
+  createDragContainerFitController,
   createFullscreenRecenterController,
   createLayoutCache,
   createLongPressController,
   diagramShortcutAction,
+  DRAG_FIT_DEBOUNCE_MS,
   edgeArrowSize,
   edgeHoverDescriptions,
   edgeLinkDirection,
@@ -20,16 +27,18 @@ import {
   enterEdgeHover,
   enterNodeHover,
   exitNativeFullscreen,
-  filterNodeChangesForDrag,
   FIT_FLOW_PADDING,
   FIT_PADDING_MAX_PX,
   FIT_PADDING_MIN_PX,
   FIT_VIEW_MAX_ZOOM,
+  fitContainersInNodes,
   fitPaddingPxForBounds,
   getConnectedNodeIds,
   getFullscreenElement,
+  getSelectedComponentNames,
   getSelectedNodeState,
   hasExceededLongPressThreshold,
+  isEdgeDimmedByContainerHover,
   isEdgeDimmedBySelection,
   isEdgeSelected,
   isIosPlatform,
@@ -41,9 +50,11 @@ import {
   LONG_PRESS_MOVE_THRESHOLD_PX,
   MAX_ZOOM,
   MIN_ZOOM,
-  nodesAfterNodeClick,
+  multiSelectionAfterBoxChanges,
+  multiSelectionAfterNodeClick,
   pinchViewport,
   preservedNodeMeasured,
+  reconcilePostFitDragChanges,
   requestNativeFullscreen,
   resolveEdgeHoverPoint,
   resolveEdgeHoverState,
@@ -53,6 +64,7 @@ import {
   shouldHideEdgeHoverCursor,
   shouldShowComponentDescription,
   shouldSuppressMouseHover,
+  takeNodeSelectChanges,
   viewportAnchoredAfterSpacing,
   viewportCenterInFlow,
   viewportFittingBounds,
@@ -470,89 +482,123 @@ describe('full screen viewport centering', () => {
 
 describe('Diagram node click selection', () => {
   it('unselects only the last clicked entity when multiple entities or containers are selected', () => {
-    const nodes = [
-      { id: 'comp-a', selected: true },
-      { id: 'container-b', selected: true },
-      { id: 'comp-c', selected: true },
-    ]
+    const multi = new Set(['comp-a', 'container-b', 'comp-c'])
     const selection = { type: 'entity' as const, id: 'comp-c' }
 
     expect(selectionAfterNodeClick({ id: 'comp-c', selected: true }, selection)).toBeNull()
-    expect(nodesAfterNodeClick(nodes, { id: 'comp-c', selected: true }, selection, false)).toEqual([
-      { id: 'comp-a', selected: true },
-      { id: 'container-b', selected: true },
-      { id: 'comp-c', selected: false },
+    expect([...multiSelectionAfterNodeClick(multi, { id: 'comp-c', selected: true }, 'comp-c', false)]).toEqual([
+      'comp-a',
+      'container-b',
     ])
   })
 
-  it('unselects only the clicked node and preserves panel selection when another selected node is clicked', () => {
-    const nodes = [
-      { id: 'comp-a', selected: true },
-      { id: 'container-b', selected: true },
-      { id: 'comp-c', selected: true },
-    ]
+  it('unselects only the clicked entity and preserves panel selection when another selected entity is clicked', () => {
+    const multi = new Set(['comp-a', 'container-b', 'comp-c'])
     const selection = { type: 'entity' as const, id: 'comp-c' }
 
     expect(selectionAfterNodeClick({ id: 'container-b', selected: true }, selection)).toBeUndefined()
-    expect(nodesAfterNodeClick(nodes, { id: 'container-b', selected: true }, selection, true)).toEqual([
-      { id: 'comp-a', selected: true },
-      { id: 'container-b', selected: false },
-      { id: 'comp-c', selected: true },
+    expect([...multiSelectionAfterNodeClick(multi, { id: 'container-b', selected: true }, 'comp-c', true)]).toEqual([
+      'comp-a',
+      'comp-c',
     ])
   })
 
-  it('unselects only the clicked node when multiple nodes were box-selected without panel selection', () => {
-    const nodes = [
-      { id: 'comp-a', selected: true },
-      { id: 'container-b', selected: true },
-    ]
-
-    expect(selectionAfterNodeClick({ id: 'comp-a', selected: true }, null)).toBeUndefined()
-    expect(nodesAfterNodeClick(nodes, { id: 'comp-a', selected: true }, null, false)).toEqual([
-      { id: 'comp-a', selected: false },
-      { id: 'container-b', selected: true },
-    ])
-  })
-
-  it('clears both node and panel selection when the only selected node is clicked', () => {
-    const nodes = [{ id: 'comp-a', selected: true }]
+  it('clears both multi and panel selection when the only selected entity is clicked', () => {
     const selection = { type: 'entity' as const, id: 'comp-a' }
 
     expect(selectionAfterNodeClick({ id: 'comp-a', selected: true }, selection)).toBeNull()
-    expect(nodesAfterNodeClick(nodes, { id: 'comp-a', selected: true }, selection, false)).toEqual([
-      { id: 'comp-a', selected: false },
-    ])
+    expect([...multiSelectionAfterNodeClick(new Set(['comp-a']), { id: 'comp-a', selected: true }, 'comp-a', false)]).toEqual([])
   })
 
-  it('preserves a panel-selected node when extending selection with a modifier click', () => {
-    const nodes = [
-      { id: 'comp-a', selected: false },
-      { id: 'comp-b', selected: true },
-    ]
+  it('leaves the multi-selection unchanged when clicking an entity selected only via the panel', () => {
+    const multi = new Set(['comp-b'])
+    expect(multiSelectionAfterNodeClick(multi, { id: 'comp-a', selected: true }, 'comp-a', false)).toBe(multi)
+  })
+
+  it('adds the clicked entity and a panel-selected entity when extending selection with a modifier click', () => {
     const selection = { type: 'entity' as const, id: 'comp-a' }
 
     expect(selectionAfterNodeClick({ id: 'comp-b', selected: false }, selection)).toEqual({
       type: 'entity',
       id: 'comp-b',
     })
-    expect(nodesAfterNodeClick(nodes, { id: 'comp-b', selected: false }, selection, true)).toEqual([
-      { id: 'comp-a', selected: true },
-      { id: 'comp-b', selected: true },
+    expect([...multiSelectionAfterNodeClick(new Set(['hidden-c']), { id: 'comp-b', selected: false }, 'comp-a', true)]).toEqual([
+      'hidden-c',
+      'comp-a',
+      'comp-b',
     ])
   })
 
-  it('returns nodes unchanged when clicking an unselected node without multi-select', () => {
-    const nodes = [
-      { id: 'comp-a', selected: false },
-      { id: 'comp-b', selected: true },
-    ]
+  it('replaces the whole multi-selection, including entities outside the view, on a plain click', () => {
     const selection = { type: 'entity' as const, id: 'comp-a' }
 
     expect(selectionAfterNodeClick({ id: 'comp-b', selected: false }, selection)).toEqual({
       type: 'entity',
       id: 'comp-b',
     })
-    expect(nodesAfterNodeClick(nodes, { id: 'comp-b', selected: false }, selection, false)).toBe(nodes)
+    expect([...multiSelectionAfterNodeClick(new Set(['comp-a', 'hidden-c']), { id: 'comp-b', selected: false }, 'comp-a', false)]).toEqual([
+      'comp-b',
+    ])
+  })
+})
+
+describe('box selection', () => {
+  const nodes = [
+    { id: 'outer', type: 'container' },
+    { id: 'api::g1', type: 'component', data: { componentId: 'api' } },
+    { id: 'api::g2', type: 'component', data: { componentId: 'api' } },
+    { id: 'db', type: 'component' },
+  ]
+
+  it('removes React Flow select changes and returns the requested state per node', () => {
+    const changes = new NodeChangeset([
+      { id: 'a', type: 'select', selected: false },
+      { id: 'c', type: 'select', selected: true },
+      { id: 'c', type: 'position', position: { x: 10, y: 20 } },
+    ])
+
+    expect(takeNodeSelectChanges(changes)).toEqual(
+      new Map([
+        ['a', false],
+        ['c', true],
+      ]),
+    )
+    expect([...changes]).toEqual([{ id: 'c', type: 'position', position: { x: 10, y: 20 } }])
+  })
+
+  it('adds boxed entities by component ID to the selection the box started from', () => {
+    const base = new Set(['hidden', 'db'])
+    const next = multiSelectionAfterBoxChanges(nodes, base, base, new Map([['api::g1', true], ['outer', true], ['db', false]]))
+    expect([...next].sort()).toEqual(['api', 'db', 'hidden', 'outer'])
+  })
+
+  it('keeps a boxed component while any of its nodes is inside the box and drops it once the box leaves', () => {
+    const base = new Set<string>()
+    const multi = new Set(['api'])
+    expect(multiSelectionAfterBoxChanges(nodes, base, multi, new Map([['api::g2', false]]))).toBe(multi)
+    expect([...multiSelectionAfterBoxChanges(nodes, base, multi, new Map([['api::g1', false], ['api::g2', false]]))]).toEqual([])
+  })
+})
+
+describe('collapsedContainersHoldingSelection', () => {
+  const groups = {
+    outer: { id: 'outer', members: ['a'], children: ['inner'] },
+    inner: { id: 'inner', members: ['b'], children: [] },
+    other: { id: 'other', members: ['c'], children: [] },
+  } as unknown as Parameters<typeof collapsedContainersHoldingSelection>[1]
+  const nodes = [
+    { id: 'outer', type: 'container', data: { collapsed: true } },
+    { id: 'other', type: 'container', data: { collapsed: false } },
+  ]
+
+  it('marks collapsed containers whose hidden members or child groups are selected', () => {
+    expect(collapsedContainersHoldingSelection(nodes, groups, new Set(['b']))).toEqual(new Set(['outer']))
+    expect(collapsedContainersHoldingSelection(nodes, groups, new Set(['inner']))).toEqual(new Set(['outer']))
+  })
+
+  it('ignores expanded containers and unrelated selections', () => {
+    expect(collapsedContainersHoldingSelection(nodes, groups, new Set(['c']))).toEqual(new Set())
+    expect(collapsedContainersHoldingSelection(nodes, groups, new Set(['outer']))).toEqual(new Set())
   })
 })
 
@@ -875,30 +921,18 @@ describe('getSelectedNodeState and isEdgeDimmedBySelection', () => {
   })
 })
 
-describe('drag selection suppression', () => {
-  it('drops node selection changes while dragging so dragged nodes are not selected and existing selections remain', () => {
-    const changes = new NodeChangeset([
-      { id: 'a', type: 'select', selected: false },
-      { id: 'b', type: 'select', selected: false },
-      { id: 'c', type: 'select', selected: true },
-      { id: 'c', type: 'position', position: { x: 10, y: 20 } },
-    ])
-
-    filterNodeChangesForDrag(changes, true)
-    expect([...changes]).toEqual([{ id: 'c', type: 'position', position: { x: 10, y: 20 } }])
+describe('isEdgeDimmedByContainerHover', () => {
+  it('dims connections that do not touch the hovered container', () => {
+    expect(isEdgeDimmedByContainerHover({ containerHovered: true, overHoveredContainer: false, edgeSelected: false })).toBe(true)
+    expect(isEdgeDimmedByContainerHover({ containerHovered: true, overHoveredContainer: true, edgeSelected: false })).toBe(false)
+    expect(isEdgeDimmedByContainerHover({ containerHovered: false, overHoveredContainer: false, edgeSelected: false })).toBe(false)
   })
 
-  it('passes all changes through when not dragging', () => {
-    const changes = new NodeChangeset([
-      { id: 'a', type: 'select', selected: false },
-      { id: 'c', type: 'select', selected: true },
-    ])
-
-    filterNodeChangesForDrag(changes, false)
-    expect([...changes]).toEqual([
-      { id: 'a', type: 'select', selected: false },
-      { id: 'c', type: 'select', selected: true },
-    ])
+  it('keeps selected connections and connections of a selected component undimmed', () => {
+    expect(isEdgeDimmedByContainerHover({ containerHovered: true, overHoveredContainer: false, edgeSelected: true })).toBe(false)
+    expect(
+      isEdgeDimmedByContainerHover({ containerHovered: true, overHoveredContainer: false, edgeSelected: false, linkDirection: 'incoming' }),
+    ).toBe(false)
   })
 })
 
@@ -925,6 +959,9 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(isEdgeSelected(edges[0], { type: 'entity', id: 'c1' })).toBe(true)
     expect(isEdgeSelected(edges[1], { type: 'entity', id: 'c1' })).toBe(false)
     expect(isEdgeSelected(edges[1], { type: 'bundle', edgeId: 'e2', connectionIds: ['c2', 'c3'], source: 'b', target: 'c' })).toBe(true)
+    // A bundle selected in another perspective highlights whichever edges carry its connections.
+    expect(isEdgeSelected(edges[1], { type: 'bundle', edgeId: 'other', connectionIds: ['c3', 'c4'], source: 'x', target: 'y' })).toBe(true)
+    expect(isEdgeSelected(edges[0], { type: 'bundle', edgeId: 'other', connectionIds: ['c3', 'c4'], source: 'x', target: 'y' })).toBe(false)
 
     expect(getConnectedNodeIds(edges, new Set(), { type: 'entity', id: 'c1' })).toEqual(
       new Set(['a', 'b', 'g1/a', 'g2/b']),
@@ -1064,6 +1101,30 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(hoveredExpandedContainerZ).toBeGreaterThan(overContainerZ)
     expect(overContainerZ).toBeGreaterThan(defaultZ)
     expect(hoveredComponentZ).toBeGreaterThan(selectedZ)
+  })
+
+  it('draws dimmed connections outside a hovered container above it and its nested groups but below its components', () => {
+    const outsideZ = computeEdgeZIndex({ selected: false, overContainer: false, outsideHoveredContainer: true })
+    const outsideActiveZ = computeEdgeZIndex({ selected: false, overContainer: true, outsideHoveredContainer: true })
+    const overHoveredZ = computeEdgeZIndex({ selected: false, overContainer: false, overHoveredContainer: true })
+    const hoveredContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true, depth: 1 },
+    )!
+    const nestedContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, inHoveredContainer: true, depth: 3 },
+    )!
+    const componentInHoveredContainerZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, inHoveredContainer: true },
+    )!
+
+    expect(outsideActiveZ).toBe(outsideZ)
+    expect(outsideZ).toBeGreaterThan(hoveredContainerZ)
+    expect(outsideZ).toBeGreaterThan(nestedContainerZ)
+    expect(outsideZ).toBeLessThan(componentInHoveredContainerZ)
+    expect(outsideZ).toBeLessThan(overHoveredZ)
   })
 
   it('keeps child components of a selected container above connections over that container while stacking nested containers by depth', () => {
@@ -1323,6 +1384,110 @@ describe('diagramShortcutAction', () => {
     expect(diagramShortcutAction({ key: 'l', metaKey: false, ctrlKey: false, shiftKey: false, altKey: true })).toBeNull()
     expect(diagramShortcutAction({ key: 'l', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, repeat: true })).toBeNull()
     expect(diagramShortcutAction({ key: 'g', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
+  })
+
+  it('maps Cmd+A on Mac and Ctrl+A on Windows/Linux to selectAll', () => {
+    // macOS: Cmd+A selects all, Ctrl+A does not.
+    expect(diagramShortcutAction({ key: 'a', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false }, true)).toBe('selectAll')
+    expect(diagramShortcutAction({ key: 'A', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false }, true)).toBe('selectAll')
+    expect(diagramShortcutAction({ key: 'a', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false }, true)).toBeNull()
+    expect(diagramShortcutAction({ key: 'a', metaKey: true, ctrlKey: true, shiftKey: false, altKey: false }, true)).toBeNull()
+
+    // Windows/Linux: Ctrl+A selects all, Cmd+A does not.
+    expect(diagramShortcutAction({ key: 'a', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false }, false)).toBe('selectAll')
+    expect(diagramShortcutAction({ key: 'A', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false }, false)).toBe('selectAll')
+    expect(diagramShortcutAction({ key: 'a', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false }, false)).toBeNull()
+
+    // Rejects plain A, extra modifiers, and key repeats.
+    expect(diagramShortcutAction({ key: 'a', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false }, true)).toBeNull()
+    expect(diagramShortcutAction({ key: 'a', metaKey: true, ctrlKey: false, shiftKey: true, altKey: false }, true)).toBeNull()
+    expect(diagramShortcutAction({ key: 'a', metaKey: true, ctrlKey: false, shiftKey: false, altKey: true }, true)).toBeNull()
+    expect(diagramShortcutAction({ key: 'a', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, repeat: true }, true)).toBeNull()
+  })
+})
+
+describe('componentsToSelectAll and countSelectedComponents', () => {
+  const sampleNodes = () => [
+    { id: 'outer', type: 'container' },
+    { id: 'inner', type: 'container', parentId: 'outer' },
+    { id: 'deep', type: 'container', parentId: 'inner' },
+    { id: 'other', type: 'container' },
+    { id: 'empty', type: 'container' },
+    { id: 'comp-outer', type: 'component', parentId: 'outer' },
+    { id: 'comp-inner', type: 'component', parentId: 'inner' },
+    { id: 'comp-deep', type: 'component', parentId: 'deep' },
+    { id: 'comp-other', type: 'component', parentId: 'other' },
+    { id: 'comp-free', type: 'component' },
+    { id: 'comp-hidden', type: 'component', hidden: true },
+  ]
+
+  it('selects all visible components when no container is selected', () => {
+    expect([...componentsToSelectAll(sampleNodes(), new Set())]).toEqual([
+      'comp-outer',
+      'comp-inner',
+      'comp-deep',
+      'comp-other',
+      'comp-free',
+    ])
+  })
+
+  it('selects multi-instance components once by component ID', () => {
+    const nodes = [
+      { id: 'api::g1', type: 'component', data: { componentId: 'api' } },
+      { id: 'api::g2', type: 'component', data: { componentId: 'api' } },
+    ]
+    expect([...componentsToSelectAll(nodes, new Set())]).toEqual(['api'])
+  })
+
+  it('selects direct and indirect child components of a selected container and unselects the container', () => {
+    expect([...componentsToSelectAll(sampleNodes(), new Set(['outer']))]).toEqual(['comp-outer', 'comp-inner', 'comp-deep'])
+    expect([...componentsToSelectAll(sampleNodes(), new Set(['inner']))]).toEqual(['comp-inner', 'comp-deep'])
+  })
+
+  it('selects descendants across multiple selected containers and ignores unrelated selected components', () => {
+    expect([...componentsToSelectAll(sampleNodes(), new Set(['inner', 'other', 'comp-free']))]).toEqual([
+      'comp-inner',
+      'comp-deep',
+      'comp-other',
+    ])
+  })
+
+  it('clears selection when only an empty or collapsed container is selected', () => {
+    expect([...componentsToSelectAll(sampleNodes(), new Set(['empty']))]).toEqual([])
+  })
+
+  it('counts distinct visible selected components across React Flow and panel selection', () => {
+    const nodes = [
+      { id: 'group-1', type: 'container', selected: true },
+      { id: 'api::g1', type: 'component', selected: true, data: { componentId: 'api' } },
+      { id: 'api::g2', type: 'component', selected: false, data: { componentId: 'api' } },
+      { id: 'db', type: 'component', selected: false },
+      { id: 'hidden-comp', type: 'component', hidden: true, selected: true },
+    ]
+
+    // Clicking a single multi-instance component counts as 1 component, not 2.
+    expect(countSelectedComponents(nodes, new Set(['api']))).toBe(1)
+    // Adding another selected component brings the count to 2 (ignoring containers and hidden nodes).
+    expect(countSelectedComponents(nodes, new Set(['db']))).toBe(2)
+  })
+
+  it('returns alphabetically sorted names of distinct visible selected components', () => {
+    const nodes = [
+      { id: 'group-1', type: 'container', selected: true, data: { label: 'Alpha Group' } },
+      { id: 'z-svc', type: 'component', selected: true, data: { label: 'Zeta Service' } },
+      { id: 'api::g1', type: 'component', selected: true, data: { componentId: 'api', label: 'api gateway' } },
+      { id: 'api::g2', type: 'component', selected: true, data: { componentId: 'api', label: 'api gateway' } },
+      { id: 'b-svc', type: 'component', selected: false, data: { label: 'Billing' } },
+      { id: 'hidden-comp', type: 'component', hidden: true, selected: true, data: { label: 'Aardvark' } },
+    ]
+
+    expect(getSelectedComponentNames(nodes, new Set(['b-svc']))).toEqual([
+      'api gateway',
+      'Billing',
+      'Zeta Service',
+    ])
+    // Returns empty when only containers are selected.
+    expect(getSelectedComponentNames([{ id: 'group-1', type: 'container', selected: true, data: { label: 'Core' } }], new Set())).toEqual([])
   })
 })
 
@@ -1803,4 +1968,180 @@ describe('layout caching and measured preservation', () => {
     expect(reuseUnchangedRerunNode(prevSelected, nextSame)).toBe(nextSame)
   })
 })
+
+describe('drag container bound fitting', () => {
+  const makeContainer = (
+    id: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    opts?: { parentId?: string; label?: string; memberCount?: number; collapsed?: boolean },
+  ) => ({
+    id,
+    type: 'container' as const,
+    parentId: opts?.parentId,
+    position: { x, y },
+    width,
+    height,
+    measured: { width, height },
+    data: {
+      label: opts?.label ?? id,
+      collapsed: opts?.collapsed ?? false,
+      memberCount: opts?.memberCount ?? 1,
+    },
+  })
+
+  const makeComponent = (id: string, x: number, y: number, parentId?: string, width = 100, height = 50) => ({
+    id,
+    type: 'component' as const,
+    parentId,
+    position: { x, y },
+    width,
+    height,
+    measured: { width, height },
+    data: { label: id },
+  })
+
+  it('collects ancestor containers deepest-first and ignores ungrouped nodes', () => {
+    const nodes = [
+      makeContainer('outer', 0, 0, 400, 300),
+      makeContainer('inner', 20, 50, 200, 150, { parentId: 'outer' }),
+      makeComponent('comp-in', 15, 45, 'inner'),
+      makeComponent('comp-out', 250, 60, 'outer'),
+      makeComponent('free', 500, 0),
+    ]
+
+    expect(collectAncestorContainerIds(nodes, ['free'])).toEqual([])
+    expect(collectAncestorContainerIds(nodes, ['outer'])).toEqual([])
+    expect(collectAncestorContainerIds(nodes, ['comp-in'])).toEqual(['inner', 'outer'])
+    expect(collectAncestorContainerIds(nodes, ['comp-out', 'comp-in'])).toEqual(['inner', 'outer'])
+    expect(collectAncestorContainerIds(nodes, ['inner'])).toEqual(['outer'])
+  })
+
+  it('recomputes container bounds to tightly fit children while preserving absolute child positions', () => {
+    const nodes = [
+      makeContainer('g', 100, 100, 400, 300, { label: 'Core', memberCount: 2 }),
+      makeComponent('a', 60, 80, 'g', 100, 50),
+      makeComponent('b', 180, 120, 'g', 100, 50),
+    ]
+    const absBefore = computeAbsoluteBoxes(nodes)
+    const { nodes: next, changed, shiftedChildIds } = fitContainersInNodes(nodes, ['g'])
+    const absAfter = computeAbsoluteBoxes(next)
+
+    expect(changed).toBe(true)
+    expect(shiftedChildIds).toEqual(new Set(['a', 'b']))
+    expect(absAfter.get('a')).toEqual(absBefore.get('a'))
+    expect(absAfter.get('b')).toEqual(absBefore.get('b'))
+
+    const g = next.find((n) => n.id === 'g')!
+    const expectedWidth = 220 + CONTAINER_PADDING.left + CONTAINER_PADDING.right
+    const expectedTop = containerTopPadding('Core', expectedWidth, 2)
+    expect(g.position).toEqual({
+      x: 100 - (CONTAINER_PADDING.left - 60),
+      y: 100 - (expectedTop - 80),
+    })
+    expect(g.width).toBe(expectedWidth)
+    expect(g.height).toBe(90 + expectedTop + CONTAINER_PADDING.bottom)
+    expect(g.measured).toBeUndefined()
+    expect(next.find((n) => n.id === 'a')!.position).toEqual({ x: CONTAINER_PADDING.left, y: expectedTop })
+    expect(next.find((n) => n.id === 'b')!.position).toEqual({ x: CONTAINER_PADDING.left + 120, y: expectedTop + 40 })
+
+    // Running again on already-fitted bounds is a no-op.
+    const second = fitContainersInNodes(next, ['g'])
+    expect(second.changed).toBe(false)
+    expect(second.nodes).toBe(next)
+    expect(second.shiftedChildIds.size).toBe(0)
+  })
+
+  it('fits nested containers bottom-up regardless of input order and keeps all descendants anchored in absolute space', () => {
+    const nodes = [
+      makeContainer('outer', 0, 0, 600, 500, { label: 'Outer', memberCount: 1 }),
+      makeContainer('inner', 100, 100, 300, 250, { parentId: 'outer', label: 'Inner', memberCount: 1 }),
+      makeComponent('c', 50, 70, 'inner', 100, 50),
+    ]
+    const absBefore = computeAbsoluteBoxes(nodes)
+    // Intentionally pass outer before inner to verify deepest-first ordering.
+    const { nodes: next, changed, shiftedChildIds } = fitContainersInNodes(nodes, ['outer', 'inner'])
+    const absAfter = computeAbsoluteBoxes(next)
+
+    expect(changed).toBe(true)
+    expect(shiftedChildIds).toEqual(new Set(['c', 'inner']))
+    expect(absAfter.get('c')).toEqual(absBefore.get('c'))
+
+    const inner = next.find((n) => n.id === 'inner')!
+    const outer = next.find((n) => n.id === 'outer')!
+    const innerWidth = 100 + CONTAINER_PADDING.left + CONTAINER_PADDING.right
+    const innerTop = containerTopPadding('Inner', innerWidth, 1)
+    const innerHeight = 50 + innerTop + CONTAINER_PADDING.bottom
+    const outerWidth = innerWidth + CONTAINER_PADDING.left + CONTAINER_PADDING.right
+    const outerTop = containerTopPadding('Outer', outerWidth, 1)
+    const outerHeight = innerHeight + outerTop + CONTAINER_PADDING.bottom
+    expect(inner.width).toBe(innerWidth)
+    expect(inner.height).toBe(innerHeight)
+    expect(inner.position).toEqual({ x: CONTAINER_PADDING.left, y: outerTop })
+    expect(outer.width).toBe(outerWidth)
+    expect(outer.height).toBe(outerHeight)
+    expect(next.find((n) => n.id === 'c')!.position).toEqual({ x: CONTAINER_PADDING.left, y: innerTop })
+  })
+
+  it('debounces rapid schedule calls and flushes pending fits on drag stop', () => {
+    vi.useFakeTimers()
+    try {
+      const calls: string[][] = []
+      const controller = createDragContainerFitController({
+        onFit: (ids) => calls.push(ids),
+        delayMs: DRAG_FIT_DEBOUNCE_MS,
+      })
+
+      controller.schedule(['g1'])
+      vi.advanceTimersByTime(DRAG_FIT_DEBOUNCE_MS - 20)
+      controller.schedule(['g1', 'g2'])
+      vi.advanceTimersByTime(DRAG_FIT_DEBOUNCE_MS - 20)
+      expect(calls).toEqual([])
+
+      vi.advanceTimersByTime(20)
+      expect(calls).toEqual([['g1', 'g2']])
+
+      // Flushing a pending fit runs it immediately and prevents a duplicate timer fire.
+      controller.schedule(['g3'])
+      expect(controller.flush()).toBe(true)
+      expect(controller.flush()).toBe(false)
+      expect(calls).toEqual([['g1', 'g2'], ['g3']])
+      vi.advanceTimersByTime(DRAG_FIT_DEBOUNCE_MS * 2)
+      expect(calls).toEqual([['g1', 'g2'], ['g3']])
+
+      // Cancelling drops any pending fit without firing.
+      controller.schedule(['g4'])
+      controller.cancel()
+      vi.advanceTimersByTime(DRAG_FIT_DEBOUNCE_MS * 2)
+      expect(calls).toEqual([['g1', 'g2'], ['g3']])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('strips stale drag-stop positions for children shifted mid-drag but allows fresh drag updates', () => {
+    const shifted = new Set(['a', 'b'])
+
+    // Case 1: 'a' gets a fresh dragging:true move, while 'b' is released without moving.
+    const moveChanges = new NodeChangeset()
+    moveChanges.add({ id: 'a', type: 'position', position: { x: 25, y: 55 }, dragging: true })
+    reconcilePostFitDragChanges(moveChanges, shifted, true)
+    expect(shifted.has('a')).toBe(false)
+    expect(shifted.has('b')).toBe(true)
+    expect([...moveChanges]).toEqual([{ id: 'a', type: 'position', position: { x: 25, y: 55 }, dragging: true }])
+
+    const stopChanges = new NodeChangeset()
+    stopChanges.add({ id: 'a', type: 'position', position: { x: 25, y: 55 }, dragging: false })
+    stopChanges.add({ id: 'b', type: 'position', position: { x: 999, y: 999 }, dragging: false })
+    reconcilePostFitDragChanges(stopChanges, shifted, true)
+    expect(shifted.size).toBe(0)
+    expect([...stopChanges]).toEqual([
+      { id: 'a', type: 'position', position: { x: 25, y: 55 }, dragging: false },
+      { id: 'b', type: 'position', dragging: false },
+    ])
+  })
+})
+
 

@@ -71,6 +71,7 @@ flows:
       stepIndex: 5,
       collapsed: new Set(['g1', 'removed-group']),
       selection: { type: 'entity', id: 'c1' },
+      multiSelection: new Set(['c1', 'g1', 'removed-component']),
     })
 
     expect(kept.perspectiveId).toBe('default')
@@ -78,6 +79,7 @@ flows:
     expect(kept.stepIndex).toBe(0)
     expect([...kept.collapsed]).toEqual(['g1'])
     expect(kept.selection).toEqual({ type: 'entity', id: 'c1' })
+    expect([...kept.multiSelection]).toEqual(['c1', 'g1'])
 
     const pruned = reconcileHotReloadViewState(arch, {
       perspectiveId: 'missing-perspective',
@@ -85,6 +87,7 @@ flows:
       stepIndex: 2,
       collapsed: new Set(['removed-group']),
       selection: { type: 'entity', id: 'removed-component' },
+      multiSelection: new Set(['removed-component']),
     })
 
     expect(pruned.perspectiveId).toBeUndefined()
@@ -92,6 +95,7 @@ flows:
     expect(pruned.stepIndex).toBe(0)
     expect([...pruned.collapsed]).toEqual([])
     expect(pruned.selection).toBeNull()
+    expect([...pruned.multiSelection]).toEqual([])
   })
 })
 

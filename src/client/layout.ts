@@ -167,6 +167,8 @@ const TITLE_LINE_HEIGHT = 24
 const TITLE_FONT = '600 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
 // Keeps a title that barely fits on one line from wrapping because of font rounding.
 const TITLE_FIT_SLACK = 8
+const COMPONENT_TITLE_LINE_HEIGHT = 16.8
+const COMPONENT_SUBTITLE_LINE_HEIGHT = 17.4
 
 let measureCtx: CanvasRenderingContext2D | null | undefined
 
@@ -193,6 +195,47 @@ export function containerTopPadding(
   const available = width - 3 - 24 - chevron
   const oneLine = measure(label, TITLE_FONT) <= available - TITLE_FIT_SLACK
   return snapUpToGrid(CONTAINER_PADDING.top + (oneLine ? 0 : TITLE_LINE_HEIGHT))
+}
+
+export interface NameCard {
+  kind: 'component' | 'container'
+  label: string
+  x: number
+  y: number
+  width: number
+  height: number
+  collapsed?: boolean
+  memberCount?: number
+}
+
+/** Centre/half-size box of a card's rendered title text; titles that don't fit on one line clamp to two lines at full width. */
+export function nodeNameRect(
+  card: NameCard,
+  measure: (text: string, font: string) => number = textWidth,
+): { cx: number; cy: number; hw: number; hh: number } | null {
+  if (!card.label) return null
+  const titleWidth = measure(card.label, TITLE_FONT)
+  if (card.kind === 'component') {
+    // Flex row: 5px left border, 12px padding, 22px icon, 10px gap | text | 14px padding, 1.5px right border.
+    const available = card.width - 64.5
+    if (available <= 0) return null
+    const lines = titleWidth <= available ? 1 : 2
+    const width = Math.min(titleWidth, available)
+    const height = lines * COMPONENT_TITLE_LINE_HEIGHT
+    // The title stacks above the subtitle line and the pair is centred vertically.
+    const top = card.y + (card.height - height - COMPONENT_SUBTITLE_LINE_HEIGHT) / 2
+    return { cx: card.x + 49 + width / 2, cy: top + height / 2, hw: width / 2, hh: height / 2 }
+  }
+  const members = card.memberCount ?? 0
+  const chevron = members > 0 ? 32 : 0
+  const badge = card.collapsed && members > 0 ? 8 + 14 + 7 * String(members).length : 0
+  const available = card.width - 3 - 24 - chevron - badge
+  if (available <= 0) return null
+  const lines = titleWidth <= available - TITLE_FIT_SLACK ? 1 : 2
+  const width = Math.min(titleWidth, available)
+  const height = lines * TITLE_LINE_HEIGHT
+  const top = card.y + 1.5 + 10
+  return { cx: card.x + 1.5 + 12 + chevron + width / 2, cy: top + height / 2, hw: width / 2, hh: height / 2 }
 }
 
 const elk = new ELK()
