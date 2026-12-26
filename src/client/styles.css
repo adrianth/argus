@@ -578,6 +578,10 @@ background-size: 14px 14px;
   outline: 3.5px solid var(--accent);
   outline-offset: 0;
 }
+.node.container.holds-selection:not(.selected) {
+  outline: 2.5px dashed var(--accent);
+  outline-offset: 0;
+}
 .node.component {
   position: relative;
   display: flex;
@@ -1140,6 +1144,27 @@ background-size: 14px 14px;
   opacity: 1;
   cursor: pointer;
 }
+.diagram-selection-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 15px;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  height: 31px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--control-bg);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
 /* Edges */
 /* Edge SVGs sit in a 0×0 layer and paint via overflow:visible. A global `svg { max-width: 100% }` (e.g. injected by SharePoint's HTML viewer) would clamp them to zero and hide every edge. */
 .react-flow .react-flow__edges svg {
@@ -1193,6 +1218,7 @@ background-size: 14px 14px;
   flex-direction: column;
   align-items: center;
   gap: 3px;
+  opacity: 0.85;
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
@@ -1204,14 +1230,20 @@ background-size: 14px 14px;
 .edge-labels.over-hovered-container {
   z-index: 1460;
 }
+.edge-labels.outside-hovered-container {
+  z-index: 1449;
+}
 .edge-labels.linked {
   z-index: 2600;
+  opacity: 1;
 }
 .edge-labels.selected {
   z-index: 2700;
+  opacity: 1;
 }
 .edge-labels.hovered {
   z-index: 2801;
+  opacity: 1;
 }
 .edge-labels.hovered .edge-label {
   background: var(--node-bg);

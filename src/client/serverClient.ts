@@ -119,6 +119,7 @@ export interface HotReloadViewState {
   stepIndex: number
   collapsed: ReadonlySet<string>
   selection: Selection | null
+  multiSelection: ReadonlySet<string>
 }
 
 function entityExists(arch: Architecture, id: string): boolean {
@@ -127,7 +128,7 @@ function entityExists(arch: Architecture, id: string): boolean {
 
 /**
  * Reconciles interactive view state across a hot-reload update, preserving perspective, flow,
- * collapsed groups, and selection whenever their IDs still exist in the updated architecture.
+ * collapsed groups, selection, and multi-selection whenever their IDs still exist in the updated architecture.
  */
 export function reconcileHotReloadViewState(
   nextArch: Architecture,
@@ -165,5 +166,10 @@ export function reconcileHotReloadViewState(
     }
   }
 
-  return { perspectiveId, flowId, stepIndex, collapsed, selection }
+  const multiSelection = new Set<string>()
+  for (const id of prev.multiSelection) {
+    if (nextArch.components[id] || nextArch.groups[id]) multiSelection.add(id)
+  }
+
+  return { perspectiveId, flowId, stepIndex, collapsed, selection, multiSelection }
 }

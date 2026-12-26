@@ -22,6 +22,7 @@ import {
   type LayoutPreferenceState,
 } from './layoutPreferences'
 import { ActionsContext, type Actions, type Selection } from './context'
+import { selectionInView } from './selection'
 import { canExport, downloadExport, readEmbeddedPayload, type ExportPayload } from './exporter'
 import {
   clearHistory,
@@ -119,6 +120,8 @@ function computeInitialDefaults(arch: Architecture | null, overrides?: LoadYamlD
   }
 }
 
+const EMPTY_SET: ReadonlySet<string> = new Set()
+
 const embeddedResult: ParseResult | null = embedded ? parseArchitecture(embedded.yaml) : null
 const embeddedArch: Architecture | null = embeddedResult?.architecture ?? null
 const embeddedDefaults = computeInitialDefaults(embeddedArch)
@@ -155,6 +158,7 @@ export default function App() {
   const [perspectiveId, setPerspectiveId] = useState<string | undefined>(() => (embedded ? embeddedPerspectiveId : undefined))
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => embeddedCollapsed)
   const [selection, setSelection] = useState<Selection | null>(null)
+  const [multiSelection, setMultiSelection] = useState<ReadonlySet<string>>(EMPTY_SET)
   const [sidebarHidden, setSidebarHidden] = useState(false)
   const [sidebarDragHidden, setSidebarDragHidden] = useState(false)
   const [history, setHistory] = useState<{ items: Selection[]; index: number }>({ items: [], index: -1 })
@@ -237,6 +241,11 @@ export default function App() {
   const activeFlow = arch && flowId ? arch.flows[flowId] : undefined
   const viewArch = useMemo(() => (arch && activeFlow ? filterByFlow(arch, activeFlow) : arch), [arch, activeFlow])
   const layout = activeFlow ? flowLayout : regularLayout
+  // The sidebar and canvas reflect the active view; a selection outside it is kept until a view shows it again.
+  const viewSelection = useMemo(
+    () => (arch && viewArch ? selectionInView(selection, arch, viewArch, effectivePerspectiveId) : null),
+    [selection, arch, viewArch, effectivePerspectiveId],
+  )
 
   const changeLayout = (kind: LayoutKind) => {
     if (kind === layout) {
@@ -261,6 +270,7 @@ export default function App() {
     setUrlLoading(false)
     setLiveError(null)
     setSelection(null)
+    setMultiSelection(EMPTY_SET)
     setSidebarHidden(false)
     setSidebarDragHidden(false)
     setHistory({ items: [], index: -1 })
@@ -292,6 +302,7 @@ export default function App() {
     stepIndex,
     collapsed,
     selection,
+    multiSelection,
     hasValidArch: !!arch,
   })
   viewStateRef.current = {
@@ -300,6 +311,7 @@ export default function App() {
     stepIndex,
     collapsed,
     selection,
+    multiSelection,
     hasValidArch: !!arch,
   }
   const livePausedRef = useRef(livePaused)
@@ -316,6 +328,7 @@ export default function App() {
       setStepIndex(reconciled.stepIndex)
       setCollapsed(reconciled.collapsed)
       setSelection(reconciled.selection)
+      setMultiSelection(reconciled.multiSelection)
       return
     }
     const firstErr = parsed.diagnostics.find((d) => d.severity === 'error') ?? parsed.diagnostics[0]
@@ -456,6 +469,7 @@ export default function App() {
             ? { type: 'entity', id: connectionIds[0] }
             : { type: 'bundle', edgeId, connectionIds, source, target },
         )
+        setMultiSelection(EMPTY_SET)
         setFocus((f) => ({ ids: [source, target], nonce: (f?.nonce ?? 0) + 1, onlyIfHidden: true }))
       },
     }),
@@ -463,6 +477,7 @@ export default function App() {
   )
 
   // Selects an entity from anywhere in the UI, revealing it if it is hidden in a collapsed group.
+  // Replaces the multi-selection, except while stepping through a flow.
   const navigate = useCallback(
     (
       id: string,
@@ -470,7 +485,8 @@ export default function App() {
         record = true,
         onlyIfHidden = false,
         zoomToReadable = false,
-      }: { record?: boolean; onlyIfHidden?: boolean; zoomToReadable?: boolean } = {},
+        keepMultiSelection = false,
+      }: { record?: boolean; onlyIfHidden?: boolean; zoomToReadable?: boolean; keepMultiSelection?: boolean } = {},
     ) => {
       if (!arch) return
       const plan = resolveNavigationTarget(arch, id, {
@@ -496,6 +512,7 @@ export default function App() {
       }
       if (record) select({ type: 'entity', id })
       else setSelection({ type: 'entity', id })
+      if (!keepMultiSelection) setMultiSelection(EMPTY_SET)
       setFocus((f) => ({ ids: plan.ids, nonce: (f?.nonce ?? 0) + 1, onlyIfHidden, zoomToReadable }))
     },
     [arch, viewArch, activeFlow, collapsed, effectivePerspectiveId, select],
@@ -518,7 +535,7 @@ export default function App() {
       const st = f?.steps[index]
       if (!st) return
       setStepIndex(index)
-      navigate(st.connection, { onlyIfHidden: true })
+      navigate(st.connection, { onlyIfHidden: true, keepMultiSelection: true })
     },
     [activeFlow, navigate],
   )
@@ -598,7 +615,7 @@ export default function App() {
 
   // In the regular view, Escape closes the sidebar by clearing the selection.
   useEffect(() => {
-    if (activeFlow || !selection || sidebarHidden || sidebarDragHidden) return
+    if (activeFlow || !viewSelection || sidebarHidden || sidebarDragHidden) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       const el = e.target as HTMLElement | null
@@ -607,7 +624,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activeFlow, selection, sidebarHidden, sidebarDragHidden])
+  }, [activeFlow, viewSelection, sidebarHidden, sidebarDragHidden])
 
   // Left/Right arrow keys navigate selection history when not inside an editable field or select.
   useEffect(() => {
@@ -886,6 +903,7 @@ export default function App() {
     const yaml = loaded?.yaml
     if (!yaml) return
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
       if (!isCopyShortcut(e)) return
       if (isEditableTarget(e.target as HTMLElement | null)) return
       if (window.getSelection()?.toString()) return
@@ -1358,7 +1376,9 @@ export default function App() {
                   layout={layout}
                   spacing={nodeSpacing}
                   onSpacingChange={changeNodeSpacing}
-                  selection={selection}
+                  selection={viewSelection}
+                  multiSelection={multiSelection}
+                  onMultiSelectionChange={setMultiSelection}
                   focus={focus}
                   flow={activeFlow}
                   stepIndex={stepIndex}
@@ -1376,10 +1396,10 @@ export default function App() {
                   documentKey={documentKey}
                 />
               </ReactFlowProvider>
-              {(selection || activeFlow) && (
+              {(viewSelection || activeFlow) && (
                 <Sidebar
                   arch={arch}
-                  selection={selection}
+                  selection={viewSelection}
                   onNavigate={navigate}
                   canBack={canBack}
                   canForward={canForward}

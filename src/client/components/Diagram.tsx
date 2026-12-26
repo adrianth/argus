@@ -12,6 +12,7 @@ import {
   type Edge,
   type EdgeChangeset,
   type Node,
+  type NodeChange,
   type NodeChangeset,
   type Viewport,
 } from '@xyflow/react'
@@ -38,6 +39,7 @@ import {
   clampNodeSpacing,
   computeLayout,
   containerTopPadding,
+  nodeNameRect,
   type Box,
   type LayoutKind,
 } from '../layout'
@@ -50,7 +52,7 @@ import {
   type NodeGeometryMap,
 } from '../history'
 import { EdgeLabelHoverContext, useActions, type EdgeLabelHoverInfo, type Selection } from '../context'
-import { isEditableTarget } from '../clipboard'
+import { isCopyShortcut, isEditableTarget } from '../clipboard'
 import { ComponentNode, ContainerNode, type ComponentData, type ContainerData } from './nodes'
 import {
   CONNECTOR_STYLE_LABELS,
@@ -826,6 +828,9 @@ interface Props {
   spacing?: number
   onSpacingChange?: (spacing: number) => void
   selection: Selection | null
+  /** Component and group IDs selected on the canvas, including ones outside the current view. */
+  multiSelection: ReadonlySet<string>
+  onMultiSelectionChange: (ids: ReadonlySet<string>) => void
   focus: FocusRequest | null
   flow?: Flow
   stepIndex?: number
@@ -849,6 +854,8 @@ const NESTED_CONTAINER_Z = SELECTED_CONTAINER_Z + 1
 const HOVERED_CONTAINER_Z = 1400
 const HOVERED_CONTAINER_NODE_Z = 1450
 const OVER_HOVERED_CONTAINER_EDGE_Z = 1460
+// Dimmed connections that do not touch the hovered group stay visible above it (and its nested groups) but below its components.
+const OUTSIDE_HOVERED_CONTAINER_EDGE_Z = HOVERED_CONTAINER_NODE_Z - 1
 const EDGE_Z = 20
 // Connections touching a selected component are drawn above it; an explicitly selected connection is above those.
 const LINKED_EDGE_Z = SELECTED_NODE_Z + 1
@@ -1133,23 +1140,84 @@ export function selectionAfterNodeClick(
   return { type: 'entity', id: clickedNode.id }
 }
 
-/** Updates node selection flags after clicking a node so only the clicked node is unselected. */
-export function nodesAfterNodeClick<T extends { id: string; selected?: boolean }>(
-  nodes: T[],
-  clickedNode: { id: string; selected?: boolean },
-  selection: Selection | null,
+/**
+ * Computes the multi-selection (component and group IDs) after clicking an entity: clicking a selected entity unselects
+ * only it, a plain click replaces the selection, and a modifier click adds to it.
+ * `panelEntityId` is a canvas entity selected only via the panel (e.g. navigation), kept when extending with a modifier click.
+ */
+export function multiSelectionAfterNodeClick(
+  multiSelection: ReadonlySet<string>,
+  clicked: { id: string; selected?: boolean },
+  panelEntityId: string | undefined,
   multiSelect: boolean,
-): T[] {
-  if (clickedNode.selected) {
-    return nodes.some((x) => x.id === clickedNode.id && x.selected)
-      ? nodes.map((x) => (x.id === clickedNode.id && x.selected ? { ...x, selected: false } : x))
-      : nodes
+): ReadonlySet<string> {
+  if (clicked.selected) {
+    if (!multiSelection.has(clicked.id)) return multiSelection
+    const next = new Set(multiSelection)
+    next.delete(clicked.id)
+    return next
   }
-  // Preserve a node previously selected only via the panel (e.g. navigation) when extending with a modifier click.
-  const prevId = multiSelect && selection?.type === 'entity' ? selection.id : null
-  return prevId && prevId !== clickedNode.id && nodes.some((x) => x.id === prevId && !x.selected)
-    ? nodes.map((x) => (x.id === prevId && !x.selected ? { ...x, selected: true } : x))
-    : nodes
+  if (!multiSelect) return new Set([clicked.id])
+  const next = new Set(multiSelection)
+  if (panelEntityId) next.add(panelEntityId)
+  next.add(clicked.id)
+  return next
+}
+
+/** Removes React Flow's node selection changes, returning the requested selected state per node ID. */
+export function takeNodeSelectChanges<T extends { type: string; id?: string; selected?: boolean }>(changes: {
+  [Symbol.iterator](): Iterator<T>
+  remove(change: T): void
+}): Map<string, boolean> {
+  const selected = new Map<string, boolean>()
+  for (const change of [...changes]) {
+    if (change.type !== 'select') continue
+    changes.remove(change)
+    if (change.id !== undefined) selected.set(change.id, !!change.selected)
+  }
+  return selected
+}
+
+const nodeEntityId = (n: { id: string; type?: string; data?: { componentId?: string } | object }) =>
+  n.type === 'component' && n.data && 'componentId' in n.data ? ((n.data as { componentId?: string }).componentId ?? n.id) : n.id
+
+/**
+ * Applies box-selection changes on top of `base`, the selection when the box started, so the box only adds to it.
+ * An entity in the box is selected when any of its rendered nodes is.
+ */
+export function multiSelectionAfterBoxChanges(
+  nodes: readonly { id: string; type?: string; data?: { componentId?: string } | object }[],
+  base: ReadonlySet<string>,
+  multiSelection: ReadonlySet<string>,
+  changes: ReadonlyMap<string, boolean>,
+): ReadonlySet<string> {
+  const next = new Set(base)
+  for (const n of nodes) {
+    const id = nodeEntityId(n)
+    if (changes.get(n.id) ?? multiSelection.has(id)) next.add(id)
+  }
+  return areSetsEqual(next, multiSelection) ? multiSelection : next
+}
+
+const areSetsEqual = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((x) => b.has(x))
+
+/** Returns IDs of collapsed container nodes whose hidden contents include a selected component or group. */
+export function collapsedContainersHoldingSelection(
+  nodes: readonly { id: string; type?: string; data?: { collapsed?: boolean } | object }[],
+  groups: Architecture['groups'],
+  selectedIds: ReadonlySet<string>,
+): Set<string> {
+  const holding = new Set<string>()
+  if (selectedIds.size === 0) return holding
+  const holds = (groupId: string): boolean => {
+    const g = groups[groupId]
+    if (!g) return false
+    return g.members.some((m) => selectedIds.has(m)) || g.children.some((c) => selectedIds.has(c) || holds(c))
+  }
+  for (const n of nodes) {
+    if (n.type === 'container' && n.data && 'collapsed' in n.data && n.data.collapsed && holds(n.id)) holding.add(n.id)
+  }
+  return holding
 }
 
 /** Returns the highlight direction of an edge relative to selected nodes, or undefined when unrelated or itself selected. */
@@ -1164,15 +1232,259 @@ export function edgeLinkDirection(
   return undefined
 }
 
-/** Drops node selection changes emitted during a drag so dragging never selects the dragged node or clears existing selections. */
-export function filterNodeChangesForDrag<T extends { type: string }>(
-  changes: { [Symbol.iterator](): Iterator<T>; remove(change: T): void },
-  suppressSelect: boolean,
-): void {
-  if (!suppressSelect) return
-  for (const change of [...changes]) {
-    if (change.type === 'select') changes.remove(change)
+
+export const DRAG_FIT_DEBOUNCE_MS = 20
+
+/** Returns unique ancestor container IDs for the given node IDs, ordered deepest-first for bottom-up fitting. */
+export function collectAncestorContainerIds(
+  nodes: readonly Pick<FlowNode, 'id' | 'type' | 'parentId'>[],
+  nodeIds: Iterable<string>,
+): string[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const depthOf = (id: string): number => {
+    let depth = 0
+    const seen = new Set<string>()
+    for (let cur = byId.get(id)?.parentId; cur && !seen.has(cur); cur = byId.get(cur)?.parentId) {
+      seen.add(cur)
+      depth++
+    }
+    return depth
   }
+  const ancestors = new Set<string>()
+  for (const startId of nodeIds) {
+    const seen = new Set<string>([startId])
+    for (let pid = byId.get(startId)?.parentId; pid && !seen.has(pid); pid = byId.get(pid)?.parentId) {
+      seen.add(pid)
+      const parent = byId.get(pid)
+      if (parent?.type === 'container') ancestors.add(pid)
+    }
+  }
+  return [...ancestors].sort((a, b) => depthOf(b) - depthOf(a))
+}
+
+/** Recomputes bounds for the given containers (deepest-first) to tightly fit their direct children with container padding. */
+export function fitContainersInNodes(
+  nodes: readonly FlowNode[],
+  containerIds: readonly string[],
+): { nodes: FlowNode[]; changed: boolean; shiftedChildIds: Set<string> } {
+  if (containerIds.length === 0) {
+    return { nodes: nodes as FlowNode[], changed: false, shiftedChildIds: new Set() }
+  }
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const depthOf = (id: string): number => {
+    let depth = 0
+    const seen = new Set<string>()
+    for (let cur = byId.get(id)?.parentId; cur && !seen.has(cur); cur = byId.get(cur)?.parentId) {
+      seen.add(cur)
+      depth++
+    }
+    return depth
+  }
+  const orderedIds = [...new Set(containerIds)].sort((a, b) => depthOf(b) - depthOf(a))
+  let current: FlowNode[] = nodes as FlowNode[]
+  let changed = false
+  const shiftedChildIds = new Set<string>()
+
+  for (const id of orderedIds) {
+    const container = current.find((n) => n.id === id)
+    if (!container || container.type !== 'container') continue
+    const kids = current
+      .filter((n) => n.parentId === id)
+      .map((n) => ({
+        x: n.position.x,
+        y: n.position.y,
+        w: n.measured?.width ?? n.width ?? 0,
+        h: n.measured?.height ?? n.height ?? 0,
+      }))
+    if (kids.length === 0) continue
+
+    const minX = Math.min(...kids.map((k) => k.x))
+    const minY = Math.min(...kids.map((k) => k.y))
+    const maxX = Math.max(...kids.map((k) => k.x + k.w))
+    const maxY = Math.max(...kids.map((k) => k.y + k.h))
+    const dx = CONTAINER_PADDING.left - minX
+    const width = maxX - minX + CONTAINER_PADDING.left + CONTAINER_PADDING.right
+    const data = container.data as ContainerData
+    const top = containerTopPadding(data.label, width, data.memberCount)
+    const dy = top - minY
+    const height = maxY - minY + top + CONTAINER_PADDING.bottom
+    const currentWidth = container.measured?.width ?? container.width
+    const currentHeight = container.measured?.height ?? container.height
+    if (dx === 0 && dy === 0 && currentWidth === width && currentHeight === height) continue
+
+    changed = true
+    const shiftChildren = dx !== 0 || dy !== 0
+    current = current.map((n) => {
+      if (n.id === id) {
+        return {
+          ...n,
+          position: { x: n.position.x - dx, y: n.position.y - dy },
+          width,
+          height,
+          measured: undefined,
+        }
+      }
+      if (shiftChildren && n.parentId === id) {
+        shiftedChildIds.add(n.id)
+        return { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } }
+      }
+      return n
+    })
+  }
+
+  return { nodes: current, changed, shiftedChildIds }
+}
+
+/** Debounces container bound recomputation during active drags and flushes any pending fit when the drag ends. */
+export function createDragContainerFitController({
+  onFit,
+  delayMs = DRAG_FIT_DEBOUNCE_MS,
+}: {
+  onFit: (containerIds: string[]) => void
+  delayMs?: number
+}) {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const pending = new Set<string>()
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+
+  const runPending = (): boolean => {
+    if (pending.size === 0) return false
+    const ids = [...pending]
+    pending.clear()
+    onFit(ids)
+    return true
+  }
+
+  return {
+    schedule(containerIds: readonly string[]) {
+      if (containerIds.length === 0) return
+      for (const id of containerIds) pending.add(id)
+      clearTimer()
+      timer = setTimeout(() => {
+        timer = null
+        runPending()
+      }, delayMs)
+    },
+    flush(): boolean {
+      clearTimer()
+      return runPending()
+    },
+    cancel() {
+      clearTimer()
+      pending.clear()
+    },
+    dispose() {
+      clearTimer()
+      pending.clear()
+    },
+  }
+}
+
+/** Drops stale drag-stop positions for children shifted by a mid-drag container fit so releasing without moving never teleports them. */
+export function reconcilePostFitDragChanges<N extends Node = FlowNode>(
+  changes: {
+    [Symbol.iterator](): Iterator<NodeChange<N>>
+    remove(change: NodeChange<N>): void
+    add(change: NodeChange<N>): void
+  },
+  shiftedChildIds: Set<string>,
+  dragActive: boolean,
+): void {
+  if (shiftedChildIds.size === 0) return
+  for (const change of [...changes]) {
+    if (change.type !== 'position') continue
+    if (change.dragging) {
+      shiftedChildIds.delete(change.id)
+    } else if (dragActive && change.dragging === false && shiftedChildIds.has(change.id)) {
+      shiftedChildIds.delete(change.id)
+      changes.remove(change)
+      changes.add({ id: change.id, type: 'position', dragging: false })
+    }
+  }
+}
+
+/**
+ * Computes the multi-selection for Cmd/Ctrl+A:
+ * - If any containers are selected, selects all visible components that are direct or indirect children of those containers.
+ * - Otherwise, selects all visible components in the diagram.
+ * Containers themselves are unselected in both cases.
+ */
+export function componentsToSelectAll(
+  nodes: readonly { id: string; type?: string; parentId?: string; hidden?: boolean; data?: { componentId?: string } | object }[],
+  selectedIds: ReadonlySet<string>,
+): Set<string> {
+  const selectedContainers = new Set<string>()
+  for (const n of nodes) {
+    if (n.type === 'container' && !n.hidden && selectedIds.has(n.id)) selectedContainers.add(n.id)
+  }
+
+  let hasSelectedAncestor: ((parentId: string | undefined) => boolean) | null = null
+  if (selectedContainers.size > 0) {
+    const parentById = new Map<string, string | undefined>()
+    for (const n of nodes) parentById.set(n.id, n.parentId)
+    hasSelectedAncestor = (parentId) => {
+      const seen = new Set<string>()
+      for (let cur = parentId; cur && !seen.has(cur); cur = parentById.get(cur)) {
+        if (selectedContainers.has(cur)) return true
+        seen.add(cur)
+      }
+      return false
+    }
+  }
+
+  const ids = new Set<string>()
+  for (const n of nodes) {
+    if (n.type === 'component' && !n.hidden && (hasSelectedAncestor ? hasSelectedAncestor(n.parentId) : true)) {
+      ids.add(nodeEntityId(n))
+    }
+  }
+  return ids
+}
+
+/** Returns alphabetically sorted display names of distinct visible selected components. */
+export function getSelectedComponentNames(
+  nodes: readonly {
+    id: string
+    type?: string
+    hidden?: boolean
+    selected?: boolean
+    data?: { componentId?: string; label?: string } | object
+  }[],
+  selectedIds: ReadonlySet<string>,
+): string[] {
+  const byEntityId = new Map<string, string>()
+  for (const n of nodes) {
+    if (n.type !== 'component' || n.hidden) continue
+    const data = n.data as { componentId?: string; label?: string } | undefined
+    const entityId = data?.componentId ?? n.id
+    if (selectedIds.has(entityId) || n.selected) {
+      if (!byEntityId.has(entityId)) byEntityId.set(entityId, data?.label ?? entityId)
+    }
+  }
+  return [...byEntityId.values()].sort(
+    (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }) || a.localeCompare(b),
+  )
+}
+
+/** Counts distinct visible components currently selected (via React Flow or panel selection). */
+export function countSelectedComponents(
+  nodes: readonly { id: string; type?: string; hidden?: boolean; selected?: boolean; data?: { componentId?: string } | object }[],
+  selectedIds: ReadonlySet<string>,
+): number {
+  const ids = new Set<string>()
+  for (const n of nodes) {
+    if (n.type !== 'component' || n.hidden) continue
+    const componentId = n.data && 'componentId' in n.data ? (n.data as { componentId?: string }).componentId : undefined
+    const entityId = componentId ?? n.id
+    if (selectedIds.has(entityId) || n.selected) ids.add(entityId)
+  }
+  return ids.size
 }
 
 /** Computes selected React Flow node IDs and whether unrelated edges should be dimmed. */
@@ -1203,15 +1515,24 @@ export function isEdgeDimmedBySelection(
   return dimUnrelatedEdges && !edgeSelected && !selectedNodeIds.has(edge.source) && !selectedNodeIds.has(edge.target)
 }
 
-/** Returns true when `edge` is currently selected via `selection` (either as a bundle or a single connection entity). */
+/** Returns true when an edge should be dimmed because an expanded group is hovered and the edge does not touch it or its descendants. */
+export function isEdgeDimmedByContainerHover(options: {
+  containerHovered: boolean
+  overHoveredContainer: boolean
+  edgeSelected: boolean
+  linkDirection?: EdgeLinkDirection
+}): boolean {
+  return options.containerHovered && !options.overHoveredContainer && !options.edgeSelected && !options.linkDirection
+}
+
+/** Returns true when `edge` carries a connection of `selection` (either a bundle or a single connection entity). */
 export function isEdgeSelected(
   edge: { id?: string; data?: { connectionIds?: readonly string[] } },
   selection: Selection | null,
 ): boolean {
   if (!selection) return false
-  return selection.type === 'bundle'
-    ? selection.edgeId === edge.id
-    : !!edge.data?.connectionIds?.includes(selection.id)
+  const ids = selection.type === 'bundle' ? selection.connectionIds : [selection.id]
+  return ids.some((id) => !!edge.data?.connectionIds?.includes(id))
 }
 
 /**
@@ -1294,17 +1615,20 @@ export function computeEdgeZIndex({
   linkDirection,
   overContainer,
   overHoveredContainer = false,
+  outsideHoveredContainer = false,
 }: {
   hovered?: boolean
   selected: boolean
   linkDirection?: EdgeLinkDirection
   overContainer: boolean
   overHoveredContainer?: boolean
+  outsideHoveredContainer?: boolean
 }): number {
   if (hovered) return HOVERED_EDGE_Z
   if (selected) return SELECTED_EDGE_Z
   if (linkDirection) return LINKED_EDGE_Z
   if (overHoveredContainer) return OVER_HOVERED_CONTAINER_EDGE_Z
+  if (outsideHoveredContainer) return OUTSIDE_HOVERED_CONTAINER_EDGE_Z
   if (overContainer) return OVER_CONTAINER_EDGE_Z
   return EDGE_Z
 }
@@ -1314,17 +1638,25 @@ export function edgeArrowSize({ selected, hovered = false }: { selected: boolean
   return selected || hovered ? SELECTED_ARROW_SIZE : ARROW_SIZE
 }
 
-/** Maps plain F / Shift+F / L / R key events to diagram actions. */
-export function diagramShortcutAction(e: {
-  key: string
-  metaKey: boolean
-  ctrlKey: boolean
-  shiftKey: boolean
-  altKey: boolean
-  repeat?: boolean
-}): 'fullscreen' | 'fitView' | 'toggleLifecycleBadges' | 'rerunLayout' | null {
-  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return null
+/** Maps plain F / Shift+F / L / R and Cmd/Ctrl+A key events to diagram actions. */
+export function diagramShortcutAction(
+  e: {
+    key: string
+    metaKey: boolean
+    ctrlKey: boolean
+    shiftKey: boolean
+    altKey: boolean
+    repeat?: boolean
+  },
+  isMac = isMacPlatform(),
+): 'fullscreen' | 'fitView' | 'toggleLifecycleBadges' | 'rerunLayout' | 'selectAll' | null {
+  if (e.repeat || e.altKey) return null
   const key = e.key.toLowerCase()
+  if (key === 'a' && !e.shiftKey) {
+    const primaryMod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+    return primaryMod ? 'selectAll' : null
+  }
+  if (e.metaKey || e.ctrlKey) return null
   if (key === 'f') return e.shiftKey ? 'fitView' : 'fullscreen'
   if (key === 'l' && !e.shiftKey) return 'toggleLifecycleBadges'
   if (key === 'r' && !e.shiftKey) return 'rerunLayout'
@@ -1339,6 +1671,8 @@ export function Diagram({
   spacing = DEFAULT_NODE_SPACING,
   onSpacingChange,
   selection,
+  multiSelection,
+  onMultiSelectionChange,
   focus,
   flow,
   stepIndex,
@@ -1482,10 +1816,15 @@ export function Diagram({
   edgesRef.current = edges
   const animateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dragActiveRef = useRef(false)
-  const nodePointerDownRef = useRef(false)
+  // The multi-selection when the active box selection started; null when no box selection is active.
+  const boxSelectionBaseRef = useRef<ReadonlySet<string> | null>(null)
+  const multiSelectionRef = useRef(multiSelection)
+  multiSelectionRef.current = multiSelection
   const dragBeforeRef = useRef<NodeGeometryMap | null>(null)
   const dragLabelRef = useRef('Move')
   const [dragStopTick, setDragStopTick] = useState(0)
+  const fitShiftedDuringDragRef = useRef<Set<string>>(new Set())
+  const dragFitRef = useRef<ReturnType<typeof createDragContainerFitController> | null>(null)
   const prevRun = useRef<{
     arch: unknown
     perspectiveId?: string
@@ -1496,12 +1835,38 @@ export function Diagram({
     spacing: number
   } | null>(null)
 
+  const fitContainersDuringDrag = useCallback(
+    (containerIds: readonly string[]) => {
+      if (containerIds.length === 0) return
+      setNodes((all) => {
+        const res = fitContainersInNodes(all, containerIds)
+        if (!res.changed) return all
+        if (dragActiveRef.current) {
+          for (const id of res.shiftedChildIds) fitShiftedDuringDragRef.current.add(id)
+        }
+        return res.nodes
+      })
+    },
+    [setNodes],
+  )
+
+  useEffect(() => {
+    const controller = createDragContainerFitController({ onFit: fitContainersDuringDrag })
+    dragFitRef.current = controller
+    return () => {
+      controller.dispose()
+      dragFitRef.current = null
+    }
+  }, [fitContainersDuringDrag])
+
   const finishActiveDrag = useCallback((): CanvasGeometryCommand | null => {
     if (!dragActiveRef.current) return null
     const before = dragBeforeRef.current
     const label = dragLabelRef.current
     dragActiveRef.current = false
     dragBeforeRef.current = null
+    dragFitRef.current?.cancel()
+    fitShiftedDuringDragRef.current.clear()
     // End d3-drag immediately (e.g. during macOS three-finger-drag release delay) so a delayed OS mouseup cannot re-apply the drag.
     // Dispatch on a DOM Node (not window) so XYDrag's `domNode.contains(event.target)` succeeds as the event bubbles to window.
     ;(diagramRef.current ?? document.body).dispatchEvent(
@@ -1581,29 +1946,18 @@ export function Diagram({
     }
   }, [])
 
-  useEffect(() => {
-    const clearPointerDown = () => {
-      nodePointerDownRef.current = false
-    }
-    window.addEventListener('pointerup', clearPointerDown, true)
-    window.addEventListener('pointercancel', clearPointerDown, true)
-    window.addEventListener('mouseup', clearPointerDown, true)
-    window.addEventListener('touchend', clearPointerDown, true)
-    window.addEventListener('touchcancel', clearPointerDown, true)
-    window.addEventListener('blur', clearPointerDown)
-    return () => {
-      window.removeEventListener('pointerup', clearPointerDown, true)
-      window.removeEventListener('pointercancel', clearPointerDown, true)
-      window.removeEventListener('mouseup', clearPointerDown, true)
-      window.removeEventListener('touchend', clearPointerDown, true)
-      window.removeEventListener('touchcancel', clearPointerDown, true)
-      window.removeEventListener('blur', clearPointerDown)
-    }
-  }, [])
-
   const handleNodesChange = useCallback(
     (changes: NodeChangeset<FlowNode>) => {
-      filterNodeChangesForDrag(changes, nodePointerDownRef.current || dragActiveRef.current)
+      // Selection lives in `multiSelection`; only box selection is taken from React Flow, clicks are handled in onNodeClick.
+      const selectChanges = takeNodeSelectChanges(changes)
+      if (boxSelectionBaseRef.current && selectChanges.size > 0) {
+        const next = multiSelectionAfterBoxChanges(nodesRef.current, boxSelectionBaseRef.current, multiSelectionRef.current, selectChanges)
+        if (next !== multiSelectionRef.current) {
+          multiSelectionRef.current = next
+          onMultiSelectionChange(next)
+        }
+      }
+      reconcilePostFitDragChanges(changes, fitShiftedDuringDragRef.current, dragActiveRef.current)
       if (onRecordCommand && !changes.isEmpty()) {
         const removedIds = new Set<string>()
         for (const c of changes) {
@@ -1624,7 +1978,7 @@ export function Diagram({
       }
       if (!changes.isEmpty()) onNodesChange(changes)
     },
-    [onNodesChange, onRecordCommand],
+    [onNodesChange, onRecordCommand, onMultiSelectionChange],
   )
 
   const handleEdgesChange = useCallback(
@@ -1782,6 +2136,8 @@ export function Diagram({
     const animateTransition = shouldAnimateLayoutTransition(prev, { arch, perspectiveId })
     dragActiveRef.current = false
     dragBeforeRef.current = null
+    dragFitRef.current?.cancel()
+    fitShiftedDuringDragRef.current.clear()
     const isRerun =
       !!prev &&
       prev.arch === arch &&
@@ -2024,39 +2380,52 @@ export function Diagram({
 
   useEffect(() => {
     if (!focus) return
-    // Navigating selects a single entity, so drop React Flow's own selection of other nodes.
-    setNodes((all) => (all.some((n) => n.selected) ? all.map((n) => (n.selected ? { ...n, selected: false } : n)) : all))
     focusRef.current = focus
     if (!layoutPending.current) {
       if (focus.zoomToReadable) focusAfterResize(focus)
       else applyFocus(focus)
       focusRef.current = null
     }
-  }, [focus, applyFocus, focusAfterResize, setNodes])
+  }, [focus, applyFocus, focusAfterResize])
 
+  // Panel selection plus the multi-selection.
   const selectedIds = useMemo(() => {
-    if (!selection) return new Set<string>()
-    return new Set(selection.type === 'entity' ? [selection.id] : [selection.edgeId])
-  }, [selection])
+    const ids = new Set(multiSelection)
+    if (selection) ids.add(selection.type === 'entity' ? selection.id : selection.edgeId)
+    return ids
+  }, [selection, multiSelection])
 
-  // Panel selection plus React Flow's own selection.
+  // A canvas entity selected via the panel; extending the selection (modifier click or box) keeps it.
+  const panelEntityId =
+    selection?.type === 'entity' && (selection.id in arch.components || selection.id in arch.groups) ? selection.id : undefined
+
+  const containersHoldingSelection = useMemo(
+    () => collapsedContainersHoldingSelection(nodes, arch.groups, selectedIds),
+    [nodes, arch.groups, selectedIds],
+  )
+
   const { selectedNodeIds, dimUnrelatedEdges } = useMemo(
     () => getSelectedNodeState(nodes, selectedIds),
     [nodes, selectedIds],
   )
 
-  // A container is "active" when it is selected or contains a selected node (at any depth).
-  // React Flow owns multi-selection (n.selected); the panel selection is merged in on top.
+  const selectedComponentNames = useMemo(
+    () => getSelectedComponentNames(nodes, selectedIds),
+    [nodes, selectedIds],
+  )
+  const selectedComponentCount = selectedComponentNames.length
+
+  // A container is "active" when it is selected or contains a selected node (at any depth), including collapsed contents.
   const activeContainers = useMemo(() => {
     const parents = new Map(nodes.map((n) => [n.id, n.parentId]))
     const containers = new Set(nodes.filter((n) => n.type === 'container').map((n) => n.id))
     const active = new Set<string>()
     for (const n of nodes) {
-      if (!(selectedIds.has(n.id) || n.selected)) continue
+      if (!selectedIds.has(nodeEntityId(n)) && !containersHoldingSelection.has(n.id)) continue
       for (let p: string | undefined = n.id; p; p = parents.get(p)) if (containers.has(p)) active.add(p)
     }
     return active
-  }, [nodes, selectedIds])
+  }, [nodes, selectedIds, containersHoldingSelection])
 
   const connectedNodeIds = useMemo(
     () => getConnectedNodeIds(edges, selectedNodeIds, selection),
@@ -2369,8 +2738,6 @@ export function Diagram({
     [handleEdgeHover],
   )
 
-  const entityIdOf = (n: FlowNode) => (n.type === 'component' ? ((n.data as ComponentData).componentId ?? n.id) : n.id)
-
   const hoveredExpandedContainerId = useMemo(() => {
     if (!hoveredContainerId) return null
     const node = nodes.find((n) => n.id === hoveredContainerId)
@@ -2398,10 +2765,11 @@ export function Diagram({
       return depth
     }
     return nodes.map((n) => {
-      const selected = selectedIds.has(entityIdOf(n)) || !!n.selected
+      const selected = selectedIds.has(nodeEntityId(n))
+      const holdsSelection = containersHoldingSelection.has(n.id)
       const hovered = hoveredNodeId === n.id || hoveredExpandedContainerId === n.id
       const zIndex = computeNodeZIndex(n, {
-        selected,
+        selected: selected || holdsSelection,
         inActiveContainer: inActiveContainer(n.id),
         isActiveContainer: activeContainers.has(n.id),
         connected: connectedNodeIds.has(n.id),
@@ -2417,15 +2785,18 @@ export function Diagram({
           description: (n.data as ComponentData).description,
         })
       const data =
-        n.type === 'component' &&
-        ((n.data as ComponentData).showLifecycleBadges !== showLifecycleBadges ||
-          (n.data as ComponentData).showConfidenceBadges !== showConfidenceBadges ||
-          Boolean((n.data as ComponentData).showDescription) !== showDescription)
-          ? { ...n.data, showLifecycleBadges, showConfidenceBadges, showDescription }
-          : n.data
+        n.type === 'component'
+          ? (n.data as ComponentData).showLifecycleBadges !== showLifecycleBadges ||
+            (n.data as ComponentData).showConfidenceBadges !== showConfidenceBadges ||
+            Boolean((n.data as ComponentData).showDescription) !== showDescription
+            ? { ...n.data, showLifecycleBadges, showConfidenceBadges, showDescription }
+            : n.data
+          : Boolean((n.data as ContainerData).holdsSelection) !== holdsSelection
+            ? { ...n.data, holdsSelection }
+            : n.data
       return !!n.selected === selected && n.zIndex === zIndex && data === n.data ? n : { ...n, selected, zIndex, data }
     })
-  }, [nodes, selectedIds, activeContainers, connectedNodeIds, hoveredNode, hoveredNodeId, hoveredExpandedContainerId, showLifecycleBadges, showConfidenceBadges])
+  }, [nodes, selectedIds, containersHoldingSelection, activeContainers, connectedNodeIds, hoveredNode, hoveredNodeId, hoveredExpandedContainerId, showLifecycleBadges, showConfidenceBadges])
   // Compute label path offsets independent of selection/hover/dimming so labels stay stable during interaction.
   const edgeLabelOffsets = useMemo(() => {
     const byId = new Map(nodes.map((n) => [n.id, n]))
@@ -2441,6 +2812,7 @@ export function Diagram({
       return pos
     }
     const nodeRects = new Map<string, Rect>()
+    const nameRects: Rect[] = []
     for (const n of nodes) {
       const internal = getInternalNode(n.id)
       const w =
@@ -2455,11 +2827,16 @@ export function Diagram({
         (typeof n.style?.height === 'number' ? n.style.height : 0)
       const pos = resolvePos(n.id)
       nodeRects.set(n.id, { cx: pos.x + w / 2, cy: pos.y + h / 2, hw: w / 2, hh: h / 2 })
+      if (n.hidden || (n.type !== 'component' && n.type !== 'container')) continue
+      const { label, collapsed, memberCount } = n.data as Pick<ComponentData, 'label'> & Partial<ContainerData>
+      const name = nodeNameRect({ kind: n.type, label, x: pos.x, y: pos.y, width: w, height: h, collapsed, memberCount })
+      if (name) nameRects.push(name)
     }
     return computeEdgeLabelOffsets(edges, nodeRects, {
       connectorStyle,
       showLifecycleBadges,
       showConfidenceBadges,
+      nameRects,
     })
   }, [edges, nodes, connectorStyle, showLifecycleBadges, showConfidenceBadges, getInternalNode])
   const renderEdges = useMemo(() => {
@@ -2478,11 +2855,17 @@ export function Diagram({
     return edges.map((e) => {
       const selected = isEdgeSelected(e, selection)
       const attached = selectedNodeIds.has(e.source) || selectedNodeIds.has(e.target)
-      const dimmed = isEdgeDimmedBySelection(e, selectedNodeIds, dimUnrelatedEdges, selected)
       // Outgoing connections use blue, incoming use teal; an explicitly selected connection uses --accent with a thicker stroke.
       const linkDirection = edgeLinkDirection(e, selectedNodeIds, selected)
       const over = inActiveContainer(e.source) || inActiveContainer(e.target)
       const overHovered = inHoveredContainer(e.source) || inHoveredContainer(e.target)
+      const outsideHovered = isEdgeDimmedByContainerHover({
+        containerHovered: !!hoveredExpandedContainerId,
+        overHoveredContainer: overHovered,
+        edgeSelected: selected,
+        linkDirection,
+      })
+      const dimmed = outsideHovered || isEdgeDimmedBySelection(e, selectedNodeIds, dimUnrelatedEdges, selected)
       const labelT = edgeLabelOffsets.get(e.id)
       const { hovered, hoverDetails } = resolveEdgeHoverState({
         edgeId: e.id,
@@ -2512,13 +2895,13 @@ export function Diagram({
         flow && selected && stepIndex !== undefined && e.data?.stepItems?.some((x) => x.n === stepIndex + 1)
           ? stepIndex + 1
           : undefined
-      const zIndex = computeEdgeZIndex({ hovered, selected, linkDirection, overContainer: over, overHoveredContainer: overHovered })
-      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && !!e.data?.overHoveredContainer === overHovered && !!e.data?.hovered === hovered && !!e.data?.hoverDetails === hoverDetails && e.data?.hoverPoint === hoverPoint && e.data?.activeStep === activeStep && e.data?.connectorStyle === connectorStyle && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && e.data?.labelT === labelT && m?.color === color && m.width === size && m.height === size) return e
+      const zIndex = computeEdgeZIndex({ hovered, selected, linkDirection, overContainer: over, overHoveredContainer: overHovered, outsideHoveredContainer: outsideHovered })
+      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && !!e.data?.overHoveredContainer === overHovered && !!e.data?.outsideHoveredContainer === outsideHovered && !!e.data?.hovered === hovered && !!e.data?.hoverDetails === hoverDetails && e.data?.hoverPoint === hoverPoint && e.data?.activeStep === activeStep && e.data?.connectorStyle === connectorStyle && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && e.data?.labelT === labelT && m?.color === color && m.width === size && m.height === size) return e
       return {
         ...e,
         selected,
         zIndex,
-        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, overHoveredContainer: overHovered, hovered, hoverDetails, hoverPoint, activeStep, connectorStyle, showLifecycleBadges, showConfidenceBadges, labelT },
+        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, overHoveredContainer: overHovered, outsideHoveredContainer: outsideHovered, hovered, hoverDetails, hoverPoint, activeStep, connectorStyle, showLifecycleBadges, showConfidenceBadges, labelT },
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
@@ -2685,21 +3068,46 @@ export function Diagram({
     fitDiagram(300)
   }, [fitDiagram])
 
+  const selectAllComponents = useCallback(() => {
+    onMultiSelectionChange(componentsToSelectAll(nodesRef.current, selectedIds))
+    onSelect(null)
+  }, [onMultiSelectionChange, selectedIds, onSelect])
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       const action = diagramShortcutAction(e)
       if (!action) return
       if (isEditableTarget(e.target as HTMLElement | null)) return
+      if (action === 'selectAll' && document.querySelector('[role="dialog"][aria-modal="true"]')) return
       e.preventDefault()
       if (action === 'fullscreen') toggleFullscreen()
       else if (action === 'fitView') handleFitView()
       else if (action === 'rerunLayout') rerunLayout()
+      else if (action === 'selectAll') selectAllComponents()
       else toggleLifecycleBadges()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [toggleFullscreen, handleFitView, toggleLifecycleBadges, rerunLayout])
+  }, [toggleFullscreen, handleFitView, toggleLifecycleBadges, rerunLayout, selectAllComponents])
+
+  // Copy alphabetically sorted names of selected components on Cmd/Ctrl+C, taking precedence over YAML copy.
+  useEffect(() => {
+    if (selectedComponentNames.length === 0) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat) return
+      if (!isCopyShortcut(e)) return
+      if (isEditableTarget(e.target as HTMLElement | null)) return
+      if (window.getSelection()?.toString()) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      e.preventDefault()
+      void navigator.clipboard?.writeText(selectedComponentNames.join('\n')).catch(() => {
+        window.alert('Could not copy to the clipboard. Your browser may require permission.')
+      })
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [selectedComponentNames])
 
   const diagramRef = useRef<HTMLDivElement>(null)
   const savePng = async () => {
@@ -2754,43 +3162,17 @@ export function Diagram({
   const fitContainer = useCallback(
     (id: string) => {
       const all = nodesRef.current
-      const box = (n: FlowNode) => ({
-        x: n.position.x,
-        y: n.position.y,
-        w: n.measured?.width ?? n.width ?? 0,
-        h: n.measured?.height ?? n.height ?? 0,
-      })
-      const kids = all.filter((n) => n.parentId === id).map(box)
-      if (!kids.length) return
-      const minX = Math.min(...kids.map((k) => k.x))
-      const minY = Math.min(...kids.map((k) => k.y))
-      const maxX = Math.max(...kids.map((k) => k.x + k.w))
-      const maxY = Math.max(...kids.map((k) => k.y + k.h))
-      const dx = CONTAINER_PADDING.left - minX
-      const width = maxX - minX + CONTAINER_PADDING.left + CONTAINER_PADDING.right
-      const data = all.find((n) => n.id === id)?.data as ContainerData
-      const top = containerTopPadding(data.label, width, data.memberCount)
-      const dy = top - minY
-      const next = all.map((n) => {
-        if (n.id === id) {
-          return {
-            ...n,
-            position: { x: n.position.x - dx, y: n.position.y - dy },
-            width,
-            height: maxY - minY + top + CONTAINER_PADDING.bottom,
-            measured: undefined,
-          }
-        }
-        return n.parentId === id ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n
-      })
+      const { nodes: next, changed } = fitContainersInNodes(all, [id])
+      if (!changed) return
       setNodes(next)
       if (onRecordCommand) {
+        const data = all.find((n) => n.id === id)?.data as ContainerData | undefined
         const diff = diffNodeGeometry(captureNodeGeometry(all), captureNodeGeometry(next))
         if (diff) {
           onRecordCommand({
             type: 'canvas-geometry',
             scope: 'canvas',
-            label: `Fit ${data.label}`,
+            label: `Fit ${data?.label ?? id}`,
             before: diff.before,
             after: diff.after,
           })
@@ -2835,11 +3217,6 @@ export function Diagram({
         setActiveHoveredContainer(null)
         setHoveredNode(null)
       }}
-      onPointerDownCapture={(e) => {
-        if ((e.target as HTMLElement | null)?.closest('.react-flow__node')) {
-          nodePointerDownRef.current = true
-        }
-      }}
     >
       <EdgeLabelHoverContext.Provider value={handleEdgeLabelHover}>
         <ReactFlow
@@ -2854,13 +3231,24 @@ export function Diagram({
         paneDragThreshold={touchInputActive ? TOUCH_DRAG_THRESHOLD_PX : MOUSE_DRAG_THRESHOLD_PX}
         onNodeDragStart={(_, node, draggedNodes) => {
           longPressRef.current?.cancel()
+          dragFitRef.current?.cancel()
+          fitShiftedDuringDragRef.current.clear()
           dragActiveRef.current = true
           dragBeforeRef.current = captureNodeGeometry(nodesRef.current)
           const label = (node.data as ComponentData | ContainerData).label
           dragLabelRef.current = draggedNodes.length > 1 ? `Move ${draggedNodes.length} items` : `Move ${label}`
         }}
+        onNodeDrag={(_, _node, draggedNodes) => {
+          const ancestors = collectAncestorContainerIds(
+            nodesRef.current,
+            draggedNodes.map((n) => n.id),
+          )
+          if (ancestors.length > 0) dragFitRef.current?.schedule(ancestors)
+        }}
         onNodeDragStop={() => {
           dragActiveRef.current = false
+          fitShiftedDuringDragRef.current.clear()
+          dragFitRef.current?.flush()
           if (dragBeforeRef.current) setDragStopTick((t) => t + 1)
         }}
         onNodeDoubleClick={(_, n) => n.type === 'container' && fitContainer(n.id)}
@@ -2900,19 +3288,21 @@ export function Diagram({
           // The second click of a double-click must not toggle again, or it would undo the first and interfere with the double-click action.
           if (ev.detail > 1) return
           const multiSelect = ev.metaKey || ev.ctrlKey || ev.shiftKey
-          const nextSelection = selectionAfterNodeClick({ id: entityIdOf(n), selected: n.selected }, selection)
+          const clicked = { id: nodeEntityId(n), selected: n.selected }
+          const nextSelection = selectionAfterNodeClick(clicked, selection)
           if (nextSelection !== undefined) onSelect(nextSelection)
           if (nextSelection) {
             const req: FocusRequest = { ids: [n.id], nonce: 0, onlyIfHidden: true }
             if (selection === null) focusAfterResize(req)
             else applyFocus(req)
           }
-          setNodes((all) => nodesAfterNodeClick(all, n, selection, multiSelect))
+          onMultiSelectionChange(multiSelectionAfterNodeClick(multiSelection, clicked, panelEntityId, multiSelect))
         }}
-        onEdgeClick={(_, e) => {
+        onEdgeClick={(ev, e) => {
           const edgeData = e.data as FloatingEdgeData
           if (edgeData.dimmed) return
           fullscreenRecenterRef.current?.cancel()
+          if (!(ev.metaKey || ev.ctrlKey || ev.shiftKey) && multiSelection.size > 0) onMultiSelectionChange(new Set())
           const ids = edgeData.connectionIds
           const next: Selection = ids.length === 1 ? { type: 'entity', id: ids[0] } : { type: 'bundle', edgeId: e.id, connectionIds: ids, source: e.source, target: e.target }
           const isSelected = selection?.type === 'bundle' ? selection.edgeId === e.id && next.type === 'bundle' : selection?.type === 'entity' && next.type === 'entity' && selection.id === next.id
@@ -2949,11 +3339,17 @@ export function Diagram({
         zoomOnDoubleClick={false}
         onSelectionStart={() => {
           fullscreenRecenterRef.current?.cancel()
-          onSelect(null)
+          const base = new Set(multiSelectionRef.current)
+          if (panelEntityId) base.add(panelEntityId)
+          boxSelectionBaseRef.current = base
+        }}
+        onSelectionEnd={() => {
+          boxSelectionBaseRef.current = null
         }}
         onPaneClick={(ev) => {
           fullscreenRecenterRef.current?.cancel()
           onSelect(null)
+          if (multiSelection.size > 0) onMultiSelectionChange(new Set())
           // A double-click on the background re-runs the current layout to rearrange entities.
           if (ev.detail > 1) setRerunKey((k) => k + 1)
         }}
@@ -3107,6 +3503,11 @@ export function Diagram({
               <UiIcon name={isFullscreen ? 'minimize' : 'maximize'} size={19} />
             </ControlButton>
           </Controls>
+        )}
+        {selectedComponentCount >= 2 && (
+          <div className="diagram-selection-pill" role="status" aria-live="polite">
+            {selectedComponentCount} components selected
+          </div>
         )}
         {showControls && onSpacingChange && (
           <div
