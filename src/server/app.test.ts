@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createServerApp, injectServerMeta } from './app.js'
+import type { ExtensionSnapshotProvider } from './extensionTypes.js'
 import { DiagramWatcher } from './watcher.js'
 
 const tempDirs: string[] = []
@@ -44,7 +45,15 @@ describe('createServerApp', () => {
     watchers.push(watcher)
     await watcher.start()
 
-    const app = createServerApp({ watcher, targetLabel: dir, htmlPath })
+    const extensionProvider = {
+      enabled: true,
+      exportableExtensionIds: ['argus.newrelic'],
+      async getSnapshot() {
+        return { version: '0.1', generatedAt: '2026-12-26T23:00:00.000Z', observations: [] }
+      },
+      async close() {},
+    } satisfies ExtensionSnapshotProvider
+    const app = createServerApp({ watcher, targetLabel: dir, htmlPath, extensionProvider })
 
     const capsRes = await app.request('/api/capabilities')
     expect(capsRes.status).toBe(200)
@@ -52,7 +61,7 @@ describe('createServerApp', () => {
     expect(caps).toMatchObject({
       mode: 'directory',
       defaultFile: null,
-      capabilities: { liveReload: true, fileList: true },
+      capabilities: { liveReload: true, fileList: true, extensions: true },
     })
 
     const filesRes = await app.request('/api/files')
@@ -71,6 +80,16 @@ describe('createServerApp', () => {
 
     const missingParamRes = await app.request('/api/file')
     expect(missingParamRes.status).toBe(400)
+
+    const snapshotRes = await app.request('/api/extensions/snapshot?file=demo.yaml')
+    expect(snapshotRes.status).toBe(200)
+    expect(await snapshotRes.json()).toEqual({
+      snapshot: { version: '0.1', generatedAt: '2026-12-26T23:00:00.000Z', observations: [] },
+      exportableExtensionIds: ['argus.newrelic'],
+    })
+
+    const refreshRes = await app.request('/api/extensions/refresh?file=demo.yaml', { method: 'POST' })
+    expect(refreshRes.status).toBe(200)
 
     const htmlRes = await app.request('/')
     expect(htmlRes.status).toBe(200)

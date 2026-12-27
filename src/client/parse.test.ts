@@ -163,6 +163,53 @@ describe('parseArchitecture', () => {
     expect(architecture!.components.a.metadata).toEqual({ x: { y: 1 } })
   })
 
+  it('preserves schema 2.0 component and connection extension bindings', () => {
+    const { architecture, diagnostics } = parseArchitecture(`schemaVersion: "2.0"
+document: {id: d, name: D}
+components:
+  - id: api
+    extensions:
+      newrelic:
+        entityGuid: entity-1
+        panels: [health, throughput, errors]
+  - id: worker
+connections:
+  - id: api-to-worker
+    from: api
+    to: worker
+    extensions:
+      newrelic:
+        panels: [traffic]
+`)
+
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([])
+    expect(architecture!.components.api.extensions).toEqual({
+      newrelic: { entityGuid: 'entity-1', panels: ['health', 'throughput', 'errors'] },
+    })
+    expect(architecture!.connections['api-to-worker'].extensions).toEqual({
+      newrelic: { panels: ['traffic'] },
+    })
+  })
+
+  it('drops malformed bindings and ignores extensions in schema 1.0', () => {
+    const v2 = parseArchitecture(`schemaVersion: "2.0"
+document: {id: d, name: D}
+components:
+  - id: api
+    extensions:
+      newrelic: invalid
+      custom: {enabled: true}
+`)
+    expect(v2.architecture!.components.api.extensions).toEqual({ custom: { enabled: true } })
+    expect(v2.diagnostics.some((d) => d.severity === 'warning' && d.message.includes('newrelic'))).toBe(true)
+
+    const v1 = parseArchitecture(
+      doc('components:\n  - id: api\n    extensions:\n      newrelic: {entityGuid: entity-1}\n'),
+    )
+    expect(v1.architecture!.components.api.extensions).toBeUndefined()
+    expect(v1.diagnostics.some((d) => d.severity === 'warning' && d.message.includes('schemaVersion "2.0"'))).toBe(true)
+  })
+
   it('parses schemaVersion 2.0 perspectives, nested groups, and validates cardinality', () => {
     const { architecture, diagnostics } = parseArchitecture(`schemaVersion: "2.0"
 document: {id: d, name: D}

@@ -5,11 +5,15 @@ import type { Architecture } from '../model'
 import {
   clampFlowHeight,
   clampSidebarWidth,
+  GROUPS_OPEN_KEY,
   isSidebarToggleShortcut,
+  loadOpen,
   MIN_SIDEBAR_WIDTH,
   resolveSidebarResize,
+  saveOpen,
   Sidebar,
   SIDEBAR_HIDE_THRESHOLD,
+  SOURCES_OPEN_KEY,
 } from './Sidebar'
 import {
   ArtifactViewer,
@@ -137,7 +141,7 @@ describe('Sidebar category counts', () => {
         logical: { id: 'logical', name: 'Logical', default: true, includeUngrouped: true, sources: [], artifacts: [], rootGroupIds: ['core'] },
       },
       groups: {
-        core: { id: 'core', name: 'Core', perspectiveId: 'logical', technology: [], members: ['api', 'db'], children: [], sources: [], artifacts: [] },
+        core: { id: 'core', name: 'Core', perspectiveId: 'logical', technology: [], members: ['api', 'db'], children: [], sources: ['s1'], artifacts: [] },
       },
       components: {
         api: {
@@ -155,9 +159,10 @@ describe('Sidebar category counts', () => {
         ext: { id: 'ext', name: 'Gateway', type: 'service', technology: [], aliases: [], sources: [], artifacts: [], repoUrl: [] },
       },
       connections: {
-        'api-db': { id: 'api-db', from: 'api', to: 'db', sources: [], artifacts: [] },
+        'api-db': { id: 'api-db', from: 'api', to: 'db', sources: ['s1'], artifacts: [] },
         'api-ext': { id: 'api-ext', from: 'api', to: 'ext', sources: [], artifacts: [] },
         'ext-api': { id: 'ext-api', from: 'ext', to: 'api', sources: [], artifacts: [] },
+        'core-ext': { id: 'core-ext', from: 'core', to: 'ext', sources: [], artifacts: [] },
       },
     }
 
@@ -173,11 +178,32 @@ describe('Sidebar category counts', () => {
       }),
     )
 
-    expect(compHtml).toContain('<h3>Sources</h3>')
+    expect(compHtml).toContain('<details class="section-disclosure sources-disclosure">')
+    expect(compHtml).toMatch(/<summary class="disclosure-summary"><svg[^>]*>.*?<\/svg><span>Sources \(2\)<\/span><\/summary>/)
+    expect(compHtml).toContain('<details class="section-disclosure groups-disclosure">')
+    expect(compHtml).toMatch(/<summary class="disclosure-summary"><svg[^>]*>.*?<\/svg><span>Groups \(1\)<\/span><\/summary>/)
     expect(compHtml).toContain('<h3>Artifacts</h3>')
     expect(compHtml).toContain('<h3>Outgoing connections</h3>')
     expect(compHtml).toContain('<h3>Incoming connections</h3>')
     expect(compHtml).toContain('<h3>Flows</h3>')
+    expect(compHtml.indexOf('<h3>Flows</h3>')).toBeLessThan(compHtml.indexOf('<h3>Outgoing connections</h3>'))
+    expect(compHtml.indexOf('<h3>Incoming connections</h3>')).toBeLessThan(compHtml.indexOf('groups-disclosure'))
+    expect(compHtml.indexOf('groups-disclosure')).toBeLessThan(compHtml.indexOf('sources-disclosure'))
+
+    const connHtml = renderToStaticMarkup(
+      createElement(Sidebar, {
+        arch,
+        selection: { type: 'entity', id: 'api-db' },
+        onNavigate: () => {},
+        canBack: false,
+        canForward: false,
+        onBack: () => {},
+        onForward: () => {},
+      }),
+    )
+
+    expect(connHtml).toContain('<h3>Flows</h3>')
+    expect(connHtml.indexOf('<h3>Flows</h3>')).toBeLessThan(connHtml.indexOf('sources-disclosure'))
 
     const contHtml = renderToStaticMarkup(
       createElement(Sidebar, {
@@ -192,6 +218,7 @@ describe('Sidebar category counts', () => {
     )
 
     expect(contHtml).toContain('<h3>Components (2)</h3>')
+    expect(contHtml.indexOf('<h3>Outgoing connections</h3>')).toBeLessThan(contHtml.indexOf('sources-disclosure'))
   })
 
   it('renders artifact title and type chip inline inside a single summary span like sources', () => {
@@ -236,6 +263,90 @@ describe('Sidebar category counts', () => {
     expect(html).toMatch(
       /<summary class="disclosure-summary"><svg[^>]*>.*?<\/svg><span>Spec <span class="chip">markdown<\/span><\/span><\/summary>/,
     )
+  })
+
+  it('persists collapsible sources and groups section states in localStorage', () => {
+    const origStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    const store = new Map<string, string>()
+    const fakeStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value)
+      },
+    }
+
+    const arch: Architecture = {
+      sources: {
+        s1: { id: 's1', title: 'Repo', type: 'git', uri: 'https://example.com' },
+      },
+      artifacts: {},
+      flows: {},
+      perspectives: {
+        logical: { id: 'logical', name: 'Logical', default: true, includeUngrouped: true, sources: [], artifacts: [], rootGroupIds: ['core'] },
+      },
+      groups: {
+        core: { id: 'core', name: 'Core', perspectiveId: 'logical', technology: [], members: ['api'], children: [], sources: [], artifacts: [] },
+      },
+      components: {
+        api: {
+          id: 'api',
+          name: 'API Service',
+          type: 'service',
+          technology: [],
+          aliases: [],
+          sources: ['s1'],
+          artifacts: [],
+          repoUrl: [],
+        },
+      },
+      connections: {},
+    }
+
+    const renderSidebar = () =>
+      renderToStaticMarkup(
+        createElement(Sidebar, {
+          arch,
+          selection: { type: 'entity', id: 'api' },
+          onNavigate: () => {},
+          canBack: false,
+          canForward: false,
+          onBack: () => {},
+          onForward: () => {},
+        }),
+      )
+
+    try {
+      Object.defineProperty(globalThis, 'localStorage', { value: fakeStorage, configurable: true })
+
+      expect(loadOpen(SOURCES_OPEN_KEY)).toBe(false)
+      expect(loadOpen(GROUPS_OPEN_KEY)).toBe(false)
+      const initial = renderSidebar()
+      expect(initial).toContain('<details class="section-disclosure sources-disclosure">')
+      expect(initial).toContain('<details class="section-disclosure groups-disclosure">')
+
+      saveOpen(SOURCES_OPEN_KEY, true)
+      saveOpen(GROUPS_OPEN_KEY, true)
+      expect(store.get(SOURCES_OPEN_KEY)).toBe('1')
+      expect(store.get(GROUPS_OPEN_KEY)).toBe('1')
+      expect(loadOpen(SOURCES_OPEN_KEY)).toBe(true)
+      expect(loadOpen(GROUPS_OPEN_KEY)).toBe(true)
+      const expanded = renderSidebar()
+      expect(expanded).toContain('<details class="section-disclosure sources-disclosure" open="">')
+      expect(expanded).toContain('<details class="section-disclosure groups-disclosure" open="">')
+
+      saveOpen(SOURCES_OPEN_KEY, false)
+      saveOpen(GROUPS_OPEN_KEY, false)
+      expect(store.get(SOURCES_OPEN_KEY)).toBe('0')
+      expect(store.get(GROUPS_OPEN_KEY)).toBe('0')
+      expect(loadOpen(SOURCES_OPEN_KEY)).toBe(false)
+      expect(loadOpen(GROUPS_OPEN_KEY)).toBe(false)
+      const collapsed = renderSidebar()
+      expect(collapsed).toContain('<details class="section-disclosure sources-disclosure">')
+      expect(collapsed).toContain('<details class="section-disclosure groups-disclosure">')
+    } finally {
+      if (origStorage) Object.defineProperty(globalThis, 'localStorage', origStorage)
+      else delete (globalThis as Record<string, unknown>).localStorage
+    }
   })
 })
 

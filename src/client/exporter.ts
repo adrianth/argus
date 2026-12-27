@@ -1,9 +1,12 @@
 import type { LayoutKind } from './layout'
+import type { ExtensionSnapshot } from './extensions'
 
 export interface ExportPayload {
   fileName: string
   yaml: string
   view: { layout: LayoutKind; collapsed: string[]; perspective?: string; flow?: string }
+  /** Present only when server policy permits exporting normalized extension observations. */
+  extensions?: ExtensionSnapshot
 }
 
 export const DATA_ELEMENT_ID = 'argus-data'

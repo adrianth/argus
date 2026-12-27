@@ -4,7 +4,7 @@ document:
   id: netflix-digital-platform
   name: Netflix Digital Platform
   description: "Solution architecture of the Netflix digital streaming platform, reconstructed from the supplied public-source architecture files, engineering articles, conference presentations, documentation and open-source repositories. Covers client applications, edge access, federated GraphQL, playback and Open Connect content delivery, media processing, microservices runtime, online data, event streaming, observability and workflow orchestration. The architecture combines historical and more recent public descriptions; some services and integrations are illustrative or inferred rather than confirmed representations of Netflix's current internal production environment."
-  lastReviewed: "2026-12-18"
+  lastReviewed: "2026-12-27"
 
 components:
   - id: netflix-member
@@ -43,10 +43,10 @@ components:
   - id: member-service
     name: Member Service
     type: service
-    description: Manages member accounts, profiles, subscription plans and viewing preferences. Supports account and profile operations and provides entitlement information to playback services.
+    description: Manages member accounts, profiles, subscription plans, viewing preferences and streaming entitlements. Consumes billing state, grace-period, provisional-access and streaming-hold events from the Billing Platform (including derived entitlements for Extra Member add-on subscriptions) and provides entitlement checks to playback services.
     technology: [Java, Cassandra]
-    confidence: inferred
-    sources: [netflix-tech-blog, src-infoq-data-offline-online]
+    confidence: documented
+    sources: [netflix-tech-blog, src-infoq-data-offline-online, src-infoq-commerce-evolution, src-netflix-billing-aws]
     artifacts: [member-profile-schema]
 
   - id: catalog-service
@@ -475,14 +475,71 @@ components:
     sources: [src-github-maestro]
     artifacts: [art-maestro-readme]
 
+  - id: billing-service
+    name: Billing Platform
+    aliases: [Billing Service, Billing Gateway, Invoicing Service]
+    type: service
+    description: Manages member billing state, open and paid billing periods, account credits and gift cards, paid-through dates, tax calculation requests and invoicing. Exposes user-facing Billing APIs (signup, plan changes, cancellations, refunds and chargebacks) and runs global recurring renewal batch jobs with return-code-driven retry scheduling and asynchronous workflows for delayed-confirmation payment rails.
+    technology: [Apache Cassandra, MySQL]
+    confidence: documented
+    sources: [src-netflix-billing-aws, src-infoq-billing-migrations, src-infoq-commerce-evolution, src-netflix-billing-meetup]
+    artifacts: [art-subscription-billing-flow, billing-notes]
+
+  - id: mop-storage
+    name: Method of Payment Storage
+    aliases: [MOP Storage, Payment Method Storage]
+    type: service
+    description: Dedicated service extracted from the payments monolith to store payment methods, network tokens and recurring mandate references (supporting PCI scope reduction and regulatory restrictions such as India's RBI card-on-file tokenization mandate). Isolates real-time signup and account-management traffic from high-volume batch renewal workloads.
+    confidence: documented
+    sources: [src-infoq-commerce-evolution, src-netflix-billing-meetup]
+    artifacts: [art-subscription-billing-flow]
+
+  - id: payment-processing-service
+    name: Payments Platform & Routing Engine
+    aliases: [Payments Platform, Payment Processing, Payment Routing Engine]
+    type: service
+    description: Executes real-time and asynchronous subscription payment charges, vendor integrations and money-movement workflows across hundreds of countries. Combines operations-managed static business rules, A/B experimentation and ML-driven routing models (with cost and contractual guardrails plus SHAP-based observability) to dynamically select among redundant payment processors and maximize transaction approval rates.
+    technology: [HTTPS, Machine Learning]
+    confidence: documented
+    sources: [src-infoq-commerce-evolution, src-netflix-payments-ml-obs, src-netflix-billing-meetup]
+    artifacts: [art-subscription-billing-flow]
+
+  - id: billing-mysql
+    name: Billing & Payments MySQL
+    aliases: [Billing MySQL Cluster]
+    type: database
+    description: Self-managed multi-region MySQL cluster running on AWS EC2 with DRBD replication and regional read replicas for ETL. Migrated from an on-premises Oracle database to provide ACID transactional guarantees required by payment charge processing and balance management.
+    technology: [MySQL, AWS EC2]
+    confidence: documented
+    sources: [src-netflix-billing-aws, src-infoq-billing-migrations]
+    artifacts: [art-subscription-billing-flow]
+
+  - id: tax-service
+    name: Tax Service
+    type: service
+    description: Cloud-hosted billing service that reads from and posts subscription transaction data into tax engines to calculate regional taxes for member invoices and support tax compliance reporting.
+    confidence: documented
+    sources: [src-netflix-billing-aws]
+    artifacts: [art-subscription-billing-flow]
+
+  - id: general-ledger
+    name: General Ledger & Financial Reporting
+    aliases: [General Ledger, GL]
+    type: service
+    description: Internal financial accounting and reporting system that ingests aggregated daily revenue feeds from all payment methods (including gift cards) from the Billing Platform for SOX-compliant revenue recognition and financial statement reconciliation.
+    confidence: documented
+    sources: [src-netflix-billing-aws]
+    artifacts: [art-subscription-billing-flow]
+
   - id: payment-provider
     name: Third-party Payment Providers
+    aliases: [Payment Processors, Card Acquirers, Partner Billing]
     type: external
-    description: External payment processors used for subscription billing and recurring member payments. Provider identities, integration contracts and current billing architecture are not established by the supplied public sources.
+    description: External payment ecosystem including multiple redundant credit/debit card processors and acquirers per market, PayPal, bank direct-debit batch rails, UPI Autopay and digital wallets, as well as partner billing integrations (such as Vodafone, Comcast and Orange). Supports both real-time authorization and asynchronous or pre-debit mandate workflows.
     technology: [HTTPS]
-    confidence: inferred
-    sources: [netflix-tech-blog]
-    artifacts: [billing-notes]
+    confidence: documented
+    sources: [src-infoq-commerce-evolution, src-netflix-payments-ml-obs, src-netflix-billing-meetup]
+    artifacts: [art-subscription-billing-flow, billing-notes]
 
 perspectives:
   - id: logical
@@ -531,8 +588,8 @@ perspectives:
       - id: online-data
         name: Online Data Services
         type: domain
-        description: Operational persistence, caching and data abstraction capabilities using Cassandra, EVCache and DynamoDB.
-        members: [kv-dal, cassandra, evcache, dynamodb]
+        description: Operational persistence, caching and data abstraction capabilities using Cassandra, EVCache, DynamoDB and Billing MySQL.
+        members: [kv-dal, cassandra, evcache, dynamodb, billing-mysql]
 
       - id: event-pipeline
         name: Event and Stream Data Pipeline
@@ -557,6 +614,12 @@ perspectives:
         type: domain
         description: General-purpose workflow orchestration engines and event-driven extensions used to coordinate long-running distributed jobs.
         members: [conductor, maestro, maestro-events-topic, maestro-extensions]
+
+      - id: billing-payments
+        name: Commerce, Billing and Payments
+        type: domain
+        description: Subscription billing, invoicing, tax calculation, method-of-payment storage, ML-assisted payment routing, third-party payment provider integrations and general-ledger revenue reporting.
+        members: [billing-service, mop-storage, payment-processing-service, tax-service, general-ledger, payment-provider]
 
   - id: deployment
     name: Deployment Topology
@@ -584,10 +647,10 @@ perspectives:
           - id: deploy-aws-services
             name: Application & Domain Services
             type: tier
-            description: Core member, catalog, recommendation, playback control-plane, and domain microservices running in AWS.
+            description: Core member, catalog, recommendation, playback control-plane, billing and payments, and domain microservices running in AWS.
             confidence: documented
-            sources: [netflix-tech-blog, src-netflix-cloud-infra, src-open-connect-overview]
-            members: [auth-service, member-service, catalog-service, recommendation-service, playback-service, steering-service, cache-control-service, domain-microservices]
+            sources: [netflix-tech-blog, src-netflix-cloud-infra, src-open-connect-overview, src-netflix-billing-aws, src-infoq-commerce-evolution]
+            members: [auth-service, member-service, catalog-service, recommendation-service, playback-service, steering-service, cache-control-service, domain-microservices, billing-service, mop-storage, payment-processing-service, tax-service, general-ledger]
 
           - id: deploy-aws-compute-platform
             name: Container Runtime & Delivery
@@ -610,11 +673,11 @@ perspectives:
           - id: deploy-aws-data-streaming
             name: Self-Managed Data & Streaming Clusters
             type: cluster
-            description: Distributed persistence, caching, Kafka event streaming, stream processing, search, and telemetry clusters operated by Netflix on AWS compute.
-            technology: [Apache Cassandra, Memcached, Apache Kafka, Apache Flink, Elasticsearch]
+            description: Distributed persistence, caching, relational billing databases, Kafka event streaming, stream processing, search, and telemetry clusters operated by Netflix on AWS compute.
+            technology: [Apache Cassandra, MySQL, Memcached, Apache Kafka, Apache Flink, Elasticsearch]
             confidence: documented
-            sources: [src-infoq-data-offline-online, src-infoq-keystone-2016, src-infoq-keystone-2018, src-atlas-docs, src-mantis-docs]
-            members: [kv-dal, cassandra, evcache, viewing-events, fronting-kafka, keystone-pipeline, keystone-spaas, consumer-kafka, elasticsearch, atlas, mantis]
+            sources: [src-infoq-data-offline-online, src-infoq-keystone-2016, src-infoq-keystone-2018, src-atlas-docs, src-mantis-docs, src-netflix-billing-aws]
+            members: [kv-dal, cassandra, evcache, billing-mysql, viewing-events, fronting-kafka, keystone-pipeline, keystone-spaas, consumer-kafka, elasticsearch, atlas, mantis]
 
           - id: deploy-aws-managed
             name: AWS Managed Services
@@ -1432,17 +1495,129 @@ connections:
     sources: [src-github-maestro]
     artifacts: [art-maestro-readme]
 
-  - id: member-to-payment
-    name: Subscription billing
-    from: member-service
-    to: payment-provider
+  - id: zuul-to-billing
+    name: Route billing API requests
+    from: zuul
+    to: billing-service
     interaction: sync
     style: request-response
     protocol: HTTPS
     confidence: inferred
-    description: The illustrative architecture represents member subscription billing and recurring renewal charges through third-party payment providers. Specific provider integrations and service boundaries are not confirmed.
-    sources: [netflix-tech-blog]
-    artifacts: [billing-notes]
+    description: Routes user-facing signup, plan change, payment method onboarding, cancellation and billing history requests to Billing APIs. Routing specifically through Zuul is inferred from Netflix's edge gateway architecture.
+    sources: [src-netflix-billing-aws, src-infoq-edge-evolution]
+    artifacts: [art-subscription-billing-flow]
+
+  - id: billing-to-mop-storage
+    name: Store or resolve payment methods
+    from: billing-service
+    to: mop-storage
+    interaction: sync
+    style: request-response
+    confidence: documented
+    description: Persists newly onboarded payment methods, network tokens or recurring mandate references during signup and account updates, and resolves method references for billing workflows without sharing runtime contention with batch renewals.
+    sources: [src-infoq-commerce-evolution]
+    artifacts: [art-subscription-billing-flow]
+
+  - id: billing-to-tax
+    name: Calculate subscription taxes
+    from: billing-service
+    to: tax-service
+    interaction: sync
+    style: request-response
+    confidence: documented
+    description: Queries the cloud-hosted Tax Service to calculate applicable regional taxes for recurring invoices and posts finalized tax transactions for compliance reporting.
+    sources: [src-netflix-billing-aws]
+    artifacts: [art-subscription-billing-flow]
+
+  - id: billing-to-cassandra
+    name: Persist subscriber billing state and invoices
+    from: billing-service
+    to: cassandra
+    interaction: sync
+    style: request-response
+    protocol: CQL
+    confidence: documented
+    description: Stores multi-region, highly available subscriber billing state, billing history and rewritten high-volume invoice records in Apache Cassandra.
+    sources: [src-netflix-billing-aws, src-infoq-billing-migrations]
+    artifacts: [art-subscription-billing-flow]
+
+  - id: billing-to-payment-processing
+    name: Submit charge or renewal command
+    from: billing-service
+    to: payment-processing-service
+    interaction: async
+    style: command
+    confidence: documented
+    description: Dispatches signup charges, recurring monthly renewal orders, return-code-driven retries and pre-debit mandate notifications to the Payments Platform, decoupling customer-facing flows from downstream processor latency or maintenance windows.
+    sources: [src-netflix-billing-aws, src-infoq-commerce-evolution, src-netflix-billing-meetup]
+    artifacts: [art-subscription-billing-flow, billing-notes]
+
+  - id: payment-processing-to-mop-storage
+    name: Retrieve tokenized payment credentials
+    from: payment-processing-service
+    to: mop-storage
+    interaction: sync
+    style: request-response
+    confidence: documented
+    description: Fetches stored payment method references, network tokens or mandate identifiers needed to construct processor charge requests or bank debit batch files.
+    sources: [src-infoq-commerce-evolution]
+    artifacts: [art-subscription-billing-flow]
+
+  - id: payment-processing-to-mysql
+    name: Persist ACID payment transactions
+    from: payment-processing-service
+    to: billing-mysql
+    interaction: sync
+    style: request-response
+    protocol: SQL
+    confidence: documented
+    description: Records payment charge attempts, settlement outcomes and balance updates with ACID transactional guarantees in the self-managed multi-region MySQL cluster on AWS EC2.
+    sources: [src-netflix-billing-aws, src-infoq-billing-migrations]
+    artifacts: [art-subscription-billing-flow]
+
+  - id: payment-processing-to-provider
+    name: Route payment charge to processor
+    from: payment-processing-service
+    to: payment-provider
+    interaction: sync
+    style: request-response
+    protocol: HTTPS
+    confidence: documented
+    description: Uses static business rules, A/B experimentation and ML routing models with cost/contractual guardrails to route charges across redundant card processors, PayPal, bank direct-debit batch rails, UPI Autopay mandates and partner billing integrations. Supports both real-time authorization and delayed asynchronous reconciliation.
+    sources: [src-infoq-commerce-evolution, src-netflix-payments-ml-obs, src-netflix-billing-meetup]
+    artifacts: [art-subscription-billing-flow, billing-notes]
+
+  - id: billing-to-member
+    name: Update entitlements and streaming holds
+    from: billing-service
+    to: member-service
+    interaction: async
+    style: event
+    confidence: documented
+    description: Emits billing state transitions, entitlement grants, grace-period or provisional-access decisions (for delayed direct-debit rails or live-event fail-open spikes) and streaming hold events to Member Service, including derived entitlements for Extra Member add-on subscriptions.
+    sources: [src-netflix-billing-aws, src-infoq-commerce-evolution]
+    artifacts: [art-subscription-billing-flow]
+
+  - id: billing-to-general-ledger
+    name: Publish daily revenue feeds
+    from: billing-service
+    to: general-ledger
+    interaction: async
+    style: batch
+    confidence: documented
+    description: Aggregates daily subscription revenue across all payment methods and gift cards and pushes batch feeds to the General Ledger for SOX-compliant accounting and financial reporting.
+    sources: [src-netflix-billing-aws]
+    artifacts: [art-subscription-billing-flow]
+
+  - id: billing-to-atlas
+    name: Publish billing metrics
+    from: billing-service
+    to: atlas
+    interaction: async
+    style: event
+    confidence: documented
+    description: Reports cloud billing application telemetry, renewal health metrics and SOX compliance alerting signals to Atlas.
+    sources: [src-netflix-billing-aws]
 
 flows:
   - id: flow-browse-titles
@@ -1618,12 +1793,46 @@ flows:
         name: Extensions consume events through SQS
 
   - id: flow-subscription-billing
-    name: Subscription Billing
-    confidence: inferred
-    description: Member subscription renewal and billing are represented as an interaction between the member management capability and external payment processors.
+    name: Subscription Billing and Renewal
+    confidence: documented
+    description: End-to-end subscription signup, invoicing, recurring renewal and ML-routed payment processing across Netflix's cloud-native Billing Platform and Payments Platform. Supports both real-time authorization (cards, PayPal) and delayed asynchronous settlement (bank direct debit, India RBI pre-debit mandates and UPI Autopay), feeds entitlement and hold signals to Member Service, and pushes aggregated daily revenue to the General Ledger.
+    sources: [src-infoq-commerce-evolution, src-netflix-billing-aws, src-infoq-billing-migrations, src-netflix-payments-ml-obs, src-netflix-billing-meetup]
+    artifacts: [art-subscription-billing-flow, billing-notes]
     steps:
-      - connection: member-to-payment
-        name: Member service requests subscription payment
+      - connection: member-to-client-app
+        name: Member initiates signup or plan/payment update
+        description: Member enters plan selection and payment details in a Netflix client application.
+      - connection: app-to-zuul
+        name: Client sends billing request to edge gateway
+      - connection: zuul-to-billing
+        name: Gateway routes request to Billing APIs
+        description: User-facing signup, plan change or payment onboarding request enters the Billing Platform (recurring monthly renewals are triggered on schedule by Billing batch jobs).
+      - connection: billing-to-mop-storage
+        name: Store or resolve tokenized payment method
+        description: Payment method credentials, network tokens or recurring mandate references are persisted in the dedicated Method of Payment Storage service.
+      - connection: billing-to-tax
+        name: Calculate regional subscription tax
+        description: Billing queries the Tax Service to compute applicable taxes for the invoice.
+      - connection: billing-to-cassandra
+        name: Record billing period and invoice in Cassandra
+        description: Multi-region subscriber billing state, paid-through dates and invoice history are persisted in Cassandra.
+      - connection: billing-to-payment-processing
+        name: Dispatch charge or renewal order to Payments Platform
+        description: Billing submits a real-time charge, scheduled batch renewal, return-code-classified retry or pre-debit mandate notification to the Payments Platform.
+      - connection: payment-processing-to-mop-storage
+        name: Fetch payment token or mandate reference
+      - connection: payment-processing-to-mysql
+        name: Record ACID transaction state in MySQL
+        description: Payment charge state and balance updates are written with ACID guarantees to the self-managed MySQL cluster on AWS EC2.
+      - connection: payment-processing-to-provider
+        name: Route charge to optimal third-party payment provider
+        description: Static rules, A/B experiments and ML routing models select among redundant processors, PayPal, bank direct-debit batch rails, UPI Autopay or partner billing providers to maximize approval rates.
+      - connection: billing-to-member
+        name: Update member entitlements or streaming holds
+        description: Billing emits activation, grace-period/provisional-access or streaming-hold events to Member Service (including derived entitlements for Extra Member add-on subscriptions).
+      - connection: billing-to-general-ledger
+        name: Push aggregated daily revenue to General Ledger
+        description: Daily revenue across all payment methods and gift cards is batched into the General Ledger for SOX-compliant financial reporting.
 
 sources:
   - id: netflix-tech-blog
@@ -1861,6 +2070,31 @@ sources:
     title: How Data Inspires Building a Scalable, Resilient and Secure Cloud Infrastructure at Netflix
     uri: https://netflixtechblog.com/how-data-inspires-building-a-scalable-resilient-and-secure-cloud-infrastructure-at-netflix-c14ea9f2d00c
 
+  - id: src-infoq-commerce-evolution
+    type: document
+    title: "From DVDs to Global Streaming: How Netflix's Commerce Architecture Actually Evolved (Kasia Trapszo, QCon London 2026)"
+    uri: https://www.infoq.com/presentations/netflix-commerce-architecture-evolution/
+
+  - id: src-netflix-billing-aws
+    type: url
+    title: Netflix Billing Migration to AWS
+    uri: https://netflixtechblog.com/netflix-billing-migration-to-aws-451fba085a4
+
+  - id: src-infoq-billing-migrations
+    type: url
+    title: "Building Resilience in Netflix Production Data Migrations (Sangeeta Handa, QCon SF)"
+    uri: https://www.infoq.com/news/2018/11/netflix-data-migrations/
+
+  - id: src-netflix-payments-ml-obs
+    type: url
+    title: "ML Observability: Bringing Transparency to Payments and Beyond"
+    uri: https://netflixtechblog.com/ml-observability-bring-transparency-to-payments-and-beyond-33073e260a38
+
+  - id: src-netflix-billing-meetup
+    type: url
+    title: "Billing & Payments Engineering Meetup II"
+    uri: https://netflixtechblog.com/billing-payments-engineering-meetup-ii-3bec782b3059
+
 artifacts:
   - id: platform-overview
     type: markdown
@@ -2050,3 +2284,32 @@ artifacts:
     format: markdown
     title: Atlas Overview and History
     uri: https://raw.githubusercontent.com/Netflix/atlas-docs/master/docs/overview.md
+
+  - id: art-subscription-billing-flow
+    type: mermaid
+    format: mermaid
+    title: Subscription Billing and ML-Routed Payment Sequence
+    content: |
+      sequenceDiagram
+        participant App as Client App / Zuul
+        participant B as Billing Platform
+        participant MOP as MOP Storage
+        participant Tax as Tax Service
+        participant C as Cassandra
+        participant P as Payments Platform
+        participant DB as Billing MySQL
+        participant Ext as Payment Providers
+        participant M as Member Service
+        participant GL as General Ledger
+        App->>B: Signup / plan update (or scheduled renewal batch)
+        B->>MOP: Store or resolve tokenized payment method
+        B->>Tax: Calculate regional invoice taxes
+        B->>C: Persist billing period and invoice state
+        B->>P: Submit charge / renewal / mandate command
+        P->>MOP: Fetch payment token or mandate reference
+        P->>DB: Record ACID transaction state
+        P->>Ext: ML-routed charge (real-time or async batch)
+        Ext-->>P: Authorization / settlement / return code
+        P-->>B: Payment result (classify retries if failed)
+        B->>M: Emit entitlement, grace period or hold event
+        B->>GL: Push aggregated daily revenue feed

@@ -1,0 +1,7 @@
+extensions:
+  packages:
+    - key: demo
+      package: "./extension.mjs"
+      exportSnapshots: false
+      config:
+        environment: demo

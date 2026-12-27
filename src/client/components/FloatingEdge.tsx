@@ -479,7 +479,8 @@ export function edgeLabelPosition(
   return [mx - (dx * gap) / 2, my - (dy * gap) / 2]
 }
 
-const LABEL_COLLISION_GAP = 3
+const LABEL_COLLISION_GAP_X = 3
+const LABEL_COLLISION_GAP_Y = 1
 const LABEL_ENDPOINT_MARGIN = 4
 const LABEL_NAME_MARGIN = 4
 const LABEL_T_MIN = 0.12
@@ -510,11 +511,12 @@ function boxOverlapArea(
   by: number,
   bhw: number,
   bhh: number,
-  gap = 0,
+  gapX = 0,
+  gapY = gapX,
 ): number {
-  const ox = ahw + bhw + gap - Math.abs(ax - bx)
+  const ox = ahw + bhw + gapX - Math.abs(ax - bx)
   if (ox <= OVERLAP_EPS) return 0
-  const oy = ahh + bhh + gap - Math.abs(ay - by)
+  const oy = ahh + bhh + gapY - Math.abs(ay - by)
   if (oy <= OVERLAP_EPS) return 0
   return ox * oy
 }
@@ -654,7 +656,20 @@ export function computeEdgeLabelOffsets(
     for (let j = i + 1; j < n; j++) {
       const b = items[j]
       if (isBidirectionalPair(a, b)) continue
-      if (boxOverlapArea(a.x, a.y, a.hw, a.hh, b.x, b.y, b.hw, b.hh, LABEL_COLLISION_GAP) > 0) {
+      if (
+        boxOverlapArea(
+          a.x,
+          a.y,
+          a.hw,
+          a.hh,
+          b.x,
+          b.y,
+          b.hw,
+          b.hh,
+          LABEL_COLLISION_GAP_X,
+          LABEL_COLLISION_GAP_Y,
+        ) > 0
+      ) {
         adj[i].push(j)
         adj[j].push(i)
       }
@@ -687,7 +702,18 @@ export function computeEdgeLabelOffsets(
     for (let j = 0; j < n; j++) {
       if (j === idx) continue
       const other = items[j]
-      sum += boxOverlapArea(x, y, self.hw, self.hh, other.x, other.y, other.hw, other.hh, LABEL_COLLISION_GAP)
+      sum += boxOverlapArea(
+        x,
+        y,
+        self.hw,
+        self.hh,
+        other.x,
+        other.y,
+        other.hw,
+        other.hh,
+        LABEL_COLLISION_GAP_X,
+        LABEL_COLLISION_GAP_Y,
+      )
     }
     return sum
   }
@@ -742,10 +768,15 @@ export function computeEdgeLabelOffsets(
         const axisDeriv = horizontalSpread ? dydt : dxdt
         const tDir = axisDeriv >= 0 ? prefScreenDir : -prefScreenDir
 
-        const labelSpan = horizontalSpread ? item.hh * 2 + LABEL_COLLISION_GAP : item.hw * 2 + LABEL_COLLISION_GAP
+        const labelSpan = horizontalSpread
+          ? item.hh * 2 + LABEL_COLLISION_GAP_Y
+          : item.hw * 2 + LABEL_COLLISION_GAP_X
         const axisSpeed = Math.abs(axisDeriv)
         const pathSpeed = Math.hypot(dxdt, dydt) || 1
-        const rawDt = axisSpeed > 1 ? (labelSpan / 2 + 0.5) / axisSpeed : (item.hw * 2 + LABEL_COLLISION_GAP) / (2 * pathSpeed)
+        const rawDt =
+          axisSpeed > 1
+            ? (labelSpan / 2 + 0.5) / axisSpeed
+            : (item.hw * 2 + LABEL_COLLISION_GAP_X) / (2 * pathSpeed)
         const tierDt = clamp(rawDt, 0.005, 0.24)
         tierDts.set(idx, tierDt)
 
@@ -779,7 +810,18 @@ export function computeEdgeLabelOffsets(
           const bi = cluster[j]
           const b = items[bi]
           const tb = trial.get(bi)!
-          totalOv += boxOverlapArea(ta.x, ta.y, a.hw, a.hh, tb.x, tb.y, b.hw, b.hh, LABEL_COLLISION_GAP)
+          totalOv += boxOverlapArea(
+            ta.x,
+            ta.y,
+            a.hw,
+            a.hh,
+            tb.x,
+            tb.y,
+            b.hw,
+            b.hh,
+            LABEL_COLLISION_GAP_X,
+            LABEL_COLLISION_GAP_Y,
+          )
         }
       }
       return { trial, score: [totalName, totalEp, totalOv] }

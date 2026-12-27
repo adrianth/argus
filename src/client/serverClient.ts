@@ -1,5 +1,6 @@
 import type { Architecture } from './model'
 import type { Selection } from './context'
+import type { ExtensionSnapshot } from './extensions'
 import { URL_QUERY_PARAM } from './urlLoader'
 
 export const SERVER_META_NAME = 'argus-server'
@@ -13,6 +14,7 @@ export interface ServerCapabilities {
   capabilities: {
     liveReload: boolean
     fileList: boolean
+    extensions: boolean
   }
 }
 
@@ -111,6 +113,27 @@ export async function fetchServerFile(
     throw new Error(`Failed to load "${filePath}" (${response.status}).`)
   }
   return (await response.json()) as ServerFilePayload
+}
+
+export interface ServerExtensionSnapshot {
+  snapshot: ExtensionSnapshot
+  exportableExtensionIds: string[]
+}
+
+export async function fetchExtensionSnapshot(
+  filePath: string,
+  refresh = false,
+  signal?: AbortSignal,
+  fetchFn: typeof fetch = fetch,
+): Promise<ServerExtensionSnapshot> {
+  const endpoint = refresh ? '/api/extensions/refresh' : '/api/extensions/snapshot'
+  const response = await fetchFn(`${endpoint}?file=${encodeURIComponent(filePath)}`, {
+    method: refresh ? 'POST' : 'GET',
+    signal,
+    cache: 'no-store',
+  })
+  if (!response.ok) throw new Error(`Failed to load extension observations (${response.status}).`)
+  return (await response.json()) as ServerExtensionSnapshot
 }
 
 export interface HotReloadViewState {

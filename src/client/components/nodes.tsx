@@ -3,6 +3,7 @@ import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import { useActions } from '../context'
 import { TypeIcon, UiIcon, typeClass } from '../icons'
 import type { Confidence, Lifecycle } from '../model'
+import type { ExtensionBadge } from '../extensions'
 
 export interface ComponentData extends Record<string, unknown> {
   componentId?: string
@@ -12,6 +13,7 @@ export interface ComponentData extends Record<string, unknown> {
   technology?: string
   lifecycle?: Lifecycle
   confidence?: Confidence
+  extensionBadges?: ExtensionBadge[]
   incomplete?: boolean
   showLifecycleBadges?: boolean
   showConfidenceBadges?: boolean
@@ -125,6 +127,19 @@ export function ComponentNode({ data, selected }: NodeProps<Node<ComponentData>>
           lifecycle={data.showLifecycleBadges ? data.lifecycle : undefined}
           confidence={data.showConfidenceBadges ? data.confidence : undefined}
         />
+      )}
+      {data.extensionBadges && data.extensionBadges.length > 0 && (
+        <div className="extension-node-badges" aria-label="Extension observations">
+          {data.extensionBadges.map((badge, index) => (
+            <span
+              key={`${badge.id}:${index}`}
+              className={`extension-node-badge extension-tone-${badge.tone}`}
+              title={badge.tooltip ?? badge.label}
+            >
+              {badge.label}
+            </span>
+          ))}
+        </div>
       )}
       {data.showDescription && data.description?.trim() && (
         <div className="node-description-popup" role="tooltip">

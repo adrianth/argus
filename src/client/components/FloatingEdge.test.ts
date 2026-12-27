@@ -698,8 +698,8 @@ describe('edge label collision avoidance', () => {
     expect(auth.labelT).toBeUndefined()
     expect(steer.labelT).toBeDefined()
     const verticalGap = steer.y - steer.height / 2 - (auth.y + auth.height / 2)
-    expect(verticalGap).toBeGreaterThanOrEqual(0)
-    expect(verticalGap).toBeLessThanOrEqual(5)
+    expect(verticalGap).toBeGreaterThanOrEqual(1)
+    expect(verticalGap).toBeLessThanOrEqual(2)
   })
 
   function nameOverlapArea(box: { x: number; y: number; width: number; height: number }, names: Rect[], margin = 0) {

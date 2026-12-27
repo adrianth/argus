@@ -663,6 +663,63 @@ background-size: 14px 14px;
 .confidence-unknown {
   background: color-mix(in srgb, #dc2626 72%, transparent);
 }
+.extension-node-badges {
+  position: absolute;
+  top: -9px;
+  left: 10px;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  max-width: calc(100% - 20px);
+  pointer-events: none;
+}
+.extension-node-badge {
+  pointer-events: auto;
+}
+.extension-node-badge,
+.extension-sidebar-badge {
+  border: 1px solid color-mix(in srgb, currentColor 35%, var(--border));
+  border-radius: 999px;
+  padding: 2px 7px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.extension-tone-info {
+  color: #2563eb;
+  background: color-mix(in srgb, #2563eb 10%, var(--panel));
+  border-color: color-mix(in srgb, #2563eb 35%, var(--border));
+}
+.extension-tone-success {
+  color: #15803d;
+  background: color-mix(in srgb, #15803d 10%, var(--panel));
+  border-color: color-mix(in srgb, #15803d 35%, var(--border));
+}
+.extension-tone-warning {
+  color: #ffffff;
+  background: #ea580c;
+  border-color: transparent;
+}
+.extension-tone-critical {
+  color: #ffffff;
+  background: #dc2626;
+  border-color: transparent;
+}
+:root[data-theme='dark'] .extension-tone-info {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(96, 165, 250, 0.45);
+}
+:root[data-theme='dark'] .extension-tone-success {
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(74, 222, 128, 0.45);
+}
 .node-icon {
   display: flex;
   color: var(--tc, #8a94a6);
@@ -1571,6 +1628,89 @@ body.is-resizing-sidebar {
   white-space: nowrap;
   overflow-wrap: normal;
 }
+.extension-section {
+  margin-top: 16px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+.extension-section-heading,
+.extension-observation-meta,
+.extension-chart-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.extension-section-heading h3 {
+  margin: 0;
+}
+.extension-refresh {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 8px;
+  background: var(--control-bg);
+  color: var(--text);
+  font-size: 11px;
+}
+.extension-refresh:hover:not(:disabled) {
+  background: var(--control-hover);
+}
+.extension-observation {
+  margin-top: 10px;
+}
+.extension-observation--stale {
+  opacity: 0.8;
+}
+.extension-observation-meta,
+.extension-chart-heading,
+.extension-retrieved-at {
+  font-size: 11px;
+}
+.extension-sidebar-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.extension-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.extension-stat {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--code-bg);
+}
+.extension-stat strong {
+  display: block;
+  font-size: 16px;
+}
+.extension-chart {
+  margin-top: 10px;
+}
+.extension-chart svg {
+  display: block;
+  width: 100%;
+  height: 90px;
+  margin-top: 4px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--code-bg);
+}
+.extension-chart polyline {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.extension-error {
+  color: var(--danger);
+}
+.extension-retrieved-at {
+  margin-top: 6px;
+}
 .entity-link {
   display: flex;
   align-items: flex-start;
@@ -1713,9 +1853,45 @@ body.is-resizing-sidebar {
   margin-bottom: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-  .artifact::details-content {
+  .artifact::details-content,
+  .section-disclosure::details-content {
     transition: none;
   }
+}
+.section-disclosure {
+  margin-top: 18px;
+  interpolate-size: allow-keywords;
+}
+.section-disclosure > .disclosure-summary {
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  user-select: none;
+}
+.section-disclosure > .disclosure-summary:hover {
+  color: var(--text);
+}
+.section-disclosure > .disclosure-summary > svg {
+  margin-top: 0;
+}
+.section-disclosure[open] > .disclosure-summary {
+  margin-bottom: 6px;
+}
+.section-disclosure::details-content {
+  block-size: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition:
+    block-size 230ms ease-out,
+    content-visibility 230ms allow-discrete;
+}
+.section-disclosure[open]::details-content {
+  block-size: auto;
+  opacity: 1;
 }
 .artifact-content {
   position: relative;

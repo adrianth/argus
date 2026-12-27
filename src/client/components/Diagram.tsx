@@ -67,6 +67,7 @@ import {
   type Rect,
 } from './FloatingEdge'
 import { UiIcon } from '../icons'
+import { observationsForTarget, type ExtensionBadge, type ExtensionSnapshot } from '../extensions'
 
 const SHOW_GRID_KEY = 'argus.showGrid'
 
@@ -95,6 +96,9 @@ export const MIN_ZOOM = 0.05
 export const MAX_ZOOM = 3
 /** Cap for fit-view (and fit-on-load): never enlarge past natural component size on large screens. */
 export const FIT_VIEW_MAX_ZOOM = 1.2
+const SINGLE_SELECTION_MOBILE_MAX_ZOOM = 0.85
+const SINGLE_SELECTION_DESKTOP_MAX_ZOOM = 0.95
+const MOBILE_VIEWPORT_MAX_WIDTH = 749
 const READABLE_FOCUS_MAX_ZOOM = 0.9
 const FOCUS_PADDING = 80
 
@@ -289,6 +293,15 @@ export function viewportAnchoredAfterSpacing({
 export const FIT_FLOW_PADDING = Math.round(COMPONENT_SIZE.width * 0.25)
 export const FIT_PADDING_MIN_PX = 16
 export const FIT_PADDING_MAX_PX = 40
+export const SELECTION_FIT_BOUNDARY_PADDING_PX = 150
+
+/** Keeps a lone fitted selection contextual on mobile and slightly below the general cap on desktop. */
+export function selectionFitMaxZoom(targetCount: number, viewportWidth: number): number {
+  if (targetCount !== 1) return FIT_VIEW_MAX_ZOOM
+  return viewportWidth <= MOBILE_VIEWPORT_MAX_WIDTH
+    ? SINGLE_SELECTION_MOBILE_MAX_ZOOM
+    : SINGLE_SELECTION_DESKTOP_MAX_ZOOM
+}
 
 /** Maximum zoom at which `diagramSize` fits inside `viewportSize` with component-relative margin clamped to `[minPx, maxPx]`. */
 function fitZoomForAxis(
@@ -344,6 +357,32 @@ export function viewportFittingBounds(
   )
   const zoom = Math.min(maxZoom, Math.max(minZoom, fitZoom))
   return viewportKeepingCenter({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }, size, zoom)
+}
+
+/** Clamps a focused viewport so the full diagram does not recede beyond the requested boundary margin. */
+export function constrainViewportToDiagram(
+  viewport: Viewport,
+  diagramBounds: { x: number; y: number; width: number; height: number },
+  size: { width: number; height: number },
+  padding: number,
+): Viewport {
+  const constrainAxis = (
+    offset: number,
+    start: number,
+    length: number,
+    viewportLength: number,
+  ): number => {
+    const minOffset = viewportLength - padding - (start + length) * viewport.zoom
+    const maxOffset = padding - start * viewport.zoom
+    if (minOffset <= maxOffset) return Math.min(maxOffset, Math.max(minOffset, offset))
+    return viewportLength / 2 - (start + length / 2) * viewport.zoom
+  }
+
+  return {
+    x: constrainAxis(viewport.x, diagramBounds.x, diagramBounds.width, size.width),
+    y: constrainAxis(viewport.y, diagramBounds.y, diagramBounds.height, size.height),
+    zoom: viewport.zoom,
+  }
 }
 
 export interface FullscreenDocument {
@@ -822,6 +861,7 @@ export interface DiagramHistoryHandle {
 
 interface Props {
   arch: Architecture
+  extensionSnapshot?: ExtensionSnapshot
   perspectiveId?: string
   collapsed: ReadonlySet<string>
   layout: LayoutKind
@@ -980,6 +1020,14 @@ export function createLongPressController({
 export interface HoveredNodeState {
   id: string
   showDetails: boolean
+  suppressDetails?: boolean
+}
+
+const NODE_BADGE_SELECTOR = '.extension-node-badge, .node-badge'
+
+/** Returns true when an event target is inside a node badge that provides its own tooltip. */
+export function isNodeBadgeTarget(target: EventTarget | null): boolean {
+  return Boolean((target as Element | null)?.closest?.(NODE_BADGE_SELECTOR))
 }
 
 export interface HoveredEdgeState {
@@ -1010,7 +1058,12 @@ export function shouldShowComponentDescription(options: {
   hoveredNode: HoveredNodeState | null
   description?: string
 }): boolean {
-  return options.hoveredNode?.id === options.nodeId && options.hoveredNode.showDetails && !!options.description?.trim()
+  return (
+    options.hoveredNode?.id === options.nodeId &&
+    options.hoveredNode.showDetails &&
+    !options.hoveredNode.suppressDetails &&
+    !!options.description?.trim()
+  )
 }
 
 /** Creates the next hovered-node state on enter, keeping details visible once shown for the same node. */
@@ -1018,11 +1071,32 @@ export function enterNodeHover(
   curr: HoveredNodeState | null,
   nodeId: string,
   shiftKey: boolean,
+  suppressDetails = false,
 ): HoveredNodeState {
+  if (suppressDetails) {
+    return { id: nodeId, showDetails: false, suppressDetails: true }
+  }
   return {
     id: nodeId,
-    showDetails: shiftKey || (curr?.id === nodeId && curr.showDetails),
+    showDetails: shiftKey || (curr?.id === nodeId && !curr.suppressDetails && curr.showDetails),
   }
+}
+
+/** Updates hovered-node state on pointer movement so badge tooltips suppress the component description pop-up. */
+export function advanceNodeHoverOnMove(
+  curr: HoveredNodeState | null,
+  nodeId: string,
+  shiftKey: boolean,
+  suppressDetails: boolean,
+): HoveredNodeState {
+  if (suppressDetails) {
+    if (curr && curr.id === nodeId && curr.suppressDetails && !curr.showDetails) return curr
+    return { id: nodeId, showDetails: false, suppressDetails: true }
+  }
+  if (curr && curr.id === nodeId && !curr.suppressDetails && (curr.showDetails || !shiftKey)) {
+    return curr
+  }
+  return enterNodeHover(curr, nodeId, shiftKey, false)
 }
 
 /** Creates the next hovered-edge state on enter, keeping details visible once shown for the same edge. */
@@ -1487,6 +1561,49 @@ export function countSelectedComponents(
   return ids.size
 }
 
+/**
+ * Returns visible React Flow node IDs to frame when fitting the current selection:
+ * selected components and containers (including collapsed containers holding a hidden selection),
+ * plus both visible endpoint nodes of any selected connections.
+ */
+export function getFitViewSelectionNodeIds(
+  nodes: readonly {
+    id: string
+    type?: string
+    hidden?: boolean
+    selected?: boolean
+    data?: { componentId?: string } | object
+  }[],
+  edges: readonly {
+    id?: string
+    source: string
+    target: string
+    hidden?: boolean
+    selected?: boolean
+    data?: { connectionIds?: readonly string[] }
+  }[],
+  selectedIds: ReadonlySet<string>,
+  selection: Selection | null = null,
+  containersHoldingSelection: ReadonlySet<string> = new Set(),
+): string[] {
+  const visibleNodeIds = new Set<string>()
+  const result = new Set<string>()
+  for (const n of nodes) {
+    if (n.hidden) continue
+    visibleNodeIds.add(n.id)
+    if (selectedIds.has(nodeEntityId(n)) || n.selected || containersHoldingSelection.has(n.id)) {
+      result.add(n.id)
+    }
+  }
+  for (const e of edges) {
+    if (e.hidden) continue
+    if (!(isEdgeSelected(e, selection) || e.selected)) continue
+    if (visibleNodeIds.has(e.source)) result.add(e.source)
+    if (visibleNodeIds.has(e.target)) result.add(e.target)
+  }
+  return [...result]
+}
+
 /** Computes selected React Flow node IDs and whether unrelated edges should be dimmed. */
 export function getSelectedNodeState(
   nodes: readonly { id: string; type?: string; selected?: boolean; data?: { componentId?: string; collapsed?: boolean } }[],
@@ -1665,6 +1782,7 @@ export function diagramShortcutAction(
 
 export function Diagram({
   arch,
+  extensionSnapshot,
   perspectiveId,
   collapsed,
   layout,
@@ -1698,6 +1816,29 @@ export function Diagram({
   )
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>([])
+  const extensionBadgesByComponent = useMemo(() => {
+    const badges = new Map<string, ExtensionBadge[]>()
+    if (!extensionSnapshot) return badges
+    for (const componentId of Object.keys(arch.components)) {
+      const componentBadges = observationsForTarget(extensionSnapshot, {
+        kind: 'component',
+        id: componentId,
+      }).flatMap((observation) => observation.badges)
+      if (componentBadges.length > 0) badges.set(componentId, componentBadges)
+    }
+    return badges
+  }, [arch.components, extensionSnapshot])
+  useEffect(() => {
+    setNodes((current) =>
+      current.map((node) => {
+        if (node.type !== 'component') return node
+        const data = node.data as ComponentData
+        const componentId = data.componentId ?? node.id
+        const extensionBadges = extensionBadgesByComponent.get(componentId)
+        return data.extensionBadges === extensionBadges ? node : { ...node, data: { ...data, extensionBadges } }
+      }),
+    )
+  }, [extensionBadgesByComponent, setNodes])
   const [animate, setAnimate] = useState(false)
   const [showGrid, setShowGrid] = useState(() => loadFlag(SHOW_GRID_KEY, true))
   const [showLifecycleBadges, setShowLifecycleBadges] = useState(true)
@@ -2044,26 +2185,56 @@ export function Diagram({
 
   const focusFrameIdRef = useRef(0)
 
-  const captureDiagramBounds = useCallback(() => {
-    const visible = getNodes().filter((n) => !n.hidden)
-    if (visible.length === 0) return undefined
-    const bounds = getNodesBounds(visible)
-    return bounds.width > 0 && bounds.height > 0 ? bounds : undefined
-  }, [getNodes, getNodesBounds])
+  const captureDiagramBounds = useCallback(
+    (nodeIds?: readonly string[]) => {
+      const targetIds = nodeIds && nodeIds.length > 0 ? new Set(nodeIds) : null
+      const visible = getNodes().filter((n) => !n.hidden && (!targetIds || targetIds.has(n.id)))
+      if (visible.length === 0) return undefined
+      const bounds = getNodesBounds(visible)
+      return bounds.width > 0 && bounds.height > 0 ? bounds : undefined
+    },
+    [getNodes, getNodesBounds],
+  )
 
   const fitDiagram = useCallback(
-    (duration: number, fallbackBounds?: { x: number; y: number; width: number; height: number }) => {
-      const bounds = captureDiagramBounds() ?? fallbackBounds
+    (
+      duration: number,
+      fallbackBounds?: { x: number; y: number; width: number; height: number },
+      nodeIds?: readonly string[],
+    ) => {
+      const targetIds = nodeIds && nodeIds.length > 0 ? nodeIds : undefined
+      const bounds = captureDiagramBounds(targetIds) ?? fallbackBounds
       const vs = store.viewportStore.getState()
       const size =
         vs.width > 0 && vs.height > 0 ? vs : diagramRef.current?.getBoundingClientRect()
+      const maxZoom = selectionFitMaxZoom(targetIds?.length ?? 0, size?.width ?? Number.POSITIVE_INFINITY)
+      if (targetIds && bounds && size && size.width > 0 && size.height > 0) {
+        const viewportSize = { width: size.width, height: size.height }
+        const desired = viewportFittingBounds(bounds, viewportSize, { maxZoom })
+        const diagramBounds = captureDiagramBounds()
+        const next = diagramBounds
+          ? constrainViewportToDiagram(
+              desired,
+              diagramBounds,
+              viewportSize,
+              SELECTION_FIT_BOUNDARY_PADDING_PX,
+            )
+          : desired
+        void setViewport(next, { duration })
+        return
+      }
       const padding =
         bounds && size && size.width > 0 && size.height > 0
-          ? fitPaddingPxForBounds(bounds, { width: size.width, height: size.height })
+          ? fitPaddingPxForBounds(bounds, { width: size.width, height: size.height }, { maxZoom })
           : FIT_PADDING_MIN_PX
-      void fitView({ duration, padding, maxZoom: FIT_VIEW_MAX_ZOOM })
+      void fitView({
+        ...(targetIds ? { nodes: targetIds.map((id) => ({ id })) } : {}),
+        duration,
+        padding,
+        maxZoom,
+      })
     },
-    [captureDiagramBounds, fitView, store],
+    [captureDiagramBounds, fitView, setViewport, store],
   )
 
   const applyFocus = useCallback(
@@ -2243,6 +2414,7 @@ export function Diagram({
               technology: c.technology.join(', '),
               lifecycle: c.lifecycle,
               confidence: c.confidence,
+              extensionBadges: extensionBadgesByComponent.get(n.componentId ?? n.id),
             },
           }
           if (isRerun) {
@@ -2669,13 +2841,16 @@ export function Diagram({
   const [hoveredEdge, setHoveredEdge] = useState<HoveredEdgeState | null>(null)
   const hoveredNodeId = hoveredNode?.id ?? null
   const hoveredNodeShowDetails = hoveredNode?.showDetails ?? false
+  const hoveredNodeSuppressDetails = !!hoveredNode?.suppressDetails
   useEffect(() => {
-    if (!hoveredNodeId || hoveredNodeShowDetails) return
+    if (!hoveredNodeId || hoveredNodeShowDetails || hoveredNodeSuppressDetails) return
     const timer = window.setTimeout(() => {
-      setHoveredNode((curr) => (curr?.id === hoveredNodeId ? { ...curr, showDetails: true } : curr))
+      setHoveredNode((curr) =>
+        curr?.id === hoveredNodeId && !curr.suppressDetails ? { ...curr, showDetails: true } : curr,
+      )
     }, HOVER_DETAILS_DELAY_MS)
     return () => window.clearTimeout(timer)
-  }, [hoveredNodeId, hoveredNodeShowDetails])
+  }, [hoveredNodeId, hoveredNodeShowDetails, hoveredNodeSuppressDetails])
   const hoveredEdgeId = hoveredEdge?.id ?? null
   const hoveredEdgeOrigin = hoveredEdge?.origin ?? null
   const hoveredEdgeShowDetails = hoveredEdge?.showDetails ?? false
@@ -2690,14 +2865,16 @@ export function Diagram({
     }, HOVER_DETAILS_DELAY_MS)
     return () => window.clearTimeout(timer)
   }, [hoveredEdgeId, hoveredEdgeOrigin, hoveredEdgeShowDetails])
-  const needsShiftForNode = !!hoveredNode && !hoveredNode.showDetails
+  const needsShiftForNode = !!hoveredNode && !hoveredNode.showDetails && !hoveredNode.suppressDetails
   const needsShiftForEdge = !!hoveredEdge && !(hoveredEdge.showDetails && hoveredEdge.hideCursor)
   useEffect(() => {
     if (!needsShiftForNode && !needsShiftForEdge) return
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key !== 'Shift') return
       if (needsShiftForNode) {
-        setHoveredNode((curr) => (curr && !curr.showDetails ? { ...curr, showDetails: true } : curr))
+        setHoveredNode((curr) =>
+          curr && !curr.showDetails && !curr.suppressDetails ? { ...curr, showDetails: true } : curr,
+        )
       }
       if (needsShiftForEdge) {
         setHoveredEdge((curr) =>
@@ -3062,11 +3239,16 @@ export function Diagram({
     })
   }, [captureViewSnapshot, beginFullscreenTransition, isPseudoFullscreen])
 
+  const fitSelectionNodeIds = useMemo(
+    () => getFitViewSelectionNodeIds(nodes, edges, selectedIds, selection, containersHoldingSelection),
+    [nodes, edges, selectedIds, selection, containersHoldingSelection],
+  )
+
   const handleFitView = useCallback(() => {
     fullscreenRecenterRef.current?.cancel()
     savedFullscreenViewRef.current = null
-    fitDiagram(300)
-  }, [fitDiagram])
+    fitDiagram(300, undefined, fitSelectionNodeIds.length > 0 ? fitSelectionNodeIds : undefined)
+  }, [fitDiagram, fitSelectionNodeIds])
 
   const selectAllComponents = useCallback(() => {
     onMultiSelectionChange(componentsToSelectAll(nodesRef.current, selectedIds))
@@ -3197,8 +3379,10 @@ export function Diagram({
       className={`diagram${animate ? ' animate' : ''}${hideEdgeHoverCursor ? ' hide-cursor' : ''}`}
       onMouseMove={(ev) => {
         if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
-        if (ev.shiftKey && hoveredNode && !hoveredNode.showDetails) {
-          setHoveredNode((curr) => (curr && !curr.showDetails ? { ...curr, showDetails: true } : curr))
+        if (ev.shiftKey && hoveredNode && !hoveredNode.showDetails && !hoveredNode.suppressDetails) {
+          setHoveredNode((curr) =>
+            curr && !curr.showDetails && !curr.suppressDetails ? { ...curr, showDetails: true } : curr,
+          )
         }
         const hasContainerHover = hoveredContainerIdRef.current !== null
         if (!hoveredEdge && !hasContainerHover) return
@@ -3257,8 +3441,14 @@ export function Diagram({
           if (n.type === 'container' && !(n.data as ContainerData).collapsed) {
             setActiveHoveredContainer(n.id)
           } else {
-            setHoveredNode((curr) => enterNodeHover(curr, n.id, ev.shiftKey))
+            setHoveredNode((curr) => enterNodeHover(curr, n.id, ev.shiftKey, isNodeBadgeTarget(ev.target)))
           }
+        }}
+        onNodeMouseMove={(ev, n) => {
+          if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
+          if (n.type === 'container' && !(n.data as ContainerData).collapsed) return
+          const overBadge = isNodeBadgeTarget(ev.target)
+          setHoveredNode((curr) => advanceNodeHoverOnMove(curr, n.id, ev.shiftKey, overBadge))
         }}
         onNodeMouseLeave={(ev, n) => {
           if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
@@ -3409,8 +3599,8 @@ export function Diagram({
           <Controls showInteractive={false} showFitView={false} showZoom={false}>
             <ControlButton
               onClick={handleFitView}
-              title="Fit view (Shift+F)"
-              aria-label="Fit view"
+              title={fitSelectionNodeIds.length > 0 ? 'Fit selection to view (Shift+F)' : 'Fit view (Shift+F)'}
+              aria-label={fitSelectionNodeIds.length > 0 ? 'Fit selection to view' : 'Fit view'}
             >
               <UiIcon name="scan" size={19} />
             </ControlButton>

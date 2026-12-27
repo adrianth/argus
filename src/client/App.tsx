@@ -24,6 +24,7 @@ import {
 import { ActionsContext, type Actions, type Selection } from './context'
 import { selectionInView } from './selection'
 import { canExport, downloadExport, readEmbeddedPayload, type ExportPayload } from './exporter'
+import type { ExtensionSnapshot } from './extensions'
 import {
   clearHistory,
   createHistory,
@@ -40,6 +41,7 @@ import { fetchYamlFromUrl, getYamlUrlParam } from './urlLoader'
 import {
   buildFileUrlSearch,
   fetchCapabilities,
+  fetchExtensionSnapshot,
   fetchServerFile,
   fetchServerFiles,
   getServerFileParam,
@@ -177,6 +179,12 @@ export default function App() {
   const [serverCaps, setServerCaps] = useState<ServerCapabilities | null>(null)
   const [serverFiles, setServerFiles] = useState<string[]>([])
   const [activeServerFile, setActiveServerFile] = useState<string | null>(null)
+  const [extensionSnapshot, setExtensionSnapshot] = useState<ExtensionSnapshot | undefined>(() => embedded?.extensions)
+  const [exportableExtensionIds, setExportableExtensionIds] = useState<ReadonlySet<string>>(
+    () => new Set(embedded?.extensions?.observations.map((observation) => observation.provenance.extensionId) ?? []),
+  )
+  const [extensionsLoading, setExtensionsLoading] = useState(false)
+  const [extensionsError, setExtensionsError] = useState<string | null>(null)
   const [liveStatus, setLiveStatus] = useState<LiveStatus>('off')
   const [livePaused, setLivePaused] = useState(false)
   const [liveError, setLiveError] = useState<string | null>(null)
@@ -269,6 +277,9 @@ export default function App() {
     setUrlError(null)
     setUrlLoading(false)
     setLiveError(null)
+    setExtensionSnapshot(undefined)
+    setExportableExtensionIds(new Set())
+    setExtensionsError(null)
     setSelection(null)
     setMultiSelection(EMPTY_SET)
     setSidebarHidden(false)
@@ -709,6 +720,43 @@ export default function App() {
     return () => controller.abort()
   }, [openServerFile])
 
+  useEffect(() => {
+    if (!serverCaps?.capabilities.extensions || !activeServerFile || !loaded?.yaml) return
+    const controller = new AbortController()
+    setExtensionsLoading(true)
+    setExtensionsError(null)
+    void fetchExtensionSnapshot(activeServerFile, false, controller.signal)
+      .then((payload) => {
+        if (controller.signal.aborted) return
+        setExtensionSnapshot(payload.snapshot)
+        setExportableExtensionIds(new Set(payload.exportableExtensionIds))
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setExtensionsError(error instanceof Error ? error.message : 'Failed to load extension observations.')
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setExtensionsLoading(false)
+      })
+    return () => controller.abort()
+  }, [serverCaps?.capabilities.extensions, activeServerFile, loaded?.yaml])
+
+  const refreshExtensions = useCallback(() => {
+    if (!serverCaps?.capabilities.extensions || !activeServerFile) return
+    setExtensionsLoading(true)
+    setExtensionsError(null)
+    void fetchExtensionSnapshot(activeServerFile, true)
+      .then((payload) => {
+        setExtensionSnapshot(payload.snapshot)
+        setExportableExtensionIds(new Set(payload.exportableExtensionIds))
+      })
+      .catch((error: unknown) => {
+        setExtensionsError(error instanceof Error ? error.message : 'Failed to refresh extension observations.')
+      })
+      .finally(() => setExtensionsLoading(false))
+  }, [serverCaps?.capabilities.extensions, activeServerFile])
+
   // Maintain SSE connection for live reload and directory file-list updates while in server mode.
   useEffect(() => {
     if (!serverCaps?.capabilities.liveReload) {
@@ -981,6 +1029,10 @@ export default function App() {
   const exportHtml = () => {
     if (!loaded) return
     const base = (arch?.document?.id ?? loaded.fileName.replace(/\.[^.]+$/, '')) || 'architecture'
+    const exportableObservations =
+      extensionSnapshot?.observations.filter((observation) =>
+        exportableExtensionIds.has(observation.provenance.extensionId),
+      ) ?? []
     downloadExport(
       {
         fileName: loaded.fileName,
@@ -991,6 +1043,10 @@ export default function App() {
           perspective: effectivePerspectiveId,
           flow: activeFlow ? flowId : '',
         },
+        extensions:
+          extensionSnapshot && exportableObservations.length > 0
+            ? { ...extensionSnapshot, observations: exportableObservations }
+            : undefined,
       },
       title,
       base,
@@ -1371,6 +1427,7 @@ export default function App() {
               <ReactFlowProvider>
                 <Diagram
                   arch={viewArch}
+                  extensionSnapshot={extensionSnapshot}
                   perspectiveId={effectivePerspectiveId}
                   collapsed={collapsed}
                   layout={layout}
@@ -1399,6 +1456,12 @@ export default function App() {
               {(viewSelection || activeFlow) && (
                 <Sidebar
                   arch={arch}
+                  extensionSnapshot={extensionSnapshot}
+                  extensionsLoading={extensionsLoading}
+                  extensionsError={extensionsError}
+                  onRefreshExtensions={
+                    serverCaps?.capabilities.extensions && activeServerFile ? refreshExtensions : undefined
+                  }
                   selection={viewSelection}
                   onNavigate={navigate}
                   canBack={canBack}

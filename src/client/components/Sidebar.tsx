@@ -4,9 +4,19 @@ import { displayName, kindOf } from '../model'
 import type { Selection } from '../context'
 import { ArtifactViewer, UriLine } from './ArtifactViewer'
 import { TypeIcon, UiIcon, typeClass } from '../icons'
+import {
+  observationsForTarget,
+  type ExtensionSnapshot,
+  type ExtensionTargetObservation,
+  type ExtensionTimeSeries,
+} from '../extensions'
 
 interface Props {
   arch: Architecture
+  extensionSnapshot?: ExtensionSnapshot
+  extensionsLoading?: boolean
+  extensionsError?: string | null
+  onRefreshExtensions?: () => void
   selection: Selection | null
   onNavigate: (id: string) => void
   canBack: boolean
@@ -29,6 +39,8 @@ const DEFAULT_SIDEBAR_WIDTH = 380
 export const MIN_SIDEBAR_WIDTH = 260
 export const SIDEBAR_HIDE_THRESHOLD = 180
 const FLOW_HEIGHT_KEY = 'argus.flowPanelHeight'
+export const SOURCES_OPEN_KEY = 'argus.sourcesOpen'
+export const GROUPS_OPEN_KEY = 'argus.groupsOpen'
 const MIN_FLOW_HEIGHT = 80
 const MIN_DETAILS_HEIGHT = 120
 
@@ -88,12 +100,21 @@ function loadSidebarWidth() {
   return DEFAULT_SIDEBAR_WIDTH
 }
 
-function loadOpen(key?: string) {
+export function loadOpen(key?: string) {
   if (!key) return false
   try {
     return localStorage.getItem(key) === '1'
   } catch {
     return false
+  }
+}
+
+export function saveOpen(key: string | undefined, open: boolean) {
+  if (!key) return
+  try {
+    localStorage.setItem(key, open ? '1' : '0')
+  } catch {
+    // Storage may be unavailable; state just won't persist.
   }
 }
 
@@ -112,12 +133,7 @@ function Disclosure({
   const handleToggle = (e: SyntheticEvent<HTMLDetailsElement>) => {
     const next = e.currentTarget.open
     setOpen(next)
-    if (!storageKey) return
-    try {
-      localStorage.setItem(storageKey, next ? '1' : '0')
-    } catch {
-      // Storage may be unavailable; state just won't persist.
-    }
+    saveOpen(storageKey, next)
   }
   return (
     <details className={className} open={open} onToggle={handleToggle}>
@@ -162,8 +178,88 @@ function Chips({ items }: { items: string[] }) {
   )
 }
 
+function TimeSeriesChart({ series }: { series: ExtensionTimeSeries }) {
+  const values = series.points.map((point) => point.value)
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  const range = max - min || 1
+  const points = series.points
+    .map((point, index) => {
+      const x = series.points.length === 1 ? 150 : (index / (series.points.length - 1)) * 300
+      const y = 84 - ((point.value - min) / range) * 76
+      return `${x},${y}`
+    })
+    .join(' ')
+  return (
+    <div className="extension-chart">
+      <div className="extension-chart-heading">
+        <span>{series.label}</span>
+        <span className="muted">
+          {values.at(-1)}
+          {series.unit ? ` ${series.unit}` : ''}
+        </span>
+      </div>
+      {series.points.length > 0 ? (
+        <svg viewBox="0 0 300 90" role="img" aria-label={`${series.label} time series`}>
+          <polyline points={points} fill="none" vectorEffect="non-scaling-stroke" />
+        </svg>
+      ) : (
+        <div className="note">No data points.</div>
+      )}
+    </div>
+  )
+}
+
+function ObservationDetails({ observation }: { observation: ExtensionTargetObservation }) {
+  return (
+    <div className={`extension-observation extension-observation--${observation.status}`}>
+      <div className="extension-observation-meta">
+        <span>{observation.provenance.extensionId}</span>
+        <span className="muted">{observation.status}</span>
+      </div>
+      {observation.badges.length > 0 && (
+        <div className="extension-sidebar-badges">
+          {observation.badges.map((badge) => (
+            <span key={badge.id} className={`extension-sidebar-badge extension-tone-${badge.tone}`} title={badge.tooltip}>
+              {badge.label}
+            </span>
+          ))}
+        </div>
+      )}
+      {observation.stats.length > 0 && (
+        <div className="extension-stats">
+          {observation.stats.map((stat) => (
+            <div key={stat.id} className="extension-stat">
+              <span className="field-label">{stat.label}</span>
+              <strong>
+                {stat.value}
+                {stat.unit ? ` ${stat.unit}` : ''}
+              </strong>
+            </div>
+          ))}
+        </div>
+      )}
+      {observation.timeSeries.map((series) => (
+        <TimeSeriesChart key={series.id} series={series} />
+      ))}
+      {observation.errors.map((error) => (
+        <div key={`${error.code}:${error.message}`} className="note extension-error">
+          {error.message}
+        </div>
+      ))}
+      <div className="muted extension-retrieved-at">
+        Retrieved {new Date(observation.provenance.retrievedAt).toLocaleString()}
+      </div>
+    </div>
+  )
+}
+
 export function Sidebar({
   arch,
+  extensionSnapshot,
+  extensionsLoading = false,
+  extensionsError,
+  onRefreshExtensions,
   selection,
   onNavigate,
   canBack,
@@ -233,11 +329,14 @@ const KIND_LABEL: Record<string, string> = {
     )
   }
 
-  const references = (e: Described) => (
-    <>
-      {e.sources.length > 0 && (
-        <section>
-          <h3>Sources</h3>
+  const sourcesSection = (e: Described) =>
+    e.sources.length > 0 && (
+      <section>
+        <Disclosure
+          className="section-disclosure sources-disclosure"
+          storageKey={SOURCES_OPEN_KEY}
+          summary={`Sources (${e.sources.length})`}
+        >
           {e.sources.map((id) => {
             const s = arch.sources[id]
             return (
@@ -250,29 +349,37 @@ const KIND_LABEL: Record<string, string> = {
               </div>
             )
           })}
-        </section>
-      )}
-      {e.artifacts.length > 0 && (
-        <section>
-          <h3>Artifacts</h3>
-          {e.artifacts.map((id) => {
-            const a = arch.artifacts[id]
-            return (
-              <Disclosure
-                key={id}
-                className="artifact"
-                summary={
-                  <>
-                    {displayName(a)} {a.type && <span className="chip">{a.type}</span>}
-                  </>
-                }
-              >
-                <ArtifactViewer artifact={a} />
-              </Disclosure>
-            )
-          })}
-        </section>
-      )}
+        </Disclosure>
+      </section>
+    )
+
+  const artifactsSection = (e: Described) =>
+    e.artifacts.length > 0 && (
+      <section>
+        <h3>Artifacts</h3>
+        {e.artifacts.map((id) => {
+          const a = arch.artifacts[id]
+          return (
+            <Disclosure
+              key={id}
+              className="artifact"
+              summary={
+                <>
+                  {displayName(a)} {a.type && <span className="chip">{a.type}</span>}
+                </>
+              }
+            >
+              <ArtifactViewer artifact={a} />
+            </Disclosure>
+          )
+        })}
+      </section>
+    )
+
+  const references = (e: Described) => (
+    <>
+      {sourcesSection(e)}
+      {artifactsSection(e)}
     </>
   )
 
@@ -333,6 +440,37 @@ const KIND_LABEL: Record<string, string> = {
   const common = (e: Described) => (
     <>{e.description && <p className="description">{e.description}</p>}</>
   )
+
+  const extensionSection = (componentId: string) => {
+    const observations = observationsForTarget(extensionSnapshot, { kind: 'component', id: componentId })
+    const hasBindings = Object.keys(arch.components[componentId]?.extensions ?? {}).length > 0
+    if (!hasBindings && observations.length === 0) return null
+    if (observations.length === 0 && !extensionsLoading && !extensionsError) return null
+    return (
+      <section className="extension-section">
+        <div className="extension-section-heading">
+          <h3>Observability</h3>
+          {onRefreshExtensions && (
+            <button
+              type="button"
+              className="extension-refresh"
+              disabled={extensionsLoading}
+              onClick={onRefreshExtensions}
+            >
+              {extensionsLoading ? 'Loading…' : 'Refresh'}
+            </button>
+          )}
+        </div>
+        {extensionsError && <div className="note extension-error">{extensionsError}</div>}
+        {observations.map((observation) => (
+          <ObservationDetails
+            key={`${observation.provenance.extensionId}:${observation.target.kind}:${observation.target.id}`}
+            observation={observation}
+          />
+        ))}
+      </section>
+    )
+  }
 
   const [flowHeight, setFlowHeight] = useState<number | null>(loadFlowHeight)
   const sidebarRef = useRef<HTMLElement>(null)
@@ -416,18 +554,7 @@ const KIND_LABEL: Record<string, string> = {
     body = (
       <>
         {common(c)}
-        {memberGroups.length > 0 && (
-          <Field label={memberGroups.length > 1 ? 'Groups' : 'Group'}>
-            {memberGroups.map((g) => {
-              const p = arch.perspectives[g.perspectiveId]
-              return (
-                <div key={g.id} className="connection-row">
-                  {link(g.id, p && <span className="muted"> · {displayName(p)}</span>)}
-                </div>
-              )
-            })}
-          </Field>
-        )}
+        {extensionSection(c.id)}
         {c.perspectives && c.perspectives.length > 0 && (
           <Field label="Perspectives">
             <Chips items={c.perspectives.map((pid) => displayName(arch.perspectives[pid] ?? { id: pid }))} />
@@ -461,11 +588,30 @@ const KIND_LABEL: Record<string, string> = {
             ))}
           </Field>
         )}
-        {references(c)}
+        {flowSection(flowsOfComponent(c.id))}
+        {artifactsSection(c)}
         {metadata(c)}
         <MoreDetails id={c.id}>
           {connectionLists(outgoing, incoming)}
-          {flowSection(flowsOfComponent(c.id))}
+          {memberGroups.length > 0 && (
+            <section>
+              <Disclosure
+                className="section-disclosure groups-disclosure"
+                storageKey={GROUPS_OPEN_KEY}
+                summary={`Groups (${memberGroups.length})`}
+              >
+                {memberGroups.map((g) => {
+                  const p = arch.perspectives[g.perspectiveId]
+                  return (
+                    <div key={g.id} className="connection-row">
+                      {link(g.id, p && <span className="muted"> · {displayName(p)}</span>)}
+                    </div>
+                  )
+                })}
+              </Disclosure>
+            </section>
+          )}
+          {sourcesSection(c)}
         </MoreDetails>
       </>
     )
@@ -491,7 +637,7 @@ const KIND_LABEL: Record<string, string> = {
         {g.confidence && <Field label="Confidence">{g.confidence}</Field>}
         {g.lifecycle && <Field label="Lifecycle">{g.lifecycle}</Field>}
         {g.owner && <Field label="Owner">{g.owner}</Field>}
-        {references(g)}
+        {artifactsSection(g)}
         {metadata(g)}
         <MoreDetails id={g.id}>
           {childGroups.length > 0 && (
@@ -506,6 +652,7 @@ const KIND_LABEL: Record<string, string> = {
             {members.map((m) => link(m.id))}
           </section>
           {connectionLists(outgoing, incoming)}
+          {sourcesSection(g)}
         </MoreDetails>
       </>
     )
@@ -529,9 +676,10 @@ const KIND_LABEL: Record<string, string> = {
         {c.protocol && <Field label="Protocol">{c.protocol}</Field>}
         {c.confidence && <Field label="Confidence">{c.confidence}</Field>}
         {c.lifecycle && <Field label="Lifecycle">{c.lifecycle}</Field>}
+        {flowSection(flowsOfConnection(c.id))}
         {references(c)}
         {metadata(c)}
-        <MoreDetails id={c.id}>{flowSection(flowsOfConnection(c.id))}</MoreDetails>
+        <MoreDetails id={c.id} />
       </>
     )
   } else {

@@ -4,6 +4,7 @@ node_modules/
 # Build output
 dist-client/
 dist-server/
+packages/*/dist/
 *.tsbuildinfo
 
 # Python bytecode

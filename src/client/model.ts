@@ -1,5 +1,8 @@
 export type EntityKind = 'group' | 'component' | 'connection' | 'source' | 'artifact'
 
+/** Diagram-authored, non-secret configuration keyed by an extension's diagram-facing name. */
+export type ExtensionBindings = Record<string, Record<string, unknown>>
+
 export interface Described {
   id: string
   name?: string
@@ -30,6 +33,7 @@ export interface Perspective extends Described {
 
 export interface Component extends Described {
   type?: string
+  extensions?: ExtensionBindings
   container?: string
   perspectives?: string[]
   technology: string[]
@@ -94,6 +98,7 @@ export function normalizeLayoutKind(value: string): LayoutKind | undefined {
 export interface Connection extends Described {
   from?: string
   to?: string
+  extensions?: ExtensionBindings
   fromGroup?: string
   toGroup?: string
   interaction?: Interaction

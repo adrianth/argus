@@ -1,0 +1,22 @@
+{
+  "name": "@argus-diagrams/extension-sdk",
+  "version": "0.1.0",
+  "description": "Experimental server extension contract for Argus",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

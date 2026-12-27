@@ -9,6 +9,7 @@ import type {
   Diagnostic,
   DocumentDefaults,
   EntityKind,
+  ExtensionBindings,
   Flow,
   Group,
   Interaction,
@@ -68,6 +69,7 @@ const schemas = {
   component: z.object({
     ...described,
     type: str,
+    extensions: z.unknown().nullish(),
     container: str,
     perspectives: strArr,
     technology: strArr,
@@ -81,6 +83,7 @@ const schemas = {
     ...described,
     from: str,
     to: str,
+    extensions: z.unknown().nullish(),
     fromGroup: str,
     toGroup: str,
     interaction: str,
@@ -317,8 +320,11 @@ export function parseArchitecture(text: string): ParseResult {
         })
         return
       }
-      const entity = clean(parsed.data) as { id: string }
+      const entity = clean(parsed.data) as { id: string; extensions?: unknown }
       if (!registerUniqueId(arch, kind, entity.id, itemPath, add)) return
+      if (kind === 'component' || kind === 'connection') {
+        entity.extensions = parseExtensionBindings(entity.extensions, version, entity.id, itemPath, add)
+      }
       entityPaths.set(entityKey(kind, entity.id), itemPath)
       store(arch, kind, entity)
     })
@@ -338,6 +344,44 @@ const zodPath = (path: readonly PropertyKey[] | undefined): (string | number)[] 
   (path ?? []).filter((p): p is string | number => typeof p === 'string' || typeof p === 'number')
 
 const entityKey = (kind: EntityKind | 'perspective' | 'flow', id: string) => `${kind}:${id}`
+
+function parseExtensionBindings(
+  raw: unknown,
+  version: string | undefined,
+  entityId: string,
+  itemPath: YamlPath,
+  add: Add,
+): ExtensionBindings | undefined {
+  if (raw === undefined || raw === null) return undefined
+  const path: YamlPath = [...itemPath, 'extensions']
+  if (version !== '2.0') {
+    add('warning', `"${entityId}": extensions require schemaVersion "2.0"; they are ignored.`, {
+      entityId,
+      path,
+    })
+    return undefined
+  }
+  if (!isObject(raw)) {
+    add('warning', `"${entityId}": extensions must be a mapping; they are ignored.`, {
+      entityId,
+      path,
+    })
+    return undefined
+  }
+
+  const bindings: ExtensionBindings = {}
+  for (const [extensionId, binding] of Object.entries(raw)) {
+    if (!extensionId.trim() || !isObject(binding)) {
+      add('warning', `"${entityId}": extension "${extensionId}" must be a non-empty name with a mapping value; it is ignored.`, {
+        entityId,
+        path: [...path, extensionId],
+      })
+      continue
+    }
+    bindings[extensionId] = binding
+  }
+  return Object.keys(bindings).length > 0 ? bindings : undefined
+}
 
 function registerUniqueId(arch: Architecture, kind: EntityKind, id: string, itemPath: YamlPath, add: Add): boolean {
   const existing = kindOf(arch, id)

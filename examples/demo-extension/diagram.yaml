@@ -1,0 +1,108 @@
+schemaVersion: "2.0"
+
+document:
+  id: demo-extension-storefront
+  name: Storefront Extension Demo
+  description: Minimal architecture diagram bound to the local demo observability extension.
+  lastReviewed: "2026-12-27"
+
+components:
+  - id: web-app
+    name: Storefront Web App
+    type: ui
+    description: Customer-facing storefront single-page application.
+    technology: [React, TypeScript]
+
+  - id: api-gateway
+    name: API Gateway
+    type: service
+    description: Edge proxy handling routing, authentication, and rate limiting.
+    technology: [Node.js]
+    extensions:
+      demo:
+        status: healthy
+        rpm: 1420
+        errorRate: 0.1
+        latencyMs: 28
+
+  - id: checkout-service
+    name: Checkout Service
+    type: service
+    description: Coordinates cart validation, payment capture, and order creation.
+    technology: [TypeScript]
+    extensions:
+      demo:
+        status: degraded
+        rpm: 310
+        errorRate: 2.4
+        latencyMs: 245
+
+  - id: inventory-service
+    name: Inventory Service
+    type: service
+    description: Tracks SKU stock levels and reservations.
+    technology: [Go]
+    extensions:
+      demo:
+        status: incident
+        rpm: 480
+        errorRate: 6.8
+        latencyMs: 520
+
+  - id: orders-db
+    name: Orders Database
+    type: datastore
+    description: Primary relational store for orders and stock reservations.
+    technology: [PostgreSQL]
+
+perspectives:
+  - id: logical
+    name: Logical
+    default: true
+    groups:
+      - id: edge
+        name: Edge
+        members: [web-app, api-gateway]
+      - id: core-services
+        name: Core Services
+        members: [checkout-service, inventory-service]
+      - id: data-layer
+        name: Data
+        members: [orders-db]
+
+connections:
+  - id: web-to-gateway
+    from: web-app
+    to: api-gateway
+    label: HTTPS API
+    protocol: HTTPS
+
+  - id: gateway-to-checkout
+    from: api-gateway
+    to: checkout-service
+    label: Submit order
+    protocol: HTTP/REST
+
+  - id: gateway-to-inventory
+    from: api-gateway
+    to: inventory-service
+    label: Check stock
+    protocol: HTTP/REST
+
+  - id: checkout-to-inventory
+    from: checkout-service
+    to: inventory-service
+    label: Reserve items
+    protocol: gRPC
+
+  - id: checkout-to-orders-db
+    from: checkout-service
+    to: orders-db
+    label: Write order
+    protocol: PostgreSQL
+
+  - id: inventory-to-orders-db
+    from: inventory-service
+    to: orders-db
+    label: Update stock
+    protocol: PostgreSQL

@@ -1,0 +1,25 @@
+{
+  "name": "@argus-diagrams/extension-newrelic",
+  "version": "0.1.0",
+  "description": "New Relic APM observations for Argus diagrams",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@argus-diagrams/extension-sdk": "0.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

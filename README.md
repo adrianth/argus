@@ -33,6 +33,8 @@ argus ./path/to/architecture.yaml --open
 argus ./diagrams --open
 ```
 
+Argus can also load trusted server extensions for observability badges and sidebar metrics. See [server extensions](resources/extensions.md) for the experimental SDK and New Relic setup.
+
 ![All components view](resources/images/all-components.png)
 
 ## The problem with architecture diagrams (you might relate)

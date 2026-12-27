@@ -33,6 +33,7 @@ Apply an **additive, non-destructive** merge strategy:
 
 - **Auto-migrate `1.0` to `2.0`**: If the target file has `schemaVersion: "1.0"` or uses legacy `containers`, `components[*].container`, or `connections[*].type`, migrate the entire file to `schemaVersion: "2.0"` (see [references/schema.md](./references/schema.md#schema-10-to-20-migration)).
 - **Preserve existing identity and curation**: Keep existing entity IDs, `document.defaults`, `perspectives`, layout/grouping choices, and manually curated fields (`aliases`, `owner`, `repoUrl`, `metadata`) unless the new source explicitly supersedes them.
+- **Preserve extension bindings**: Keep schema `2.0` component and connection `extensions` mappings unless the source explicitly changes their non-secret identifiers or requested capabilities. Keep credentials and provider query configuration out of diagram YAML.
 - **Respect partial sources**: Never remove an entity or connection merely because a partial source (e.g. a single repo, PR, or service doc) does not mention it. Leave entities backed by other `sources` intact.
 - **Handle removals and replacements carefully**: Only remove an entity or mark `lifecycle: deprecated` / `lifecycle: historical` when the new source explicitly shows it was removed, decommissioned, or replaced. When removal vs. omission is ambiguous, preserve the entity and flag it under **Assumptions & gaps**.
 - **Update evidence metadata**:
@@ -70,6 +71,10 @@ components:
     lifecycle: proposed | current | deprecated | historical # optional; omit if current/unclear
     sources: [<source id>]
     artifacts: [<artifact id>]
+    extensions: # optional, non-secret schema 2.0 bindings
+      newrelic:
+        entityGuid: <New Relic entity GUID>
+        panels: [health, throughput, errors]
 perspectives:
   - id: logical
     name: Logical Capabilities
@@ -153,6 +158,7 @@ artifacts:
 14. **Artifacts**: Add `artifacts` entries for relevant specs, diagrams, or snippets and reference them from the entities they inform.
 15. **Artifact content**: Embed `content` only for short items (`< 100` lines, such as Mermaid diagrams); otherwise provide `uri`. Every artifact needs at least one of `uri` or `content`.
 16. **YAML formatting**: Quote strings containing `:` or `#` (and quote `schemaVersion: "2.0"` and `lastReviewed: "YYYY-MM-DD"`). Use `|` block scalars for multi-line text. Indent with 2 spaces. Output one YAML document only—no `---` separators.
+17. **Extension bindings**: Preserve or add evidenced, non-secret bindings under `extensions`. Each extension value is a mapping. Keep API keys, credentials, account configuration, queries, and thresholds in server configuration.
 
 ### 5. Validate and report
 

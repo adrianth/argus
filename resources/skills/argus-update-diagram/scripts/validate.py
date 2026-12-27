@@ -372,6 +372,22 @@ def validate_file(path: Path) -> Diagnostics:
                 diag.add("warning", f'{owner}: perspective "{pid}" does not exist.')
         return valid
 
+    def check_extension_bindings(owner: str, raw: Any) -> None:
+        if raw is None:
+            return
+        if version != "2.0":
+            diag.add("warning", f'"{owner}": extensions require schemaVersion "2.0"; they are ignored.')
+            return
+        if not isinstance(raw, dict):
+            diag.add("warning", f'"{owner}": extensions must be a mapping; they are ignored.')
+            return
+        for extension_name, binding in raw.items():
+            if not isinstance(extension_name, str) or not extension_name.strip() or not isinstance(binding, dict):
+                diag.add(
+                    "warning",
+                    f'"{owner}": extension "{extension_name}" must be a non-empty name with a mapping value; it is ignored.',
+                )
+
     for pid, p in perspectives.items():
         raw = p["raw"]
         check_ref_list(pid, "source", raw.get("sources"), "source")
@@ -407,6 +423,7 @@ def validate_file(path: Path) -> Diagnostics:
         g["members"] = valid_members
 
     for cid, c in components.items():
+        check_extension_bindings(cid, c.get("extensions"))
         check_ref_list(cid, "source", c.get("sources"), "source")
         check_ref_list(cid, "artifact", c.get("artifacts"), "artifact")
         c["_valid_perspectives"] = check_perspectives_list(cid, c.get("perspectives"))
@@ -426,6 +443,7 @@ def validate_file(path: Path) -> Diagnostics:
             diag.add("info", f'Component "{cid}" has no name.')
 
     for conn_id, c in connections.items():
+        check_extension_bindings(conn_id, c.get("extensions"))
         check_ref_list(conn_id, "source", c.get("sources"), "source")
         check_ref_list(conn_id, "artifact", c.get("artifacts"), "artifact")
         check_enum(conn_id, "confidence", c.get("confidence"), CONFIDENCES)

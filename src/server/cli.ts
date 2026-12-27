@@ -5,12 +5,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import { createServerApp } from './app.js'
+import { loadExtensionServerConfig } from './extensionConfig.js'
+import { ExtensionHost } from './extensionHost.js'
 import { DiagramWatcher } from './watcher.js'
 
 export interface CliArgs {
   targetPath: string | null
   host: string
   port: number
+  configPath: string | null
   open: boolean
   help: boolean
   version: boolean
@@ -23,6 +26,14 @@ export class CliUsageError extends Error {
   }
 }
 
+export function formatWatchMessage(targetPath: string, mode: 'file' | 'directory', fileCount = 0): string {
+  const targetName = path.basename(targetPath)
+  if (mode === 'file') return `Watching single file ${targetName}`
+
+  const noun = fileCount === 1 ? 'file' : 'files'
+  return `Watching directory ${targetName} (${fileCount} YAML ${noun})`
+}
+
 export const USAGE_TEXT = `Usage: argus [serve] <path> [options]
 
 Watch a YAML architecture file or directory and serve the Argus viewer with live reload.
@@ -33,6 +44,7 @@ Arguments:
 Options:
   -p, --port <n>   Port to listen on (default: 1955)
   --host <addr>    Host interface to bind (default: 127.0.0.1)
+  --config <path>  Load extension packages from an Argus YAML configuration
   --open           Open the viewer in the default browser
   -v, --version    Show version number
   -h, --help       Show this help message
@@ -49,6 +61,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let targetPath: string | null = null
   let host = '127.0.0.1'
   let port = 1955
+  let configPath: string | null = null
   let open = false
   let help = false
   let version = false
@@ -72,6 +85,10 @@ export function parseArgs(argv: string[]): CliArgs {
       const next = args[++i]
       if (!next) throw new CliUsageError('Missing value for --host')
       host = next
+    } else if (arg === '--config') {
+      const next = args[++i]
+      if (!next) throw new CliUsageError('Missing value for --config')
+      configPath = next
     } else if (!arg.startsWith('-')) {
       if (targetPath !== null) {
         throw new CliUsageError(`Unexpected argument: ${arg}`)
@@ -82,7 +99,7 @@ export function parseArgs(argv: string[]): CliArgs {
     }
   }
 
-  return { targetPath, host, port, open, help, version }
+  return { targetPath, host, port, configPath, open, help, version }
 }
 
 function readPackageVersion(): string {
@@ -141,27 +158,28 @@ async function main() {
 
   const watcher = new DiagramWatcher({ targetPath: resolvedTarget })
   await watcher.start()
+  const extensionHost = cli.configPath
+    ? await ExtensionHost.create(watcher, await loadExtensionServerConfig(path.resolve(cli.configPath)))
+    : undefined
 
   const app = createServerApp({
     watcher,
     targetLabel: path.relative(process.cwd(), resolvedTarget) || '.',
     htmlPath,
+    extensionProvider: extensionHost,
   })
 
   const server = serve({ fetch: app.fetch, hostname: cli.host, port: cli.port }, (info) => {
     const url = `http://${cli.host}:${info.port}`
-    const modeNote =
-      watcher.mode === 'file'
-        ? `single file (${watcher.defaultFile})`
-        : `directory (${watcher.listFiles().length} YAML file${watcher.listFiles().length === 1 ? '' : 's'})`
+    const fileCount = watcher.mode === 'directory' ? watcher.listFiles().length : 0
     console.log(`Argus server running at ${url}`)
-    console.log(`Watching ${resolvedTarget} — ${modeNote}`)
+    console.log(formatWatchMessage(resolvedTarget, watcher.mode, fileCount))
     if (cli.open) openBrowser(url)
   })
 
   const shutdown = () => {
     server.close()
-    void watcher.close().finally(() => process.exit(0))
+    void Promise.all([watcher.close(), extensionHost?.close()]).finally(() => process.exit(0))
   }
   process.on('SIGINT', shutdown)
   process.on('SIGTERM', shutdown)

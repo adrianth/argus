@@ -82,7 +82,10 @@ Recommended section order: `schemaVersion`, `document`, `components`, `perspecti
 | `sources` | `string[]` | No | `[]` | Source IDs supporting this component. |
 | `artifacts` | `string[]` | No | `[]` | Artifact IDs attached to this component. |
 | `metadata` | `object` | No | — | Arbitrary key-value metadata. |
+| `extensions` | `object` | No | — | Schema `2.0` only. Non-secret bindings keyed by extension name; each value is a mapping. |
 | `container` | `string` | No | — | Legacy `1.0` group ID. Migrate to `perspectives[*].groups[*].members`. |
+
+Extension bindings express portable intent such as a provider entity ID and requested panels. Credentials, account configuration, queries, thresholds, and export policy remain in server configuration. Unknown extension names are preserved.
 
 ### `perspectives`
 
@@ -138,6 +141,7 @@ Directed relationships from caller/producer (`from`) to callee/consumer (`to`).
 | `sources` | `string[]` | No | `[]` | Source IDs. |
 | `artifacts` | `string[]` | No | `[]` | Artifact IDs. |
 | `metadata` | `object` | No | — | Arbitrary key-value metadata. |
+| `extensions` | `object` | No | — | Schema `2.0` only. Non-secret bindings reserved for extension connection capabilities. |
 | `type` | `string` | No | — | Legacy `1.0` field; migrate to `interaction`/`style`. |
 
 **Connection visibility & multi-instance routing:**
@@ -237,7 +241,7 @@ Recognized values with dedicated icons (any other string is accepted and rendere
 
 - **Fatal errors** (diagram fails to load): empty file, YAML syntax error, non-mapping root.
 - **Non-fatal errors** (item skipped, rest loads): missing/unsupported `schemaVersion`, missing `document.id`/`document.name`, multiple YAML documents (only first used), wrong section type, duplicate ID, cross-kind ID collision, wrong-kind reference.
-- **Warnings** (field or reference dropped, entity still loads): non-kebab-case ID, unknown enum value (`confidence`, `lifecycle`, `interaction`, `style`, `document.defaults.layout`), missing referenced ID, invalid `document.defaults` (non-mapping, unknown keys, wrong field types, wrong-kind `focus` IDs, `perspective`/`flow` mismatch, or `focus` IDs hidden in the initial perspective or flow), duplicate member in a perspective without `allowMultiple: true`, connection missing `from`/`to` or self-referencing, retired connection `type`, artifact with neither `uri` nor `content`.
+- **Warnings** (field or reference dropped, entity still loads): non-kebab-case ID, unknown enum value (`confidence`, `lifecycle`, `interaction`, `style`, `document.defaults.layout`), missing referenced ID, malformed extension binding or use of `extensions` in schema `1.0`, invalid `document.defaults` (non-mapping, unknown keys, wrong field types, wrong-kind `focus` IDs, `perspective`/`flow` mismatch, or `focus` IDs hidden in the initial perspective or flow), duplicate member in a perspective without `allowMultiple: true`, connection missing `from`/`to` or self-referencing, retired connection `type`, artifact with neither `uri` nor `content`.
 - **Info**: unnamed perspective/group/component, deprecated `1.0` fields (`containers`, deprecated connection `type`).
 
 ---
@@ -287,6 +291,10 @@ components:
     confidence: verified
     sources: [shop-repo]
     artifacts: [order-api]
+    extensions:
+      newrelic:
+        entityGuid: MTA...ENTITY_GUID
+        panels: [health, throughput, errors]
 
   - id: orders-db
     name: Orders DB

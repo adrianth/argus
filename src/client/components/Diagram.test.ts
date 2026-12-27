@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { CONTAINER_PADDING, containerTopPadding } from '../layout'
 import {
   advanceEdgeHoverOnMove,
+  advanceNodeHoverOnMove,
   areLayoutNodesUnchanged,
   attachViewportGestures,
   boundsOfBoxes,
@@ -13,6 +14,7 @@ import {
   computeEdgeZIndex,
   computeNodeZIndex,
   computeReadableFocusViewport,
+  constrainViewportToDiagram,
   countSelectedComponents,
   createDragContainerFitController,
   createFullscreenRecenterController,
@@ -34,6 +36,7 @@ import {
   fitContainersInNodes,
   fitPaddingPxForBounds,
   getConnectedNodeIds,
+  getFitViewSelectionNodeIds,
   getFullscreenElement,
   getSelectedComponentNames,
   getSelectedNodeState,
@@ -41,6 +44,7 @@ import {
   isEdgeDimmedByContainerHover,
   isEdgeDimmedBySelection,
   isEdgeSelected,
+  isNodeBadgeTarget,
   isIosPlatform,
   isMacPlatform,
   isNativeFullscreenSupported,
@@ -59,7 +63,9 @@ import {
   resolveEdgeHoverPoint,
   resolveEdgeHoverState,
   reuseUnchangedRerunNode,
+  SELECTION_FIT_BOUNDARY_PADDING_PX,
   selectionAfterNodeClick,
+  selectionFitMaxZoom,
   shouldAnimateLayoutTransition,
   shouldHideEdgeHoverCursor,
   shouldShowComponentDescription,
@@ -1489,6 +1495,58 @@ describe('componentsToSelectAll and countSelectedComponents', () => {
     // Returns empty when only containers are selected.
     expect(getSelectedComponentNames([{ id: 'group-1', type: 'container', selected: true, data: { label: 'Core' } }], new Set())).toEqual([])
   })
+
+  it('returns visible node IDs for selected components, containers, and endpoints of selected connections', () => {
+    const nodes = [
+      { id: 'group-1', type: 'container', selected: false },
+      { id: 'collapsed-g', type: 'container', selected: false },
+      { id: 'api::g1', type: 'component', selected: false, data: { componentId: 'api' } },
+      { id: 'api::g2', type: 'component', selected: false, data: { componentId: 'api' } },
+      { id: 'db', type: 'component', selected: false },
+      { id: 'cache', type: 'component', selected: false },
+      { id: 'hidden-comp', type: 'component', hidden: true, selected: true },
+    ]
+    const edges = [
+      { id: 'e1', source: 'api::g1', target: 'db', data: { connectionIds: ['c-api-db'] } },
+      { id: 'e2', source: 'api::g2', target: 'db', data: { connectionIds: ['c-api-db'] } },
+      { id: 'e3', source: 'db', target: 'cache', data: { connectionIds: ['c-db-cache', 'c-db-cache-2'] } },
+      { id: 'e-hidden', source: 'db', target: 'hidden-comp', data: { connectionIds: ['c-hidden'] } },
+    ]
+
+    // Selected components (including all visible instances of a multi-instance component) and containers.
+    expect(getFitViewSelectionNodeIds(nodes, edges, new Set(['api', 'group-1']))).toEqual([
+      'group-1',
+      'api::g1',
+      'api::g2',
+    ])
+
+    // Collapsed container holding a hidden selection.
+    expect(getFitViewSelectionNodeIds(nodes, edges, new Set(['hidden-inside']), null, new Set(['collapsed-g']))).toEqual([
+      'collapsed-g',
+    ])
+
+    // Single selected connection includes all visible connected endpoints across its edges.
+    expect(
+      getFitViewSelectionNodeIds(nodes, edges, new Set(['c-api-db']), { type: 'entity', id: 'c-api-db' }),
+    ).toEqual(['api::g1', 'db', 'api::g2'])
+
+    // Bundled connection includes both endpoints, and skips hidden endpoints.
+    expect(
+      getFitViewSelectionNodeIds(nodes, edges, new Set(['e3']), {
+        type: 'bundle',
+        edgeId: 'e3',
+        connectionIds: ['c-db-cache', 'c-db-cache-2'],
+        source: 'db',
+        target: 'cache',
+      }),
+    ).toEqual(['db', 'cache'])
+    expect(
+      getFitViewSelectionNodeIds(nodes, edges, new Set(['c-hidden']), { type: 'entity', id: 'c-hidden' }),
+    ).toEqual(['db'])
+
+    // Empty when nothing visible is selected.
+    expect(getFitViewSelectionNodeIds(nodes, edges, new Set())).toEqual([])
+  })
 })
 
 describe('native fullscreen helpers', () => {
@@ -1681,6 +1739,48 @@ describe('viewportFittingBounds', () => {
   })
 })
 
+describe('selectionFitMaxZoom', () => {
+  it('keeps a single selected component smaller on mobile', () => {
+    expect(selectionFitMaxZoom(1, 390)).toBe(0.85)
+  })
+
+  it('fits a single selected component just below natural size on desktop', () => {
+    expect(selectionFitMaxZoom(1, 1200)).toBe(0.95)
+  })
+
+  it('retains the general fit-view cap for multiple components or the full diagram', () => {
+    expect(selectionFitMaxZoom(2, 390)).toBe(FIT_VIEW_MAX_ZOOM)
+    expect(selectionFitMaxZoom(0, 1200)).toBe(FIT_VIEW_MAX_ZOOM)
+  })
+})
+
+describe('constrainViewportToDiagram', () => {
+  const diagramBounds = { x: 0, y: 0, width: 2000, height: 1200 }
+  const size = { width: 1000, height: 800 }
+
+  it('keeps a deliberate boundary margin when centering an upper-left selection would create empty space', () => {
+    expect(
+      constrainViewportToDiagram(
+        { x: 400, y: 350, zoom: 1 },
+        diagramBounds,
+        size,
+        SELECTION_FIT_BOUNDARY_PADDING_PX,
+      ),
+    ).toEqual({ x: 64, y: 64, zoom: 1 })
+  })
+
+  it('applies the same constraint at the right and bottom edges', () => {
+    expect(
+      constrainViewportToDiagram(
+        { x: -1400, y: -700, zoom: 1 },
+        diagramBounds,
+        size,
+        SELECTION_FIT_BOUNDARY_PADDING_PX,
+      ),
+    ).toEqual({ x: -1064, y: -464, zoom: 1 })
+  })
+})
+
 describe('shouldShowComponentDescription and enterNodeHover', () => {
   it('shows the description pop-up only when the node is hovered with details active and a non-empty description', () => {
     expect(
@@ -1732,6 +1832,41 @@ describe('shouldShowComponentDescription and enterNodeHover', () => {
     expect(enterNodeHover(shown, 'api', false)).toEqual({ id: 'api', showDetails: true })
     expect(enterNodeHover(shown, 'db', false)).toEqual({ id: 'db', showDetails: false })
     expect(enterNodeHover(shown, 'db', true)).toEqual({ id: 'db', showDetails: true })
+  })
+
+  it('suppresses the description pop-up while hovering a node badge and resumes on the node body', () => {
+    const onBadge = enterNodeHover(null, 'api', true, true)
+    expect(onBadge).toEqual({ id: 'api', showDetails: false, suppressDetails: true })
+    expect(
+      shouldShowComponentDescription({
+        nodeId: 'api',
+        hoveredNode: { id: 'api', showDetails: true, suppressDetails: true },
+        description: 'API service',
+      }),
+    ).toBe(false)
+
+    // Staying on the badge preserves reference stability.
+    expect(advanceNodeHoverOnMove(onBadge, 'api', true, true)).toBe(onBadge)
+
+    // Moving off the badge onto the component body clears suppression.
+    const backOnBody = advanceNodeHoverOnMove(onBadge, 'api', false, false)
+    expect(backOnBody).toEqual({ id: 'api', showDetails: false })
+    expect(advanceNodeHoverOnMove(backOnBody, 'api', false, false)).toBe(backOnBody)
+
+    // Moving from an open description pop-up onto a badge hides the pop-up.
+    const shown = { id: 'api', showDetails: true }
+    expect(advanceNodeHoverOnMove(shown, 'api', false, true)).toEqual({
+      id: 'api',
+      showDetails: false,
+      suppressDetails: true,
+    })
+
+    // Badge target helper matches extension and metadata badges only.
+    const badgeTarget = { closest: (sel: string) => (sel.includes('.extension-node-badge') ? {} : null) } as unknown as EventTarget
+    const bodyTarget = { closest: () => null } as unknown as EventTarget
+    expect(isNodeBadgeTarget(badgeTarget)).toBe(true)
+    expect(isNodeBadgeTarget(bodyTarget)).toBe(false)
+    expect(isNodeBadgeTarget(null)).toBe(false)
   })
 })
 

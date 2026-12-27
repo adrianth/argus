@@ -31,6 +31,10 @@ components:
     lifecycle: proposed | current | deprecated | historical # optional; omit if unclear (treated as current)
     sources: [<source id>]
     artifacts: [<artifact id>]
+    extensions: # optional, schema 2.0 only; non-secret extension bindings
+      newrelic:
+        entityGuid: <New Relic entity GUID>
+        panels: [health, throughput, errors]
 perspectives: # named viewpoints (e.g. logical, deployment, security) grouping components
   - id: logical
     name: Logical Capabilities
@@ -114,6 +118,7 @@ artifacts: # technical document artifacts attached to entities
 14. Add `artifacts` entries for each relevant file, diagram, snippet, or other piece of evidence, and reference them from the entities they inform.
 15. Embed an artifact's `content` only for short items such as Mermaid diagrams. Otherwise give its `uri`. An artifact needs at least one of `uri` or `content`.
 16. Quote strings that contain `:` or `#`. Use `|` block scalars for multi-line text. Indent with 2 spaces. One YAML document only, no `---`.
+17. Extension bindings belong under `extensions`, keyed by the diagram-facing extension name. Include only evidenced, non-secret identifiers and requested capabilities. Never put API keys, credentials, account configuration, queries, or thresholds in diagram YAML.
 
 ## Process
 

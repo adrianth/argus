@@ -54,6 +54,18 @@ Any group, component, connection, source or artifact, identified by a globally u
 **Entity ID**:
 A stable, human-friendly identifier used to reference an entity.
 
+**Extension**:
+Trusted, operator-installed server logic that enriches architecture entities with transient observations. Extensions return bounded semantic data; Argus owns its presentation.
+_Avoid_: Plug-in, add-on
+
+**Extension binding**:
+Non-secret, diagram-authored configuration under an entity's `extensions` field. A binding opts an entity into an extension and identifies what observations it requests. Credentials and deployment-specific query configuration stay on the server.
+_Avoid_: Extension config, credentials
+
+**Extension observation**:
+Time-stamped badge, stat, time-series, provenance, or error data returned by an extension for a component or connection. Observations are view data and never mutate the architecture.
+_Avoid_: Metadata, architecture data
+
 **Collapsed group**:
 A group shown as a single node that hides its nested groups and members. Connections to its descendants are shown on the group instead.
 

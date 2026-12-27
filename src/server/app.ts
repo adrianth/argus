@@ -1,9 +1,10 @@
 import fs from 'node:fs/promises'
 import { Hono, type Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
+import type { ExtensionSnapshotProvider } from './extensionTypes.js'
 import type { DiagramWatcher, WatchMode } from './watcher.js'
 
-export const SERVER_API_VERSION = '1.0'
+export const SERVER_API_VERSION = '1.1'
 export const SERVER_META_TAG = '<meta name="argus-server" content="1" />'
 
 export interface ServerCapabilitiesResponse {
@@ -14,6 +15,7 @@ export interface ServerCapabilitiesResponse {
   capabilities: {
     liveReload: boolean
     fileList: boolean
+    extensions: boolean
   }
 }
 
@@ -24,6 +26,7 @@ export interface CreateServerAppOptions {
   htmlPath?: string
   /** Keep-alive interval in ms for SSE connections (defaults to 25000). */
   sseKeepAliveMs?: number
+  extensionProvider?: ExtensionSnapshotProvider
 }
 
 /** Injects the server-mode `<meta>` hint into an HTML document without modifying the source file on disk. */
@@ -35,7 +38,7 @@ export function injectServerMeta(html: string): string {
 }
 
 export function createServerApp(options: CreateServerAppOptions): Hono {
-  const { watcher, targetLabel, htmlPath, sseKeepAliveMs = 25_000 } = options
+  const { watcher, targetLabel, htmlPath, sseKeepAliveMs = 25_000, extensionProvider } = options
   const app = new Hono()
 
   app.get('/api/capabilities', (c) => {
@@ -47,6 +50,7 @@ export function createServerApp(options: CreateServerAppOptions): Hono {
       capabilities: {
         liveReload: true,
         fileList: watcher.mode === 'directory',
+        extensions: extensionProvider?.enabled ?? false,
       },
     }
     return c.json(payload)
@@ -67,6 +71,22 @@ export function createServerApp(options: CreateServerAppOptions): Hono {
     }
     return c.json(payload)
   })
+
+  const extensionSnapshot = async (c: Context, refresh: boolean) => {
+    if (!extensionProvider?.enabled) return c.json({ error: 'No extensions are enabled.' }, 404)
+    const filePath = c.req.query('file')?.trim() ?? ''
+    if (!filePath) return c.json({ error: 'Missing required "file" query parameter.' }, 400)
+    if (!(await watcher.readFile(filePath))) return c.json({ error: `File not found: ${filePath}` }, 404)
+    try {
+      const snapshot = await extensionProvider.getSnapshot(filePath, { refresh })
+      return c.json({ snapshot, exportableExtensionIds: extensionProvider.exportableExtensionIds })
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : String(error) }, 500)
+    }
+  }
+
+  app.get('/api/extensions/snapshot', (c) => extensionSnapshot(c, false))
+  app.post('/api/extensions/refresh', (c) => extensionSnapshot(c, true))
 
   app.get('/api/events', (c) => {
     const requestedFile = c.req.query('file')?.trim() || watcher.defaultFile || ''
