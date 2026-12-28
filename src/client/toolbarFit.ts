@@ -24,18 +24,29 @@ export function computeToolbarFit(availableWidth: number, metrics: ToolbarMetric
   return availableWidth >= Math.ceil(requiredWidth) ? 'full' : 'compact'
 }
 
+/** Viewport-relative coordinates for a fixed-position toolbar popover. */
+export interface PopoverPosition {
+  top: number
+  left: number
+}
+
 /**
- * Horizontal offset (≤ 0) that pulls a left-aligned popover back inside the viewport when its right
- * edge would overflow, without pushing its left edge past `margin`.
+ * Computes viewport-clamped `position: fixed` coordinates for a popover anchored below `anchor`.
+ * - `align: 'start'` aligns the popover's left edge with `anchor.left`.
+ * - `align: 'end'` aligns the popover's right edge with `anchor.right`.
+ * In both cases the horizontal position is clamped inside `[margin, viewportWidth - panelWidth - margin]`
+ * (preferring `margin` when `panelWidth` exceeds the viewport).
  */
-export function popoverOverflowShift(
-  rect: { left: number; right: number },
+export function computePopoverPosition(
+  anchor: { left: number; right: number; bottom: number },
+  panelWidth: number,
   viewportWidth: number,
-  margin = 8,
-): number {
-  const overflow = rect.right - (viewportWidth - margin)
-  if (overflow <= 0) return 0
-  return -Math.max(0, Math.min(overflow, rect.left - margin))
+  { align = 'start', gap = 4, margin = 8 }: { align?: 'start' | 'end'; gap?: number; margin?: number } = {},
+): PopoverPosition {
+  const preferredLeft = align === 'end' ? anchor.right - panelWidth : anchor.left
+  const maxLeft = Math.max(margin, viewportWidth - panelWidth - margin)
+  const left = Math.max(margin, Math.min(preferredLeft, maxLeft))
+  return { top: anchor.bottom + gap, left }
 }
 
 /** Returns the toolbar's inner content width available to flex items. */

@@ -196,7 +196,7 @@ export function historyShortcutAction(e: {
   return null
 }
 
-/** Maps plain Left/Right arrow key events to selection-history navigation deltas. */
+/** Maps plain Left/Right arrow key events to navigation deltas (-1 for Left, 1 for Right). */
 export function selectionHistoryDelta(e: {
   key: string
   metaKey: boolean
@@ -208,4 +208,11 @@ export function selectionHistoryDelta(e: {
   if (e.key === 'ArrowLeft') return -1
   if (e.key === 'ArrowRight') return 1
   return null
+}
+
+/** Computes the next flow step index for a Left (-1) or Right (1) navigation delta, returning null past either end. */
+export function nextFlowStepIndex(currentIndex: number, stepCount: number, delta: -1 | 1): number | null {
+  const next = currentIndex + delta
+  if (next < 0 || next >= stepCount) return null
+  return next
 }

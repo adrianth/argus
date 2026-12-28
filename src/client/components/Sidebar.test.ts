@@ -3,8 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { Architecture } from '../model'
 import {
+  ARTIFACTS_OPEN_KEY,
   clampFlowHeight,
   clampSidebarWidth,
+  CONNECTIONS_OPEN_KEY,
   GROUPS_OPEN_KEY,
   isSidebarToggleShortcut,
   loadOpen,
@@ -141,7 +143,7 @@ describe('Sidebar category counts', () => {
         logical: { id: 'logical', name: 'Logical', default: true, includeUngrouped: true, sources: [], artifacts: [], rootGroupIds: ['core'] },
       },
       groups: {
-        core: { id: 'core', name: 'Core', perspectiveId: 'logical', technology: [], members: ['api', 'db'], children: [], sources: ['s1'], artifacts: [] },
+        core: { id: 'core', name: 'Core', perspectiveId: 'logical', technology: [], members: ['api', 'db'], children: [], sources: ['s1'], artifacts: ['a1'] },
       },
       components: {
         api: {
@@ -159,7 +161,7 @@ describe('Sidebar category counts', () => {
         ext: { id: 'ext', name: 'Gateway', type: 'service', technology: [], aliases: [], sources: [], artifacts: [], repoUrl: [] },
       },
       connections: {
-        'api-db': { id: 'api-db', from: 'api', to: 'db', sources: ['s1'], artifacts: [] },
+        'api-db': { id: 'api-db', from: 'api', to: 'db', sources: ['s1'], artifacts: ['a1'] },
         'api-ext': { id: 'api-ext', from: 'api', to: 'ext', sources: [], artifacts: [] },
         'ext-api': { id: 'ext-api', from: 'ext', to: 'api', sources: [], artifacts: [] },
         'core-ext': { id: 'core-ext', from: 'core', to: 'ext', sources: [], artifacts: [] },
@@ -182,13 +184,18 @@ describe('Sidebar category counts', () => {
     expect(compHtml).toMatch(/<summary class="disclosure-summary"><svg[^>]*>.*?<\/svg><span>Sources \(2\)<\/span><\/summary>/)
     expect(compHtml).toContain('<details class="section-disclosure groups-disclosure">')
     expect(compHtml).toMatch(/<summary class="disclosure-summary"><svg[^>]*>.*?<\/svg><span>Groups \(1\)<\/span><\/summary>/)
-    expect(compHtml).toContain('<h3>Artifacts</h3>')
-    expect(compHtml).toContain('<h3>Outgoing connections</h3>')
-    expect(compHtml).toContain('<h3>Incoming connections</h3>')
+    expect(compHtml).toContain('<details class="section-disclosure artifacts-disclosure">')
+    expect(compHtml).toMatch(/<summary class="disclosure-summary"><svg[^>]*>.*?<\/svg><span>Artifacts \(1\)<\/span><\/summary>/)
+    expect(compHtml).toContain('<details class="section-disclosure connections-disclosure">')
+    expect(compHtml).toMatch(/<summary class="disclosure-summary"><svg[^>]*>.*?<\/svg><span>Connections \(3\)<\/span><\/summary>/)
+    expect(compHtml).toContain('<h4>Incoming (1)</h4>')
+    expect(compHtml).toContain('<h4>Outgoing (2)</h4>')
+    expect(compHtml.indexOf('<h4>Incoming (1)</h4>')).toBeLessThan(compHtml.indexOf('<h4>Outgoing (2)</h4>'))
     expect(compHtml).toContain('<h3>Flows</h3>')
-    expect(compHtml.indexOf('<h3>Flows</h3>')).toBeLessThan(compHtml.indexOf('<h3>Outgoing connections</h3>'))
-    expect(compHtml.indexOf('<h3>Incoming connections</h3>')).toBeLessThan(compHtml.indexOf('groups-disclosure'))
-    expect(compHtml.indexOf('groups-disclosure')).toBeLessThan(compHtml.indexOf('sources-disclosure'))
+    expect(compHtml.indexOf('<h3>Flows</h3>')).toBeLessThan(compHtml.indexOf('connections-disclosure'))
+    expect(compHtml.indexOf('connections-disclosure')).toBeLessThan(compHtml.indexOf('groups-disclosure'))
+    expect(compHtml.indexOf('groups-disclosure')).toBeLessThan(compHtml.indexOf('artifacts-disclosure'))
+    expect(compHtml.indexOf('artifacts-disclosure')).toBeLessThan(compHtml.indexOf('sources-disclosure'))
 
     const connHtml = renderToStaticMarkup(
       createElement(Sidebar, {
@@ -203,7 +210,8 @@ describe('Sidebar category counts', () => {
     )
 
     expect(connHtml).toContain('<h3>Flows</h3>')
-    expect(connHtml.indexOf('<h3>Flows</h3>')).toBeLessThan(connHtml.indexOf('sources-disclosure'))
+    expect(connHtml.indexOf('<h3>Flows</h3>')).toBeLessThan(connHtml.indexOf('artifacts-disclosure'))
+    expect(connHtml.indexOf('artifacts-disclosure')).toBeLessThan(connHtml.indexOf('sources-disclosure'))
 
     const contHtml = renderToStaticMarkup(
       createElement(Sidebar, {
@@ -218,7 +226,11 @@ describe('Sidebar category counts', () => {
     )
 
     expect(contHtml).toContain('<h3>Components (2)</h3>')
-    expect(contHtml.indexOf('<h3>Outgoing connections</h3>')).toBeLessThan(contHtml.indexOf('sources-disclosure'))
+    expect(contHtml).toContain('<details class="section-disclosure connections-disclosure">')
+    expect(contHtml).toMatch(/<summary class="disclosure-summary"><svg[^>]*>.*?<\/svg><span>Connections \(1\)<\/span><\/summary>/)
+    expect(contHtml).toContain('<h4>Outgoing (1)</h4>')
+    expect(contHtml.indexOf('connections-disclosure')).toBeLessThan(contHtml.indexOf('artifacts-disclosure'))
+    expect(contHtml.indexOf('artifacts-disclosure')).toBeLessThan(contHtml.indexOf('sources-disclosure'))
   })
 
   it('renders artifact title and type chip inline inside a single summary span like sources', () => {
@@ -265,7 +277,7 @@ describe('Sidebar category counts', () => {
     )
   })
 
-  it('persists collapsible sources and groups section states in localStorage', () => {
+  it('persists collapsible sources, groups, artifacts, and connections section states in localStorage', () => {
     const origStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
     const store = new Map<string, string>()
     const fakeStorage = {
@@ -279,7 +291,9 @@ describe('Sidebar category counts', () => {
       sources: {
         s1: { id: 's1', title: 'Repo', type: 'git', uri: 'https://example.com' },
       },
-      artifacts: {},
+      artifacts: {
+        a1: { id: 'a1', title: 'Spec', type: 'markdown', content: '# Spec' },
+      },
       flows: {},
       perspectives: {
         logical: { id: 'logical', name: 'Logical', default: true, includeUngrouped: true, sources: [], artifacts: [], rootGroupIds: ['core'] },
@@ -295,11 +309,14 @@ describe('Sidebar category counts', () => {
           technology: [],
           aliases: [],
           sources: ['s1'],
-          artifacts: [],
+          artifacts: ['a1'],
           repoUrl: [],
         },
+        db: { id: 'db', name: 'Orders DB', type: 'database', technology: [], aliases: [], sources: [], artifacts: [], repoUrl: [] },
       },
-      connections: {},
+      connections: {
+        'api-db': { id: 'api-db', from: 'api', to: 'db', sources: [], artifacts: [] },
+      },
     }
 
     const renderSidebar = () =>
@@ -320,29 +337,49 @@ describe('Sidebar category counts', () => {
 
       expect(loadOpen(SOURCES_OPEN_KEY)).toBe(false)
       expect(loadOpen(GROUPS_OPEN_KEY)).toBe(false)
+      expect(loadOpen(ARTIFACTS_OPEN_KEY)).toBe(false)
+      expect(loadOpen(CONNECTIONS_OPEN_KEY)).toBe(false)
       const initial = renderSidebar()
       expect(initial).toContain('<details class="section-disclosure sources-disclosure">')
       expect(initial).toContain('<details class="section-disclosure groups-disclosure">')
+      expect(initial).toContain('<details class="section-disclosure artifacts-disclosure">')
+      expect(initial).toContain('<details class="section-disclosure connections-disclosure">')
 
       saveOpen(SOURCES_OPEN_KEY, true)
       saveOpen(GROUPS_OPEN_KEY, true)
+      saveOpen(ARTIFACTS_OPEN_KEY, true)
+      saveOpen(CONNECTIONS_OPEN_KEY, true)
       expect(store.get(SOURCES_OPEN_KEY)).toBe('1')
       expect(store.get(GROUPS_OPEN_KEY)).toBe('1')
+      expect(store.get(ARTIFACTS_OPEN_KEY)).toBe('1')
+      expect(store.get(CONNECTIONS_OPEN_KEY)).toBe('1')
       expect(loadOpen(SOURCES_OPEN_KEY)).toBe(true)
       expect(loadOpen(GROUPS_OPEN_KEY)).toBe(true)
+      expect(loadOpen(ARTIFACTS_OPEN_KEY)).toBe(true)
+      expect(loadOpen(CONNECTIONS_OPEN_KEY)).toBe(true)
       const expanded = renderSidebar()
       expect(expanded).toContain('<details class="section-disclosure sources-disclosure" open="">')
       expect(expanded).toContain('<details class="section-disclosure groups-disclosure" open="">')
+      expect(expanded).toContain('<details class="section-disclosure artifacts-disclosure" open="">')
+      expect(expanded).toContain('<details class="section-disclosure connections-disclosure" open="">')
 
       saveOpen(SOURCES_OPEN_KEY, false)
       saveOpen(GROUPS_OPEN_KEY, false)
+      saveOpen(ARTIFACTS_OPEN_KEY, false)
+      saveOpen(CONNECTIONS_OPEN_KEY, false)
       expect(store.get(SOURCES_OPEN_KEY)).toBe('0')
       expect(store.get(GROUPS_OPEN_KEY)).toBe('0')
+      expect(store.get(ARTIFACTS_OPEN_KEY)).toBe('0')
+      expect(store.get(CONNECTIONS_OPEN_KEY)).toBe('0')
       expect(loadOpen(SOURCES_OPEN_KEY)).toBe(false)
       expect(loadOpen(GROUPS_OPEN_KEY)).toBe(false)
+      expect(loadOpen(ARTIFACTS_OPEN_KEY)).toBe(false)
+      expect(loadOpen(CONNECTIONS_OPEN_KEY)).toBe(false)
       const collapsed = renderSidebar()
       expect(collapsed).toContain('<details class="section-disclosure sources-disclosure">')
       expect(collapsed).toContain('<details class="section-disclosure groups-disclosure">')
+      expect(collapsed).toContain('<details class="section-disclosure artifacts-disclosure">')
+      expect(collapsed).toContain('<details class="section-disclosure connections-disclosure">')
     } finally {
       if (origStorage) Object.defineProperty(globalThis, 'localStorage', origStorage)
       else delete (globalThis as Record<string, unknown>).localStorage

@@ -1,4 +1,6 @@
 import { NodeChangeset } from '@xyflow/react'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { CONTAINER_PADDING, containerTopPadding } from '../layout'
 import {
@@ -21,6 +23,8 @@ import {
   createLayoutCache,
   createLongPressController,
   diagramShortcutAction,
+  DiagramDocInfo,
+  DiagramTopRightControls,
   DRAG_FIT_DEBOUNCE_MS,
   edgeArrowSize,
   edgeHoverDescriptions,
@@ -62,6 +66,8 @@ import {
   requestNativeFullscreen,
   resolveEdgeHoverPoint,
   resolveEdgeHoverState,
+  resolveHoveredExpandedContainerId,
+  resolveHoveredNodeId,
   reuseUnchangedRerunNode,
   SELECTION_FIT_BOUNDARY_PADDING_PX,
   selectionAfterNodeClick,
@@ -927,6 +933,60 @@ describe('getSelectedNodeState and isEdgeDimmedBySelection', () => {
   })
 })
 
+describe('resolveHoveredExpandedContainerId', () => {
+  const nodes = [
+    { id: 'group-expanded', type: 'container', data: { collapsed: false } },
+    { id: 'group-collapsed', type: 'container', data: { collapsed: true } },
+    { id: 'comp-a', type: 'component', data: {} },
+  ]
+
+  it('returns the hovered expanded group ID in normal view', () => {
+    expect(
+      resolveHoveredExpandedContainerId({ hoveredContainerId: 'group-expanded', nodes, inFlowView: false }),
+    ).toBe('group-expanded')
+  })
+
+  it('returns null in flow view even when an expanded group is hovered', () => {
+    expect(
+      resolveHoveredExpandedContainerId({ hoveredContainerId: 'group-expanded', nodes, inFlowView: true }),
+    ).toBeNull()
+  })
+
+  it('returns null for collapsed groups, components, missing IDs, or null', () => {
+    expect(
+      resolveHoveredExpandedContainerId({ hoveredContainerId: 'group-collapsed', nodes, inFlowView: false }),
+    ).toBeNull()
+    expect(
+      resolveHoveredExpandedContainerId({ hoveredContainerId: 'comp-a', nodes, inFlowView: false }),
+    ).toBeNull()
+    expect(
+      resolveHoveredExpandedContainerId({ hoveredContainerId: 'missing', nodes, inFlowView: false }),
+    ).toBeNull()
+    expect(
+      resolveHoveredExpandedContainerId({ hoveredContainerId: null, nodes, inFlowView: false }),
+    ).toBeNull()
+  })
+})
+
+describe('resolveHoveredNodeId', () => {
+  const nodes = [
+    { id: 'group-expanded', type: 'container', data: { collapsed: false } },
+    { id: 'group-collapsed', type: 'container', data: { collapsed: true } },
+    { id: 'comp-a', type: 'component', data: {} },
+  ]
+
+  it('returns the hovered ID for components and collapsed groups', () => {
+    expect(resolveHoveredNodeId({ hoveredNodeId: 'comp-a', nodes })).toBe('comp-a')
+    expect(resolveHoveredNodeId({ hoveredNodeId: 'group-collapsed', nodes })).toBe('group-collapsed')
+  })
+
+  it('returns null for expanded groups, missing IDs, or null so expanding a hovered collapsed group does not elevate its background above edges', () => {
+    expect(resolveHoveredNodeId({ hoveredNodeId: 'group-expanded', nodes })).toBeNull()
+    expect(resolveHoveredNodeId({ hoveredNodeId: 'missing', nodes })).toBeNull()
+    expect(resolveHoveredNodeId({ hoveredNodeId: null, nodes })).toBeNull()
+  })
+})
+
 describe('isEdgeDimmedByContainerHover', () => {
   it('dims connections that do not touch the hovered container', () => {
     expect(isEdgeDimmedByContainerHover({ containerHovered: true, overHoveredContainer: false, edgeSelected: false })).toBe(true)
@@ -1223,6 +1283,17 @@ describe('resolveEdgeHoverState and edgeStrokeColor', () => {
         hoveredEdge: { id: 'e1', showDetails: true },
       }),
     ).toEqual({ hovered: true, hoverDetails: true })
+  })
+
+  it('suppresses the info box when hasDetails is false (e.g. flow step without description)', () => {
+    expect(
+      resolveEdgeHoverState({
+        edgeId: 'e1',
+        dimmed: false,
+        hoveredEdge: { id: 'e1', showDetails: true },
+        hasDetails: false,
+      }),
+    ).toEqual({ hovered: true, hoverDetails: false })
   })
 })
 
@@ -1766,7 +1837,7 @@ describe('constrainViewportToDiagram', () => {
         size,
         SELECTION_FIT_BOUNDARY_PADDING_PX,
       ),
-    ).toEqual({ x: 64, y: 64, zoom: 1 })
+    ).toEqual({ x: 150, y: 150, zoom: 1 })
   })
 
   it('applies the same constraint at the right and bottom edges', () => {
@@ -1777,7 +1848,7 @@ describe('constrainViewportToDiagram', () => {
         size,
         SELECTION_FIT_BOUNDARY_PADDING_PX,
       ),
-    ).toEqual({ x: -1064, y: -464, zoom: 1 })
+    ).toEqual({ x: -1150, y: -550, zoom: 1 })
   })
 })
 
@@ -2278,5 +2349,140 @@ describe('drag container bound fitting', () => {
     ])
   })
 })
+
+describe('DiagramTopRightControls', () => {
+  const sampleFlow = {
+    id: 'checkout',
+    name: 'Checkout',
+    steps: [{ connection: 'c1' }, { connection: 'c2' }, { connection: 'c3' }],
+    sources: [],
+    artifacts: [],
+  }
+
+  it('renders nothing outside flow view when the sidebar button is hidden', () => {
+    const html = renderToStaticMarkup(createElement(DiagramTopRightControls, {}))
+    expect(html).toBe('')
+  })
+
+  it('renders previous and next step buttons to the left of the close flow button in flow view', () => {
+    const html = renderToStaticMarkup(
+      createElement(DiagramTopRightControls, {
+        flow: sampleFlow,
+        stepIndex: 1,
+        onStep: () => {},
+        onCloseFlow: () => {},
+      }),
+    )
+    const prevIdx = html.indexOf('aria-label="Previous step"')
+    const nextIdx = html.indexOf('aria-label="Next step"')
+    const closeIdx = html.indexOf('Close flow')
+    expect(prevIdx).toBeGreaterThan(-1)
+    expect(nextIdx).toBeGreaterThan(prevIdx)
+    expect(closeIdx).toBeGreaterThan(nextIdx)
+  })
+
+  it('disables previous step at the first step and next step at the last step', () => {
+    const firstHtml = renderToStaticMarkup(
+      createElement(DiagramTopRightControls, {
+        flow: sampleFlow,
+        stepIndex: 0,
+        onStep: () => {},
+        onCloseFlow: () => {},
+      }),
+    )
+    expect(firstHtml).toMatch(/aria-label="Previous step"[^>]*disabled=""/)
+    expect(firstHtml).not.toMatch(/aria-label="Next step"[^>]*disabled=""/)
+
+    const lastHtml = renderToStaticMarkup(
+      createElement(DiagramTopRightControls, {
+        flow: sampleFlow,
+        stepIndex: 2,
+        onStep: () => {},
+        onCloseFlow: () => {},
+      }),
+    )
+    expect(lastHtml).not.toMatch(/aria-label="Previous step"[^>]*disabled=""/)
+    expect(lastHtml).toMatch(/aria-label="Next step"[^>]*disabled=""/)
+  })
+
+  it('omits step buttons when the flow has no steps while keeping the close flow button', () => {
+    const html = renderToStaticMarkup(
+      createElement(DiagramTopRightControls, {
+        flow: { ...sampleFlow, steps: [] },
+        stepIndex: 0,
+        onStep: () => {},
+        onCloseFlow: () => {},
+      }),
+    )
+    expect(html).not.toContain('aria-label="Previous step"')
+    expect(html).not.toContain('aria-label="Next step"')
+    expect(html).toContain('Close flow')
+  })
+
+  it('invokes onStep with previous and next step indices when clicked', () => {
+    const onStep = vi.fn()
+    const tree = DiagramTopRightControls({
+      flow: sampleFlow,
+      stepIndex: 1,
+      onStep,
+      onCloseFlow: () => {},
+    }) as { props: { children: Array<{ props?: { children?: Array<{ props?: { onClick?: () => void } }> } }> } }
+    const stepGroup = tree.props.children[0]
+    const [prevButton, nextButton] = stepGroup.props?.children ?? []
+    prevButton?.props?.onClick?.()
+    nextButton?.props?.onClick?.()
+    expect(onStep).toHaveBeenNthCalledWith(1, 0)
+    expect(onStep).toHaveBeenNthCalledWith(2, 2)
+  })
+})
+
+describe('DiagramDocInfo', () => {
+  const sampleDoc = {
+    id: 'payments',
+    name: 'Payments Platform',
+    lastReviewed: '2026-12-01',
+  }
+
+  const sampleFlow = {
+    id: 'checkout',
+    name: 'Checkout Flow',
+    description: 'Customer submits an order and receives confirmation.',
+    steps: [{ connection: 'c1' }],
+    sources: [],
+    artifacts: [],
+  }
+
+  it('displays the document name and last reviewed date in regular view', () => {
+    const html = renderToStaticMarkup(createElement(DiagramDocInfo, { document: sampleDoc }))
+    expect(html).toContain('class="diagram-doc-info"')
+    expect(html).toContain('<div class="diagram-doc-name">Payments Platform</div>')
+    expect(html).toContain('Last reviewed: 2026-12-01')
+  })
+
+  it('replaces document details with the flow name and description in flow view', () => {
+    const html = renderToStaticMarkup(createElement(DiagramDocInfo, { document: sampleDoc, flow: sampleFlow }))
+    expect(html).toContain('<div class="diagram-doc-name">Checkout Flow</div>')
+    expect(html).toContain('<div class="diagram-doc-description">Customer submits an order and receives confirmation.</div>')
+    expect(html).not.toContain('Payments Platform')
+    expect(html).not.toContain('Last reviewed:')
+  })
+
+  it('falls back to flow id when flow name is missing and omits description when absent', () => {
+    const html = renderToStaticMarkup(
+      createElement(DiagramDocInfo, {
+        flow: { id: 'refund', steps: [], sources: [], artifacts: [] },
+      }),
+    )
+    expect(html).toContain('<div class="diagram-doc-name">refund</div>')
+    expect(html).not.toContain('diagram-doc-description')
+  })
+
+  it('renders nothing when neither a flow nor a document is present', () => {
+    const html = renderToStaticMarkup(createElement(DiagramDocInfo, {}))
+    expect(html).toBe('')
+  })
+})
+
+
 
 

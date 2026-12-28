@@ -39,6 +39,8 @@ export interface EdgeHoverDescriptionItem {
 }
 
 export interface FloatingEdgeData extends EdgeLabelSpec, Record<string, unknown> {
+  /** True when rendered in flow view (hides connected-component rows in the hover info pop-up). */
+  inFlowView?: boolean
   /** 1-based step number currently selected in the active flow, when this edge holds multiple steps. */
   activeStep?: number
   hoverDescriptions?: EdgeHoverDescriptionItem[]
@@ -1029,6 +1031,21 @@ export function edgeLabelPlacements(
   return overlapsOriginal ? [copy] : [{ x: lx, y: ly, hoverCopy: false, showInfo: false }, copy]
 }
 
+/** Computes which sections should appear in a connection's hover info pop-up. */
+export function resolveEdgeHoverInfoVisibility(options: {
+  inFlowView?: boolean
+  hasEndpoints: boolean
+  hasDescriptions: boolean
+}): { showEndpoints: boolean; showDescriptions: boolean; showPopup: boolean } {
+  const showEndpoints = !options.inFlowView && options.hasEndpoints
+  const showDescriptions = options.hasDescriptions
+  return {
+    showEndpoints,
+    showDescriptions,
+    showPopup: showEndpoints || showDescriptions,
+  }
+}
+
 export function FloatingEdge({ id, source, target, data, selected, markerEnd }: EdgeProps<Edge<FloatingEdgeData>>) {
   const s = useInternalNode(source)
   const t = useInternalNode(target)
@@ -1044,8 +1061,13 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
   const items = data.stepItems
   const showLabel = hasVisibleEdgeLabel(data)
   const placements = edgeLabelPlacements(sr, tr, sx, sy, tx, ty, data)
-  const srcInfo = data.hoverDetails ? endpointSummary(s) : null
-  const tgtInfo = data.hoverDetails ? endpointSummary(t) : null
+  const srcInfo = data.hoverDetails && !data.inFlowView ? endpointSummary(s) : null
+  const tgtInfo = data.hoverDetails && !data.inFlowView ? endpointSummary(t) : null
+  const hoverInfoVisibility = resolveEdgeHoverInfoVisibility({
+    inFlowView: data.inFlowView,
+    hasEndpoints: !!(srcInfo || tgtInfo),
+    hasDescriptions: !!(data.hoverDescriptions && data.hoverDescriptions.length > 0),
+  })
   const linkClass = data.linkDirection ? `edge-${data.linkDirection}` : undefined
   const dotClass = selected ? 'edge-selected' : linkClass
   const motion = edgeMotionTiming(Math.hypot(tx - sx, ty - sy), source, target, data.hasReverse)
@@ -1109,28 +1131,29 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
                     </div>
                   )
                 })}
-              {showInfo && (srcInfo || tgtInfo) && (
+              {showInfo && hoverInfoVisibility.showPopup && (
                 <div className="edge-hover-info">
-                  {[srcInfo, tgtInfo].map(
-                    (info, idx) =>
-                      info && (
-                        <div key={idx} className="edge-hover-row">
-                          {idx === 1 && <UiIcon name="corner-down-right" size={14} className="edge-hover-arrow" />}
-                          <span
-                            className={`entity-type-icon${info.kind === 'component' ? ` ${typeClass(info.componentType)}` : ''}`}
-                          >
-                            {info.kind === 'container' ? (
-                              <UiIcon name="folder-open" size={13} />
-                            ) : (
-                              <TypeIcon type={info.componentType} size={13} />
-                            )}
-                          </span>
-                          <span className="edge-hover-name">{info.name}</span>
-                          {info.typeLabel && <span className="edge-hover-type">· {info.typeLabel}</span>}
-                        </div>
-                      ),
-                  )}
-                  {data.hoverDescriptions && data.hoverDescriptions.length > 0 && (
+                  {hoverInfoVisibility.showEndpoints &&
+                    [srcInfo, tgtInfo].map(
+                      (info, idx) =>
+                        info && (
+                          <div key={idx} className="edge-hover-row">
+                            {idx === 1 && <UiIcon name="corner-down-right" size={14} className="edge-hover-arrow" />}
+                            <span
+                              className={`entity-type-icon${info.kind === 'component' ? ` ${typeClass(info.componentType)}` : ''}`}
+                            >
+                              {info.kind === 'container' ? (
+                                <UiIcon name="folder-open" size={13} />
+                              ) : (
+                                <TypeIcon type={info.componentType} size={13} />
+                              )}
+                            </span>
+                            <span className="edge-hover-name">{info.name}</span>
+                            {info.typeLabel && <span className="edge-hover-type">· {info.typeLabel}</span>}
+                          </div>
+                        ),
+                    )}
+                  {hoverInfoVisibility.showDescriptions && data.hoverDescriptions && (
                     <div className="edge-hover-description">
                       {data.hoverDescriptions.length === 1 ? (
                         data.hoverDescriptions[0].description

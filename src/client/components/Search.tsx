@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { isEditableTarget } from '../clipboard'
 import type { Architecture } from '../model'
 import { displayName } from '../model'
 import { TypeIcon, UiIcon, typeClass } from '../icons'
+import { computePopoverPosition } from '../toolbarFit'
 
 export interface SearchHit {
   id: string
@@ -168,6 +170,30 @@ export function Search({
 
   const hits = useMemo<SearchHit[]>(() => searchEntities(arch, query), [arch, query])
   const activeIndex = hits.length > 0 ? Math.min(selectedIndex, hits.length - 1) : -1
+  const showResults = open && query.trim().length > 0
+
+  useLayoutEffect(() => {
+    const panel = listRef.current
+    const anchor = inputRef.current
+    if (!showResults || !panel || !anchor) return
+    const fit = () => {
+      const pos = computePopoverPosition(
+        anchor.getBoundingClientRect(),
+        panel.offsetWidth,
+        document.documentElement.clientWidth,
+        { align: 'start' },
+      )
+      panel.style.top = `${pos.top}px`
+      panel.style.left = `${pos.left}px`
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    window.addEventListener('scroll', fit, true)
+    return () => {
+      window.removeEventListener('resize', fit)
+      window.removeEventListener('scroll', fit, true)
+    }
+  }, [showResults])
 
   useEffect(() => {
     if (!open || activeIndex < 0) return
@@ -220,32 +246,34 @@ export function Search({
           }}
         />
       </div>
-      {open && query.trim() && (
-        <ul className="search-results" ref={listRef}>
-          {hits.length === 0 && <li className="muted">No matches</li>}
-          {hits.map((h, i) => (
-            <li key={`${h.kind}:${h.id}`}>
-              <button
-                className={i === activeIndex ? 'active' : undefined}
-                aria-selected={i === activeIndex}
-                onMouseDown={(e) => e.preventDefault()}
-                onMouseEnter={() => setSelectedIndex(i)}
-                onClick={() => pick(h)}
-              >
-                <span className={`kind kind-${h.kind}`}>{KIND_LABEL[h.kind] ?? h.kind}</span>
-                {h.kind === 'component' && (
-                  <span className={`entity-type-icon ${typeClass(h.type)}`}>
-                    <TypeIcon type={h.type} size={14} />
-                  </span>
-                )}
-                <span>{h.label}</span>
-                <span className="search-sep" aria-hidden="true">·</span>
-                <code>{h.id}</code>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {showResults &&
+        createPortal(
+          <ul className="search-results" ref={listRef}>
+            {hits.length === 0 && <li className="muted">No matches</li>}
+            {hits.map((h, i) => (
+              <li key={`${h.kind}:${h.id}`}>
+                <button
+                  className={i === activeIndex ? 'active' : undefined}
+                  aria-selected={i === activeIndex}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setSelectedIndex(i)}
+                  onClick={() => pick(h)}
+                >
+                  <span className={`kind kind-${h.kind}`}>{KIND_LABEL[h.kind] ?? h.kind}</span>
+                  {h.kind === 'component' && (
+                    <span className={`entity-type-icon ${typeClass(h.type)}`}>
+                      <TypeIcon type={h.type} size={14} />
+                    </span>
+                  )}
+                  <span>{h.label}</span>
+                  <span className="search-sep" aria-hidden="true">·</span>
+                  <code>{h.id}</code>
+                </button>
+              </li>
+            ))}
+          </ul>,
+          document.body,
+        )}
     </div>
   )
 }

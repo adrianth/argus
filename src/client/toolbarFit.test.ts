@@ -1,17 +1,39 @@
 import { describe, expect, it } from 'vitest'
-import { computeToolbarFit, popoverOverflowShift, type ToolbarMetrics } from './toolbarFit'
+import { computePopoverPosition, computeToolbarFit, type ToolbarMetrics } from './toolbarFit'
 
-describe('popoverOverflowShift', () => {
-  it('keeps a popover that fits in place', () => {
-    expect(popoverOverflowShift({ left: 100, right: 400 }, 1200)).toBe(0)
+describe('computePopoverPosition', () => {
+  it('left-aligns below the anchor when the popover fits', () => {
+    expect(computePopoverPosition({ left: 100, right: 240, bottom: 41 }, 248, 1200)).toEqual({
+      top: 45,
+      left: 100,
+    })
   })
 
-  it('shifts an overflowing popover left until its right edge clears the margin', () => {
-    expect(popoverOverflowShift({ left: 255, right: 575 }, 390)).toBe(-193)
+  it('right-aligns below the anchor when align is "end"', () => {
+    expect(
+      computePopoverPosition({ left: 1080, right: 1112, bottom: 41 }, 220, 1200, { align: 'end' }),
+    ).toEqual({
+      top: 45,
+      left: 892,
+    })
   })
 
-  it('never pushes the left edge past the margin when the popover is wider than the viewport', () => {
-    expect(popoverOverflowShift({ left: 100, right: 600 }, 390)).toBe(-92)
+  it('clamps an overflowing popover inside the right viewport margin', () => {
+    expect(computePopoverPosition({ left: 255, right: 380, bottom: 41 }, 248, 390)).toEqual({
+      top: 45,
+      left: 134,
+    })
+  })
+
+  it('clamps to the left viewport margin when the anchor is scrolled past the left edge or popover is wider than the viewport', () => {
+    expect(computePopoverPosition({ left: -40, right: 80, bottom: 41 }, 248, 390)).toEqual({
+      top: 45,
+      left: 8,
+    })
+    expect(computePopoverPosition({ left: 100, right: 200, bottom: 41 }, 500, 390)).toEqual({
+      top: 45,
+      left: 8,
+    })
   })
 })
 

@@ -17,7 +17,7 @@ import {
   type Viewport,
 } from '@xyflow/react'
 import { toPng } from 'html-to-image'
-import type { Architecture } from '../model'
+import type { Architecture, DocumentMeta } from '../model'
 import { displayName, type Flow } from '../model'
 import { collapsibleGroupIds, projectGraph, type Graph } from '../graph'
 import {
@@ -874,6 +874,7 @@ interface Props {
   focus: FocusRequest | null
   flow?: Flow
   stepIndex?: number
+  onStep?: (index: number) => void
   onSelect: (s: Selection | null) => void
   onCloseFlow?: () => void
   showSidebarButton?: boolean
@@ -1158,12 +1159,13 @@ export function resolveEdgeHoverState(options: {
   edgeId: string
   dimmed: boolean
   hoveredEdge: { id: string; showDetails: boolean } | null
+  hasDetails?: boolean
 }): { hovered: boolean; hoverDetails: boolean } {
   if (options.dimmed) return { hovered: false, hoverDetails: false }
   const isHovered = options.hoveredEdge?.id === options.edgeId
   return {
     hovered: isHovered,
-    hoverDetails: isHovered && !!options.hoveredEdge?.showDetails,
+    hoverDetails: isHovered && !!options.hoveredEdge?.showDetails && options.hasDetails !== false,
   }
 }
 
@@ -1632,6 +1634,30 @@ export function isEdgeDimmedBySelection(
   return dimUnrelatedEdges && !edgeSelected && !selectedNodeIds.has(edge.source) && !selectedNodeIds.has(edge.target)
 }
 
+/** Resolves the active hovered expanded group ID, returning null in flow view or when the target is not an expanded group. */
+export function resolveHoveredExpandedContainerId(options: {
+  hoveredContainerId: string | null
+  nodes: readonly { id: string; type?: string; data?: { collapsed?: boolean } | object }[]
+  inFlowView: boolean
+}): string | null {
+  if (options.inFlowView || !options.hoveredContainerId) return null
+  const node = options.nodes.find((n) => n.id === options.hoveredContainerId)
+  if (!node || node.type !== 'container' || (node.data && 'collapsed' in node.data && node.data.collapsed)) return null
+  return node.id
+}
+
+/** Resolves the active hovered leaf node (component or collapsed group) ID, returning null when the target is missing or an expanded group. */
+export function resolveHoveredNodeId(options: {
+  hoveredNodeId: string | null
+  nodes: readonly { id: string; type?: string; data?: { collapsed?: boolean } | object }[]
+}): string | null {
+  if (!options.hoveredNodeId) return null
+  const node = options.nodes.find((n) => n.id === options.hoveredNodeId)
+  if (!node) return null
+  if (node.type === 'container' && !(node.data && 'collapsed' in node.data && node.data.collapsed)) return null
+  return node.id
+}
+
 /** Returns true when an edge should be dimmed because an expanded group is hovered and the edge does not touch it or its descendants. */
 export function isEdgeDimmedByContainerHover(options: {
   containerHovered: boolean
@@ -1780,6 +1806,102 @@ export function diagramShortcutAction(
   return null
 }
 
+export function DiagramDocInfo({ document, flow }: { document?: DocumentMeta; flow?: Flow }) {
+  if (flow) {
+    return (
+      <div className="diagram-doc-info">
+        <div className="diagram-doc-name">{flow.name || flow.id}</div>
+        {flow.description && <div className="diagram-doc-description">{flow.description}</div>}
+      </div>
+    )
+  }
+  if (!document) return null
+  return (
+    <div className="diagram-doc-info">
+      <div className="diagram-doc-name">{document.name}</div>
+      {document.lastReviewed && <div>Last reviewed: {document.lastReviewed}</div>}
+    </div>
+  )
+}
+
+export interface DiagramTopRightControlsProps {
+  flow?: Flow
+  stepIndex?: number
+  onStep?: (index: number) => void
+  onCloseFlow?: () => void
+  showSidebarButton?: boolean
+  onReopenSidebar?: () => void
+}
+
+export function DiagramTopRightControls({
+  flow,
+  stepIndex = 0,
+  onStep,
+  onCloseFlow,
+  showSidebarButton = false,
+  onReopenSidebar,
+}: DiagramTopRightControlsProps) {
+  const showFlowSteps = Boolean(flow && flow.steps.length > 0 && onStep)
+  const showCloseFlow = Boolean(flow && onCloseFlow)
+  if (!showFlowSteps && !showCloseFlow && !showSidebarButton) return null
+
+  return (
+    <div
+      className="diagram-top-right"
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      {showFlowSteps && flow && onStep && (
+        <div className="diagram-flow-steps" role="group" aria-label="Flow step navigation">
+          <button
+            type="button"
+            className="diagram-flow-step-btn"
+            aria-label="Previous step"
+            title="Previous step (←)"
+            disabled={stepIndex <= 0}
+            onClick={() => onStep(stepIndex - 1)}
+          >
+            <UiIcon name="chevron-left" size={16} />
+          </button>
+          <button
+            type="button"
+            className="diagram-flow-step-btn"
+            aria-label="Next step"
+            title="Next step (→)"
+            disabled={stepIndex >= flow.steps.length - 1}
+            onClick={() => onStep(stepIndex + 1)}
+          >
+            <UiIcon name="chevron-right" size={16} />
+          </button>
+        </div>
+      )}
+      {showCloseFlow && onCloseFlow && (
+        <button
+          type="button"
+          className="diagram-close-flow icon-btn"
+          onClick={onCloseFlow}
+          title="Close flow (Esc)"
+        >
+          <UiIcon name="x" size={14} />
+          Close flow
+        </button>
+      )}
+      {showSidebarButton && (
+        <button
+          type="button"
+          className="diagram-reopen-sidebar"
+          onClick={onReopenSidebar}
+          title="Show sidebar (S)"
+          aria-label="Show sidebar"
+        >
+          <UiIcon name="panel-right-open" size={16} />
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function Diagram({
   arch,
   extensionSnapshot,
@@ -1794,6 +1916,7 @@ export function Diagram({
   focus,
   flow,
   stepIndex,
+  onStep,
   onSelect,
   onCloseFlow,
   showSidebarButton = false,
@@ -2449,6 +2572,7 @@ export function Diagram({
           zIndex: EDGE_Z,
           markerEnd: { type: MarkerType.ArrowClosed, width: ARROW_SIZE, height: ARROW_SIZE, color: 'var(--edge)' },
           data: {
+            inFlowView: !!flow,
             label: flow ? flowLabel : e.label,
             hoverDescriptions,
             step: steps.length === 1 ? String(steps[0].n) : undefined,
@@ -2915,12 +3039,31 @@ export function Diagram({
     [handleEdgeHover],
   )
 
-  const hoveredExpandedContainerId = useMemo(() => {
-    if (!hoveredContainerId) return null
-    const node = nodes.find((n) => n.id === hoveredContainerId)
-    if (!node || node.type !== 'container' || (node.data as ContainerData).collapsed) return null
-    return node.id
-  }, [nodes, hoveredContainerId])
+  const hoveredExpandedContainerId = useMemo(
+    () =>
+      resolveHoveredExpandedContainerId({
+        hoveredContainerId,
+        nodes,
+        inFlowView: !!flow,
+      }),
+    [nodes, hoveredContainerId, flow],
+  )
+  const resolvedHoveredNodeId = useMemo(
+    () =>
+      resolveHoveredNodeId({
+        hoveredNodeId,
+        nodes,
+      }),
+    [nodes, hoveredNodeId],
+  )
+
+  useEffect(() => {
+    if (hoveredContainerId && !hoveredExpandedContainerId) setActiveHoveredContainer(null)
+  }, [hoveredContainerId, hoveredExpandedContainerId, setActiveHoveredContainer])
+
+  useEffect(() => {
+    if (hoveredNodeId && !resolvedHoveredNodeId) setHoveredNode(null)
+  }, [hoveredNodeId, resolvedHoveredNodeId])
 
   // Selected components, and components inside a selected or hovered container, are drawn above connection labels.
   // Nodes connected to a selected node or connection sit above active containers and unrelated connections so endpoints are never covered.
@@ -2944,7 +3087,7 @@ export function Diagram({
     return nodes.map((n) => {
       const selected = selectedIds.has(nodeEntityId(n))
       const holdsSelection = containersHoldingSelection.has(n.id)
-      const hovered = hoveredNodeId === n.id || hoveredExpandedContainerId === n.id
+      const hovered = resolvedHoveredNodeId === n.id || hoveredExpandedContainerId === n.id
       const zIndex = computeNodeZIndex(n, {
         selected: selected || holdsSelection,
         inActiveContainer: inActiveContainer(n.id),
@@ -2973,7 +3116,7 @@ export function Diagram({
             : n.data
       return !!n.selected === selected && n.zIndex === zIndex && data === n.data ? n : { ...n, selected, zIndex, data }
     })
-  }, [nodes, selectedIds, containersHoldingSelection, activeContainers, connectedNodeIds, hoveredNode, hoveredNodeId, hoveredExpandedContainerId, showLifecycleBadges, showConfidenceBadges])
+  }, [nodes, selectedIds, containersHoldingSelection, activeContainers, connectedNodeIds, hoveredNode, resolvedHoveredNodeId, hoveredExpandedContainerId, showLifecycleBadges, showConfidenceBadges])
   // Compute label path offsets independent of selection/hover/dimming so labels stay stable during interaction.
   const edgeLabelOffsets = useMemo(() => {
     const byId = new Map(nodes.map((n) => [n.id, n]))
@@ -3044,10 +3187,12 @@ export function Diagram({
       })
       const dimmed = outsideHovered || isEdgeDimmedBySelection(e, selectedNodeIds, dimUnrelatedEdges, selected)
       const labelT = edgeLabelOffsets.get(e.id)
+      const hasDetails = !flow || (e.data?.hoverDescriptions?.length ?? 0) > 0
       const { hovered, hoverDetails } = resolveEdgeHoverState({
         edgeId: e.id,
         dimmed,
         hoveredEdge,
+        hasDetails,
       })
       const sNode = hoverDetails && hoveredEdge?.origin === 'line' ? getInternalNode(e.source) : undefined
       const tNode = hoverDetails && hoveredEdge?.origin === 'line' ? getInternalNode(e.target) : undefined
@@ -3364,14 +3509,14 @@ export function Diagram({
     [setNodes, onRecordCommand],
   )
 
-  const hideEdgeHoverCursor = useMemo(
-    () =>
-      shouldHideEdgeHoverCursor({
-        hoveredEdge,
-        hasRelocatedLabel: !!hoveredEdge && renderEdges.some((e) => e.id === hoveredEdge.id && !!e.data?.hoverPoint),
-      }),
-    [hoveredEdge, renderEdges],
-  )
+  const hideEdgeHoverCursor = useMemo(() => {
+    const activeEdge = hoveredEdge ? renderEdges.find((e) => e.id === hoveredEdge.id) : undefined
+    if (!activeEdge?.data?.hoverDetails) return false
+    return shouldHideEdgeHoverCursor({
+      hoveredEdge,
+      hasRelocatedLabel: !!activeEdge.data.hoverPoint,
+    })
+  }, [hoveredEdge, renderEdges])
 
   return (
     <div
@@ -3384,7 +3529,7 @@ export function Diagram({
             curr && !curr.showDetails && !curr.suppressDetails ? { ...curr, showDetails: true } : curr,
           )
         }
-        const hasContainerHover = hoveredContainerIdRef.current !== null
+        const hasContainerHover = !flow && hoveredContainerIdRef.current !== null
         if (!hoveredEdge && !hasContainerHover) return
         const clientPoint = { x: ev.clientX, y: ev.clientY }
         if (hasContainerHover) {
@@ -3439,7 +3584,7 @@ export function Diagram({
         onNodeMouseEnter={(ev, n) => {
           if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
           if (n.type === 'container' && !(n.data as ContainerData).collapsed) {
-            setActiveHoveredContainer(n.id)
+            if (!flow) setActiveHoveredContainer(n.id)
           } else {
             setHoveredNode((curr) => enterNodeHover(curr, n.id, ev.shiftKey, isNodeBadgeTarget(ev.target)))
           }
@@ -3453,13 +3598,14 @@ export function Diagram({
         onNodeMouseLeave={(ev, n) => {
           if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
           if (n.type === 'container' && !(n.data as ContainerData).collapsed) {
-            const point = screenToFlowPosition({ x: ev.clientX, y: ev.clientY })
-            if (!isPointInContainer(n.id, point) && hoveredContainerIdRef.current === n.id) {
-              setActiveHoveredContainer(findEnclosingExpandedContainer(n.id, point))
+            if (!flow) {
+              const point = screenToFlowPosition({ x: ev.clientX, y: ev.clientY })
+              if (!isPointInContainer(n.id, point) && hoveredContainerIdRef.current === n.id) {
+                setActiveHoveredContainer(findEnclosingExpandedContainer(n.id, point))
+              }
             }
-          } else {
-            setHoveredNode((curr) => (curr?.id === n.id ? null : curr))
           }
+          setHoveredNode((curr) => (curr?.id === n.id ? null : curr))
         }}
         onEdgeMouseEnter={(ev, e) => {
           if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
@@ -3558,43 +3704,15 @@ export function Diagram({
         proOptions={{ hideAttribution: true }}
       >
         {showGrid && <Background gap={GRID_SIZE} />}
-        {arch.document && (
-          <div className="diagram-doc-info">
-            <div className="diagram-doc-name">{arch.document.name}</div>
-            {arch.document.lastReviewed && <div>Last reviewed: {arch.document.lastReviewed}</div>}
-          </div>
-        )}
-        {((flow && onCloseFlow) || showSidebarButton) && (
-          <div
-            className="diagram-top-right"
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            {flow && onCloseFlow && (
-              <button
-                type="button"
-                className="diagram-close-flow icon-btn"
-                onClick={onCloseFlow}
-                title="Close flow (Esc)"
-              >
-                <UiIcon name="x" size={14} />
-                Close flow
-              </button>
-            )}
-            {showSidebarButton && (
-              <button
-                type="button"
-                className="diagram-reopen-sidebar"
-                onClick={onReopenSidebar}
-                title="Show sidebar (S)"
-                aria-label="Show sidebar"
-              >
-                <UiIcon name="panel-right-open" size={16} />
-              </button>
-            )}
-          </div>
-        )}
+        <DiagramDocInfo document={arch.document} flow={flow} />
+        <DiagramTopRightControls
+          flow={flow}
+          stepIndex={stepIndex}
+          onStep={onStep}
+          onCloseFlow={onCloseFlow}
+          showSidebarButton={showSidebarButton}
+          onReopenSidebar={onReopenSidebar}
+        />
         {showControls && (
           <Controls showInteractive={false} showFitView={false} showZoom={false}>
             <ControlButton

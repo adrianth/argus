@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ReactFlowProvider } from '@xyflow/react'
 import { parseArchitecture, type ParseResult } from './parse'
 import { defaultPerspectiveId, displayName, type Architecture, type Diagnostic, type Flow } from './model'
@@ -30,6 +31,7 @@ import {
   createHistory,
   historyShortcutAction,
   invalidateScope,
+  nextFlowStepIndex,
   pushCommand,
   redoHistory,
   selectionHistoryDelta,
@@ -73,10 +75,10 @@ import { Search } from './components/Search'
 import { isThemeToggleShortcut, ThemeContext, useThemeMode, type ThemeMode } from './theme'
 import { UiIcon } from './icons'
 import {
+  computePopoverPosition,
   computeToolbarFit,
   getToolbarAvailableWidth,
   measureToolbarMetrics,
-  popoverOverflowShift,
   type ToolbarFit,
   type ToolbarMetrics,
 } from './toolbarFit'
@@ -191,7 +193,9 @@ export default function App() {
   const fileInput = useRef<HTMLInputElement>(null)
   const pasteSink = useRef<HTMLDivElement>(null)
   const downloadMenuRef = useRef<HTMLDivElement>(null)
+  const downloadPanelRef = useRef<HTMLDivElement>(null)
   const layoutMenuRef = useRef<HTMLDivElement>(null)
+  const layoutTriggerRef = useRef<HTMLButtonElement>(null)
   const layoutPanelRef = useRef<HTMLDivElement>(null)
   const manualLoadRef = useRef(false)
   const commandHistoryRef = useRef<CommandHistory>(createHistory())
@@ -471,6 +475,7 @@ export default function App() {
           if (st) {
             setStepIndex(index)
             select({ type: 'entity', id: st.connection })
+            setMultiSelection(EMPTY_SET)
             setFocus((f) => ({ ids: [source, target], nonce: (f?.nonce ?? 0) + 1, onlyIfHidden: true }))
             return
           }
@@ -487,8 +492,7 @@ export default function App() {
     [select, activeFlow, viewArch, effectivePerspectiveId],
   )
 
-  // Selects an entity from anywhere in the UI, revealing it if it is hidden in a collapsed group.
-  // Replaces the multi-selection, except while stepping through a flow.
+  // Selects an entity from anywhere in the UI, revealing it if it is hidden in a collapsed group, and clears multi-selection.
   const navigate = useCallback(
     (
       id: string,
@@ -496,8 +500,7 @@ export default function App() {
         record = true,
         onlyIfHidden = false,
         zoomToReadable = false,
-        keepMultiSelection = false,
-      }: { record?: boolean; onlyIfHidden?: boolean; zoomToReadable?: boolean; keepMultiSelection?: boolean } = {},
+      }: { record?: boolean; onlyIfHidden?: boolean; zoomToReadable?: boolean } = {},
     ) => {
       if (!arch) return
       const plan = resolveNavigationTarget(arch, id, {
@@ -523,7 +526,7 @@ export default function App() {
       }
       if (record) select({ type: 'entity', id })
       else setSelection({ type: 'entity', id })
-      if (!keepMultiSelection) setMultiSelection(EMPTY_SET)
+      setMultiSelection(EMPTY_SET)
       setFocus((f) => ({ ids: plan.ids, nonce: (f?.nonce ?? 0) + 1, onlyIfHidden, zoomToReadable }))
     },
     [arch, viewArch, activeFlow, collapsed, effectivePerspectiveId, select],
@@ -546,7 +549,7 @@ export default function App() {
       const st = f?.steps[index]
       if (!st) return
       setStepIndex(index)
-      navigate(st.connection, { onlyIfHidden: true, keepMultiSelection: true })
+      navigate(st.connection, { onlyIfHidden: true })
     },
     [activeFlow, navigate],
   )
@@ -637,7 +640,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [activeFlow, viewSelection, sidebarHidden, sidebarDragHidden])
 
-  // Left/Right arrow keys navigate selection history when not inside an editable field or select.
+  // Left/Right arrow keys step through the active flow in flow view, or navigate selection history otherwise.
   useEffect(() => {
     if (!arch) return
     const onKeyDown = (e: KeyboardEvent) => {
@@ -646,11 +649,18 @@ export default function App() {
       if (!delta) return
       const target = e.target as HTMLElement | null
       if (isEditableTarget(target) || target?.tagName === 'SELECT') return
+      if (activeFlow) {
+        const next = nextFlowStepIndex(stepIndex, activeFlow.steps.length, delta)
+        if (next === null) return
+        e.preventDefault()
+        goToStep(next)
+        return
+      }
       if (step(delta)) e.preventDefault()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [arch, step])
+  }, [arch, activeFlow, stepIndex, goToStep, step])
 
   // Plain `t` toggles between light and dark theme when not inside an editable field or select.
   useEffect(() => {
@@ -967,7 +977,12 @@ export default function App() {
   useEffect(() => {
     if (!isDownloadOpen) return
     const onPointerDown = (e: PointerEvent) => {
-      if (downloadMenuRef.current && !downloadMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (
+        downloadMenuRef.current &&
+        !downloadMenuRef.current.contains(target) &&
+        !downloadPanelRef.current?.contains(target)
+      ) {
         setDownloadOpen(false)
       }
     }
@@ -985,7 +1000,12 @@ export default function App() {
   useEffect(() => {
     if (!isLayoutOpen) return
     const onPointerDown = (e: PointerEvent) => {
-      if (layoutMenuRef.current && !layoutMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (
+        layoutMenuRef.current &&
+        !layoutMenuRef.current.contains(target) &&
+        !layoutPanelRef.current?.contains(target)
+      ) {
         setLayoutOpen(false)
       }
     }
@@ -1002,16 +1022,49 @@ export default function App() {
 
   useLayoutEffect(() => {
     const panel = layoutPanelRef.current
-    if (!isLayoutOpen || !panel) return
+    const trigger = layoutTriggerRef.current ?? layoutMenuRef.current
+    if (!isLayoutOpen || !panel || !trigger) return
     const fit = () => {
-      panel.style.translate = ''
-      const shift = popoverOverflowShift(panel.getBoundingClientRect(), document.documentElement.clientWidth)
-      if (shift) panel.style.translate = `${shift}px 0`
+      const pos = computePopoverPosition(
+        trigger.getBoundingClientRect(),
+        panel.offsetWidth,
+        document.documentElement.clientWidth,
+        { align: 'start' },
+      )
+      panel.style.top = `${pos.top}px`
+      panel.style.left = `${pos.left}px`
     }
     fit()
     window.addEventListener('resize', fit)
-    return () => window.removeEventListener('resize', fit)
+    window.addEventListener('scroll', fit, true)
+    return () => {
+      window.removeEventListener('resize', fit)
+      window.removeEventListener('scroll', fit, true)
+    }
   }, [isLayoutOpen, layout])
+
+  useLayoutEffect(() => {
+    const panel = downloadPanelRef.current
+    const trigger = downloadMenuRef.current
+    if (!isDownloadOpen || !panel || !trigger) return
+    const fit = () => {
+      const pos = computePopoverPosition(
+        trigger.getBoundingClientRect(),
+        panel.offsetWidth,
+        document.documentElement.clientWidth,
+        { align: 'end' },
+      )
+      panel.style.top = `${pos.top}px`
+      panel.style.left = `${pos.left}px`
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    window.addEventListener('scroll', fit, true)
+    return () => {
+      window.removeEventListener('resize', fit)
+      window.removeEventListener('scroll', fit, true)
+    }
+  }, [isDownloadOpen])
 
   const title = arch?.document?.name ?? loaded?.fileName ?? 'Argus'
 
@@ -1214,6 +1267,7 @@ export default function App() {
                     <div className="control toolbar-menu" ref={layoutMenuRef} title="Layout (R to re-run)">
                       <span className="control-label">Layout</span>
                       <button
+                        ref={layoutTriggerRef}
                         type="button"
                         className="layout-trigger"
                         aria-label={`Layout: ${layoutLabel}`}
@@ -1223,51 +1277,53 @@ export default function App() {
                       >
                         <span className="layout-trigger-label">{layoutLabel}</span>
                       </button>
-                      {isLayoutOpen && (
-                        <div
-                          ref={layoutPanelRef}
-                          className="toolbar-menu-panel layout-popover"
-                          role="dialog"
-                          aria-label="Layout options"
-                        >
-                          <div className="layout-popover-section">
-                            <span className="layout-popover-heading" title={OUTER_LAYOUT_HINT}>Outer</span>
-                            <div className="layout-popover-grid" role="radiogroup" aria-label="Outer layout">
-                              {OUTER_LAYOUTS.map((opt) => (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  role="radio"
-                                  title={opt.description}
-                                  aria-checked={outerLayout === opt.id}
-                                  className={`layout-option${outerLayout === opt.id ? ' active' : ''}`}
-                                  onClick={() => changeLayout(layoutForOuterInner(opt.id, innerLayout))}
-                                >
-                                  {opt.label}
-                                </button>
-                              ))}
+                      {isLayoutOpen &&
+                        createPortal(
+                          <div
+                            ref={layoutPanelRef}
+                            className="toolbar-menu-panel layout-popover"
+                            role="dialog"
+                            aria-label="Layout options"
+                          >
+                            <div className="layout-popover-section">
+                              <span className="layout-popover-heading" title={OUTER_LAYOUT_HINT}>Outer</span>
+                              <div className="layout-popover-grid" role="radiogroup" aria-label="Outer layout">
+                                {OUTER_LAYOUTS.map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    role="radio"
+                                    title={opt.description}
+                                    aria-checked={outerLayout === opt.id}
+                                    className={`layout-option${outerLayout === opt.id ? ' active' : ''}`}
+                                    onClick={() => changeLayout(layoutForOuterInner(opt.id, innerLayout))}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
                             </div>
-                          </div>
-                          <div className="layout-popover-section">
-                            <span className="layout-popover-heading" title={INNER_LAYOUT_HINT}>Inner</span>
-                            <div className="layout-popover-grid" role="radiogroup" aria-label="Inner layout">
-                              {activeOuterOption.inners.map((opt) => (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  role="radio"
-                                  title={opt.description}
-                                  aria-checked={innerLayout === opt.id}
-                                  className={`layout-option${innerLayout === opt.id ? ' active' : ''}`}
-                                  onClick={() => changeLayout(opt.layout)}
-                                >
-                                  {opt.label}
-                                </button>
-                              ))}
+                            <div className="layout-popover-section">
+                              <span className="layout-popover-heading" title={INNER_LAYOUT_HINT}>Inner</span>
+                              <div className="layout-popover-grid" role="radiogroup" aria-label="Inner layout">
+                                {activeOuterOption.inners.map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    role="radio"
+                                    title={opt.description}
+                                    aria-checked={innerLayout === opt.id}
+                                    className={`layout-option${innerLayout === opt.id ? ' active' : ''}`}
+                                    onClick={() => changeLayout(opt.layout)}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
                             </div>
-                          </div>
-                        </div>
-                      )}
+                          </div>,
+                          document.body,
+                        )}
                     </div>
                   )
                 })()}
@@ -1291,7 +1347,14 @@ export default function App() {
                 {flows.length > 0 && toolbarVisibility.flow && (
                   <label className="control control-shrinkable" title="Flow">
                     <span className="control-label">Flow</span>
-                    <select aria-label="Flow" value={activeFlow ? flowId : ''} onChange={(e) => chooseFlow(e.target.value)}>
+                    <select
+                      aria-label="Flow"
+                      value={activeFlow ? flowId : ''}
+                      onChange={(e) => {
+                        chooseFlow(e.target.value)
+                        e.currentTarget.blur()
+                      }}
+                    >
                       <option value="">All components</option>
                       {flows.map((f) => (
                         <option key={f.id} value={f.id}>
@@ -1359,40 +1422,47 @@ export default function App() {
                 >
                   <UiIcon name="download" />
                 </button>
-                {isDownloadOpen && (
-                  <div className="toolbar-menu-panel" role="menu" aria-label="Download options">
-                    <button
-                      className="toolbar-menu-item"
-                      role="menuitem"
-                      disabled={!arch || !canExport}
-                      title={
-                        canExport
-                          ? 'Download a standalone interactive HTML file'
-                          : 'Available in the production build (npm run build)'
-                      }
-                      onClick={() => {
-                        setDownloadOpen(false)
-                        exportHtml()
-                      }}
+                {isDownloadOpen &&
+                  createPortal(
+                    <div
+                      ref={downloadPanelRef}
+                      className="toolbar-menu-panel"
+                      role="menu"
+                      aria-label="Download options"
                     >
-                      <span className="toolbar-menu-title">Standalone HTML</span>
-                      <span className="toolbar-menu-desc">
-                        {canExport ? 'Interactive single-file viewer' : 'Available in production build'}
-                      </span>
-                    </button>
-                    <button
-                      className="toolbar-menu-item"
-                      role="menuitem"
-                      onClick={() => {
-                        setDownloadOpen(false)
-                        downloadYaml()
-                      }}
-                    >
-                      <span className="toolbar-menu-title">Argus YAML</span>
-                      <span className="toolbar-menu-desc">Source architecture definition</span>
-                    </button>
-                  </div>
-                )}
+                      <button
+                        className="toolbar-menu-item"
+                        role="menuitem"
+                        disabled={!arch || !canExport}
+                        title={
+                          canExport
+                            ? 'Download a standalone interactive HTML file'
+                            : 'Available in the production build (npm run build)'
+                        }
+                        onClick={() => {
+                          setDownloadOpen(false)
+                          exportHtml()
+                        }}
+                      >
+                        <span className="toolbar-menu-title">Standalone HTML</span>
+                        <span className="toolbar-menu-desc">
+                          {canExport ? 'Interactive single-file viewer' : 'Available in production build'}
+                        </span>
+                      </button>
+                      <button
+                        className="toolbar-menu-item"
+                        role="menuitem"
+                        onClick={() => {
+                          setDownloadOpen(false)
+                          downloadYaml()
+                        }}
+                      >
+                        <span className="toolbar-menu-title">Argus YAML</span>
+                        <span className="toolbar-menu-desc">Source architecture definition</span>
+                      </button>
+                    </div>,
+                    document.body,
+                  )}
               </div>
             )}
             {toolbarVisibility.theme && (
@@ -1439,6 +1509,7 @@ export default function App() {
                   focus={focus}
                   flow={activeFlow}
                   stepIndex={stepIndex}
+                  onStep={goToStep}
                   onSelect={select}
                   onCloseFlow={() => chooseFlow('')}
                   showSidebarButton={sidebarHidden || sidebarDragHidden}

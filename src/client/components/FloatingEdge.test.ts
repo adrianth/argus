@@ -22,6 +22,7 @@ import {
   isPointInEdgeLabelBox,
   nearestEdgePathPoint,
   rectFace,
+  resolveEdgeHoverInfoVisibility,
   type ConnectorStyle,
   type FloatingEdgeData,
   type Rect,
@@ -854,6 +855,28 @@ describe('fitTextBatch', () => {
     expect(singleLine.style.width).toBe('')
     expect(disconnected.style.width).toBe('')
     expect(wrappedD.style.width).toBe('134px') // ceil(132.2 / 1) + 1
+  })
+})
+
+describe('resolveEdgeHoverInfoVisibility', () => {
+  it('shows connected components and descriptions in regular view', () => {
+    expect(
+      resolveEdgeHoverInfoVisibility({ inFlowView: false, hasEndpoints: true, hasDescriptions: true }),
+    ).toEqual({ showEndpoints: true, showDescriptions: true, showPopup: true })
+
+    expect(
+      resolveEdgeHoverInfoVisibility({ inFlowView: false, hasEndpoints: true, hasDescriptions: false }),
+    ).toEqual({ showEndpoints: true, showDescriptions: false, showPopup: true })
+  })
+
+  it('shows only step descriptions in flow view and hides the pop-up when there is no description', () => {
+    expect(
+      resolveEdgeHoverInfoVisibility({ inFlowView: true, hasEndpoints: true, hasDescriptions: true }),
+    ).toEqual({ showEndpoints: false, showDescriptions: true, showPopup: true })
+
+    expect(
+      resolveEdgeHoverInfoVisibility({ inFlowView: true, hasEndpoints: true, hasDescriptions: false }),
+    ).toEqual({ showEndpoints: false, showDescriptions: false, showPopup: false })
   })
 })
 

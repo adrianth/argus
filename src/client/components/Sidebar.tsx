@@ -41,6 +41,8 @@ export const SIDEBAR_HIDE_THRESHOLD = 180
 const FLOW_HEIGHT_KEY = 'argus.flowPanelHeight'
 export const SOURCES_OPEN_KEY = 'argus.sourcesOpen'
 export const GROUPS_OPEN_KEY = 'argus.groupsOpen'
+export const ARTIFACTS_OPEN_KEY = 'argus.artifactsOpen'
+export const CONNECTIONS_OPEN_KEY = 'argus.connectionsOpen'
 const MIN_FLOW_HEIGHT = 80
 const MIN_DETAILS_HEIGHT = 120
 
@@ -356,30 +358,35 @@ const KIND_LABEL: Record<string, string> = {
   const artifactsSection = (e: Described) =>
     e.artifacts.length > 0 && (
       <section>
-        <h3>Artifacts</h3>
-        {e.artifacts.map((id) => {
-          const a = arch.artifacts[id]
-          return (
-            <Disclosure
-              key={id}
-              className="artifact"
-              summary={
-                <>
-                  {displayName(a)} {a.type && <span className="chip">{a.type}</span>}
-                </>
-              }
-            >
-              <ArtifactViewer artifact={a} />
-            </Disclosure>
-          )
-        })}
+        <Disclosure
+          className="section-disclosure artifacts-disclosure"
+          storageKey={ARTIFACTS_OPEN_KEY}
+          summary={`Artifacts (${e.artifacts.length})`}
+        >
+          {e.artifacts.map((id) => {
+            const a = arch.artifacts[id]
+            return (
+              <Disclosure
+                key={id}
+                className="artifact"
+                summary={
+                  <>
+                    {displayName(a)} {a.type && <span className="chip">{a.type}</span>}
+                  </>
+                }
+              >
+                <ArtifactViewer artifact={a} />
+              </Disclosure>
+            )
+          })}
+        </Disclosure>
       </section>
     )
 
   const references = (e: Described) => (
     <>
-      {sourcesSection(e)}
       {artifactsSection(e)}
+      {sourcesSection(e)}
     </>
   )
 
@@ -394,22 +401,29 @@ const KIND_LABEL: Record<string, string> = {
   const connectionLists = (
     outgoing: { id: string; to?: string }[],
     incoming: { id: string; from?: string }[],
-  ) => (
-    <>
-      {outgoing.length > 0 && (
-        <section>
-          <h3>Outgoing connections</h3>
-          {outgoing.map((x) => connectionRow(x.id, x.to))}
-        </section>
-      )}
-      {incoming.length > 0 && (
-        <section>
-          <h3>Incoming connections</h3>
-          {incoming.map((x) => connectionRow(x.id, x.from, true))}
-        </section>
-      )}
-    </>
-  )
+  ) =>
+    incoming.length + outgoing.length > 0 && (
+      <section>
+        <Disclosure
+          className="section-disclosure connections-disclosure"
+          storageKey={CONNECTIONS_OPEN_KEY}
+          summary={`Connections (${incoming.length + outgoing.length})`}
+        >
+          {incoming.length > 0 && (
+            <div className="connections-subsection">
+              <h4>Incoming ({incoming.length})</h4>
+              {incoming.map((x) => connectionRow(x.id, x.from, true))}
+            </div>
+          )}
+          {outgoing.length > 0 && (
+            <div className="connections-subsection">
+              <h4>Outgoing ({outgoing.length})</h4>
+              {outgoing.map((x) => connectionRow(x.id, x.to))}
+            </div>
+          )}
+        </Disclosure>
+      </section>
+    )
 
   const flowsOfComponent = (componentId: string) =>
     Object.values(arch.flows).filter((f) =>
@@ -490,10 +504,10 @@ const KIND_LABEL: Record<string, string> = {
         </div>
         {flow.steps.length > 0 && onStep && (
           <div className="nav-buttons">
-            <button className="nav-btn" aria-label="Previous step" title="Previous step" disabled={stepIndex <= 0} onClick={() => onStep(stepIndex - 1)}>
+            <button className="nav-btn" aria-label="Previous step" title="Previous step (←)" disabled={stepIndex <= 0} onClick={() => onStep(stepIndex - 1)}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
             </button>
-            <button className="nav-btn" aria-label="Next step" title="Next step" disabled={stepIndex >= flow.steps.length - 1} onClick={() => onStep(stepIndex + 1)}>
+            <button className="nav-btn" aria-label="Next step" title="Next step (→)" disabled={stepIndex >= flow.steps.length - 1} onClick={() => onStep(stepIndex + 1)}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 5l7 7-7 7" /></svg>
             </button>
           </div>
@@ -589,7 +603,6 @@ const KIND_LABEL: Record<string, string> = {
           </Field>
         )}
         {flowSection(flowsOfComponent(c.id))}
-        {artifactsSection(c)}
         {metadata(c)}
         <MoreDetails id={c.id}>
           {connectionLists(outgoing, incoming)}
@@ -611,7 +624,7 @@ const KIND_LABEL: Record<string, string> = {
               </Disclosure>
             </section>
           )}
-          {sourcesSection(c)}
+          {references(c)}
         </MoreDetails>
       </>
     )
@@ -637,7 +650,6 @@ const KIND_LABEL: Record<string, string> = {
         {g.confidence && <Field label="Confidence">{g.confidence}</Field>}
         {g.lifecycle && <Field label="Lifecycle">{g.lifecycle}</Field>}
         {g.owner && <Field label="Owner">{g.owner}</Field>}
-        {artifactsSection(g)}
         {metadata(g)}
         <MoreDetails id={g.id}>
           {childGroups.length > 0 && (
@@ -652,7 +664,7 @@ const KIND_LABEL: Record<string, string> = {
             {members.map((m) => link(m.id))}
           </section>
           {connectionLists(outgoing, incoming)}
-          {sourcesSection(g)}
+          {references(g)}
         </MoreDetails>
       </>
     )
@@ -852,10 +864,10 @@ const KIND_LABEL: Record<string, string> = {
               {subtitle && <div className="muted">{subtitle}</div>}
             </div>
             <div className="nav-buttons">
-              <button className="nav-btn" aria-label="Back" title="Back (←)" disabled={!canBack} onClick={onBack}>
+              <button className="nav-btn" aria-label="Back" title={flow ? 'Back' : 'Back (←)'} disabled={!canBack} onClick={onBack}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
               </button>
-              <button className="nav-btn" aria-label="Forward" title="Forward (→)" disabled={!canForward} onClick={onForward}>
+              <button className="nav-btn" aria-label="Forward" title={flow ? 'Forward' : 'Forward (→)'} disabled={!canForward} onClick={onForward}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 5l7 7-7 7" /></svg>
               </button>
             </div>

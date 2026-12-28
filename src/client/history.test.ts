@@ -9,6 +9,7 @@ import {
   createHistory,
   diffNodeGeometry,
   historyShortcutAction,
+  nextFlowStepIndex,
   selectionHistoryDelta,
   invalidateScope,
   pushCommand,
@@ -170,5 +171,26 @@ describe('selectionHistoryDelta', () => {
     expect(selectionHistoryDelta({ key: 'ArrowLeft', metaKey: false, ctrlKey: false, shiftKey: true, altKey: false })).toBeNull()
     expect(selectionHistoryDelta({ key: 'ArrowRight', metaKey: false, ctrlKey: false, shiftKey: false, altKey: true })).toBeNull()
     expect(selectionHistoryDelta({ key: 'ArrowUp', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBeNull()
+  })
+})
+
+describe('nextFlowStepIndex', () => {
+  it('advances and retreats through flow steps', () => {
+    expect(nextFlowStepIndex(0, 3, 1)).toBe(1)
+    expect(nextFlowStepIndex(1, 3, 1)).toBe(2)
+    expect(nextFlowStepIndex(2, 3, -1)).toBe(1)
+    expect(nextFlowStepIndex(1, 3, -1)).toBe(0)
+  })
+
+  it('returns null past the first or last step', () => {
+    expect(nextFlowStepIndex(2, 3, 1)).toBeNull()
+    expect(nextFlowStepIndex(0, 3, -1)).toBeNull()
+  })
+
+  it('handles single-step and empty flows', () => {
+    expect(nextFlowStepIndex(0, 1, 1)).toBeNull()
+    expect(nextFlowStepIndex(0, 1, -1)).toBeNull()
+    expect(nextFlowStepIndex(0, 0, 1)).toBeNull()
+    expect(nextFlowStepIndex(0, 0, -1)).toBeNull()
   })
 })
