@@ -171,7 +171,7 @@ export function ContainerNode({ id, data, selected }: NodeProps<Node<ContainerDa
             <UiIcon name={data.collapsed ? 'chevron-right' : 'chevron-down'} />
           </button>
         )}
-        <span className="node-title" title={data.label}>
+        <span className="node-title">
           {data.label}
         </span>
         {data.collapsed && <span className="badge">{data.memberCount}</span>}

@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { ReactFlowProvider, type Node, type NodeProps } from '@xyflow/react'
-import { ComponentBadges, ComponentNode, type ComponentData } from './nodes'
+import { ComponentBadges, ComponentNode, ContainerNode, type ComponentData, type ContainerData } from './nodes'
 
 describe('ComponentBadges', () => {
   it('renders P, D, and H lifecycle badges and omits current or unset lifecycle', () => {
@@ -79,5 +79,37 @@ describe('ComponentBadges', () => {
     expect(visible).toContain('class="node-description-popup"')
     expect(visible).toContain('role="tooltip"')
     expect(visible).toContain('>Handles requests<')
+  })
+})
+
+describe('ContainerNode', () => {
+  it('renders the group name without a native title tooltip', () => {
+    const props = {
+      selected: false,
+      id: 'upstream',
+      type: 'container',
+      zIndex: 0,
+      dragging: false,
+      isConnectable: false,
+      positionAbsoluteX: 0,
+      positionAbsoluteY: 0,
+      draggable: true,
+      selectable: true,
+      deletable: true,
+    } as unknown as Omit<NodeProps<Node<ContainerData>>, 'data'>
+
+    const html = renderToStaticMarkup(
+      createElement(
+        ReactFlowProvider,
+        null,
+        createElement(ContainerNode, {
+          ...props,
+          data: { label: 'Upstream Channels & Adjacent Domains', collapsed: false, memberCount: 6 },
+        }),
+      ),
+    )
+
+    expect(html).toContain('<span class="node-title">Upstream Channels &amp; Adjacent Domains</span>')
+    expect(html).not.toContain('title="Upstream Channels')
   })
 })
