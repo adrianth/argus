@@ -51,7 +51,13 @@ import {
   type HistoryCommand,
   type NodeGeometryMap,
 } from '../history'
-import { EdgeLabelHoverContext, useActions, type EdgeLabelHoverInfo, type Selection } from '../context'
+import {
+  EdgeLabelHoverContext,
+  EdgeOptionNavigateContext,
+  useActions,
+  type EdgeLabelHoverInfo,
+  type Selection,
+} from '../context'
 import { isCopyShortcut, isEditableTarget } from '../clipboard'
 import { ComponentNode, ContainerNode, type ComponentData, type ContainerData } from './nodes'
 import {
@@ -59,6 +65,8 @@ import {
   CONNECTOR_STYLES,
   FloatingEdge,
   computeEdgeLabelOffsets,
+  endpointSummary,
+  isOptionEdgeNavigateEvent,
   isPointInEdgeLabelBox,
   rectOf,
   type ConnectorStyle,
@@ -66,7 +74,7 @@ import {
   type FloatingEdgeData,
   type Rect,
 } from './FloatingEdge'
-import { UiIcon } from '../icons'
+import { TypeIcon, UiIcon, typeClass } from '../icons'
 import { observationsForTarget, type ExtensionBadge, type ExtensionSnapshot } from '../extensions'
 
 const SHOW_GRID_KEY = 'argus.showGrid'
@@ -845,6 +853,8 @@ export interface FocusRequest {
   onlyIfHidden?: boolean
   // Zoom to a readable scale and center the target in the visible viewport.
   zoomToReadable?: boolean
+  // Always fit the viewport to the target node(s), matching Shift+F fit-selection behavior.
+  fit?: boolean
 }
 
 export interface DiagramHistoryHandle {
@@ -1306,6 +1316,32 @@ export function edgeLinkDirection(
   if (selectedNodeIds.has(edge.source)) return 'outgoing'
   if (selectedNodeIds.has(edge.target)) return 'incoming'
   return undefined
+}
+
+/**
+ * Resolves which endpoint node Option/Alt-clicking an edge should navigate to.
+ * Jumps to the opposite endpoint when the current selection unambiguously identifies one side
+ * (including via a selected ancestor group); otherwise falls back to the source endpoint.
+ */
+export function resolveOptionEdgeTargetNodeId(
+  edge: { source: string; target: string },
+  selectedNodeIds: ReadonlySet<string>,
+  nodes: readonly { id: string; parentId?: string }[],
+): string {
+  if (selectedNodeIds.size === 0) return edge.source
+  const parents = new Map<string, string | undefined>()
+  for (const n of nodes) parents.set(n.id, n.parentId)
+  const isSideSelected = (nodeId: string): boolean => {
+    const seen = new Set<string>()
+    for (let cur: string | undefined = nodeId; cur && !seen.has(cur); cur = parents.get(cur)) {
+      if (selectedNodeIds.has(cur)) return true
+      seen.add(cur)
+    }
+    return false
+  }
+  const sourceSelected = isSideSelected(edge.source)
+  const targetSelected = isSideSelected(edge.target)
+  return sourceSelected && !targetSelected ? edge.target : edge.source
 }
 
 
@@ -2247,7 +2283,9 @@ export function Diagram({
 
   const handleEdgesChange = useCallback(
     (changes: EdgeChangeset<FlowEdge>) => {
-      if (onRecordCommand) {
+      // Edge selection is owned by `selection`; strip React Flow's internal select changes so stale `e.selected` cannot leak into fit-view.
+      takeNodeSelectChanges(changes)
+      if (onRecordCommand && !changes.isEmpty()) {
         const removedIds = new Set<string>()
         for (const c of changes) {
           if (c.type === 'remove') removedIds.add(c.id)
@@ -2264,7 +2302,7 @@ export function Diagram({
           }
         }
       }
-      onEdgesChange(changes)
+      if (!changes.isEmpty()) onEdgesChange(changes)
     },
     [onEdgesChange, onRecordCommand],
   )
@@ -2365,6 +2403,10 @@ export function Diagram({
       fullscreenRecenterRef.current?.cancel()
       savedFullscreenViewRef.current = null
       focusFrameIdRef.current++
+      if (req.fit && req.ids.length > 0) {
+        fitDiagram(300, undefined, req.ids)
+        return
+      }
       if (req.onlyIfHidden && req.ids.every(isFullyVisible)) return
       const targetNodes = req.ids.map((id) => getInternalNode(id)).filter((n): n is NonNullable<typeof n> => n != null)
       if (targetNodes.length > 0) {
@@ -2407,7 +2449,7 @@ export function Diagram({
         padding: `${FOCUS_PADDING}px`,
       })
     },
-    [fitView, setViewport, getViewport, getInternalNode, getNodesBounds, store, isFullyVisible],
+    [fitDiagram, fitView, setViewport, getViewport, getInternalNode, getNodesBounds, store, isFullyVisible],
   )
 
   // Wait two frames so layout and React Flow's ResizeObserver reflect the newly opened sidebar width.
@@ -2421,6 +2463,18 @@ export function Diagram({
       )
     },
     [applyFocus],
+  )
+
+  const fitAfterResize = useCallback(
+    (nodeIds: readonly string[]) => {
+      const token = ++focusFrameIdRef.current
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (focusFrameIdRef.current === token) fitDiagram(300, undefined, nodeIds)
+        }),
+      )
+    },
+    [fitDiagram],
   )
 
   useEffect(() => {
@@ -2651,7 +2705,7 @@ export function Diagram({
           if (id !== runId.current) return
           const pendingFocus = focusRef.current
           focusRef.current = null
-          if (pendingFocus?.zoomToReadable) {
+          if (pendingFocus?.zoomToReadable || pendingFocus?.fit) {
             fitAllNext.current = false
             applyFocus(pendingFocus)
           } else if (fitAllNext.current) {
@@ -2678,7 +2732,7 @@ export function Diagram({
     if (!focus) return
     focusRef.current = focus
     if (!layoutPending.current) {
-      if (focus.zoomToReadable) focusAfterResize(focus)
+      if (focus.zoomToReadable || focus.fit) focusAfterResize(focus)
       else applyFocus(focus)
       focusRef.current = null
     }
@@ -3159,6 +3213,26 @@ export function Diagram({
       nameRects,
     })
   }, [edges, nodes, connectorStyle, showLifecycleBadges, showConfidenceBadges, getInternalNode])
+  const [optionNavActive, setOptionNavActive] = useState(false)
+  const pointerClientRef = useRef<{ x: number; y: number } | null>(null)
+  const [optionCursorPos, setOptionCursorPos] = useState<{ x: number; y: number } | null>(null)
+  useEffect(() => {
+    const sync = (e: KeyboardEvent) => {
+      const active = isOptionEdgeNavigateEvent(e)
+      setOptionNavActive(active)
+      if (active && pointerClientRef.current) setOptionCursorPos(pointerClientRef.current)
+    }
+    const clear = () => setOptionNavActive(false)
+    window.addEventListener('keydown', sync)
+    window.addEventListener('keyup', sync)
+    window.addEventListener('blur', clear)
+    return () => {
+      window.removeEventListener('keydown', sync)
+      window.removeEventListener('keyup', sync)
+      window.removeEventListener('blur', clear)
+    }
+  }, [])
+
   const renderEdges = useMemo(() => {
     const parents = new Map(nodes.map((n) => [n.id, n.parentId]))
     // True when the node is an active container, or sits inside one.
@@ -3187,7 +3261,7 @@ export function Diagram({
       })
       const dimmed = outsideHovered || isEdgeDimmedBySelection(e, selectedNodeIds, dimUnrelatedEdges, selected)
       const labelT = edgeLabelOffsets.get(e.id)
-      const hasDetails = !flow || (e.data?.hoverDescriptions?.length ?? 0) > 0
+      const hasDetails = !optionNavActive && (!flow || (e.data?.hoverDescriptions?.length ?? 0) > 0)
       const { hovered, hoverDetails } = resolveEdgeHoverState({
         edgeId: e.id,
         dimmed,
@@ -3227,7 +3301,7 @@ export function Diagram({
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
-  }, [edges, nodes, edgeLabelOffsets, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredExpandedContainerId, hoveredEdge, flow, stepIndex, connectorStyle, showLifecycleBadges, showConfidenceBadges, getInternalNode, getViewport, store])
+  }, [edges, nodes, edgeLabelOffsets, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredExpandedContainerId, hoveredEdge, optionNavActive, flow, stepIndex, connectorStyle, showLifecycleBadges, showConfidenceBadges, getInternalNode, getViewport, store])
   renderEdgesRef.current = renderEdges
 
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(() => !!getFullscreenElement(document))
@@ -3518,12 +3592,44 @@ export function Diagram({
     })
   }, [hoveredEdge, renderEdges])
 
+  const optionJumpHint = useMemo(() => {
+    if (!optionNavActive || !hoveredEdge) return null
+    const activeEdge = renderEdges.find((e) => e.id === hoveredEdge.id)
+    if (!activeEdge || activeEdge.data?.dimmed) return null
+    const targetNodeId = resolveOptionEdgeTargetNodeId(activeEdge, selectedNodeIds, nodes)
+    const targetNode = nodes.find((n) => n.id === targetNodeId)
+    const target = endpointSummary(targetNode)
+    if (!target) return null
+    return { target, point: optionCursorPos ?? hoveredEdge.clientPoint }
+  }, [optionNavActive, hoveredEdge, renderEdges, selectedNodeIds, nodes, optionCursorPos])
+
+  const navigateEdgeEndpoint = useCallback(
+    (source: string, target: string) => {
+      fullscreenRecenterRef.current?.cancel()
+      savedFullscreenViewRef.current = null
+      const targetNodeId = resolveOptionEdgeTargetNodeId({ source, target }, selectedNodeIds, nodesRef.current)
+      const targetNode = nodesRef.current.find((n) => n.id === targetNodeId)
+      const entityId = targetNode ? nodeEntityId(targetNode) : targetNodeId
+      if (multiSelection.size > 0) onMultiSelectionChange(new Set())
+      onSelect({ type: 'entity', id: entityId })
+      if (selection === null) fitAfterResize([targetNodeId])
+      else {
+        focusFrameIdRef.current++
+        fitDiagram(300, undefined, [targetNodeId])
+      }
+    },
+    [selectedNodeIds, multiSelection, onMultiSelectionChange, onSelect, selection, fitAfterResize, fitDiagram],
+  )
+
   return (
     <div
       ref={diagramRef}
-      className={`diagram${animate ? ' animate' : ''}${hideEdgeHoverCursor ? ' hide-cursor' : ''}`}
+      className={`diagram${animate ? ' animate' : ''}${hideEdgeHoverCursor ? ' hide-cursor' : ''}${optionNavActive ? ' option-nav-active' : ''}`}
       onMouseMove={(ev) => {
         if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
+        const clientPos = { x: ev.clientX, y: ev.clientY }
+        pointerClientRef.current = clientPos
+        if (optionNavActive) setOptionCursorPos(clientPos)
         if (ev.shiftKey && hoveredNode && !hoveredNode.showDetails && !hoveredNode.suppressDetails) {
           setHoveredNode((curr) =>
             curr && !curr.showDetails && !curr.suppressDetails ? { ...curr, showDetails: true } : curr,
@@ -3543,12 +3649,15 @@ export function Diagram({
       }}
       onMouseLeave={() => {
         if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
+        pointerClientRef.current = null
+        setOptionCursorPos(null)
         setActiveHoveredContainer(null)
         setHoveredNode(null)
       }}
     >
       <EdgeLabelHoverContext.Provider value={handleEdgeLabelHover}>
-        <ReactFlow
+        <EdgeOptionNavigateContext.Provider value={navigateEdgeEndpoint}>
+          <ReactFlow
         nodes={renderNodes}
         edges={renderEdges}
         nodeTypes={nodeTypes}
@@ -3637,6 +3746,10 @@ export function Diagram({
         onEdgeClick={(ev, e) => {
           const edgeData = e.data as FloatingEdgeData
           if (edgeData.dimmed) return
+          if (isOptionEdgeNavigateEvent(ev)) {
+            navigateEdgeEndpoint(e.source, e.target)
+            return
+          }
           fullscreenRecenterRef.current?.cancel()
           if (!(ev.metaKey || ev.ctrlKey || ev.shiftKey) && multiSelection.size > 0) onMultiSelectionChange(new Set())
           const ids = edgeData.connectionIds
@@ -3868,7 +3981,29 @@ export function Diagram({
           </div>
         )}
       </ReactFlow>
+        </EdgeOptionNavigateContext.Provider>
       </EdgeLabelHoverContext.Provider>
+      {optionJumpHint && (
+        <div
+          className="option-jump-popup"
+          role="tooltip"
+          style={{ left: optionJumpHint.point.x, top: optionJumpHint.point.y + 18 }}
+        >
+          <span className="option-jump-popup-action">Click to jump to</span>
+          <div className="option-jump-popup-target">
+            <span
+              className={`entity-type-icon${optionJumpHint.target.kind === 'component' ? ` ${typeClass(optionJumpHint.target.componentType)}` : ''}`}
+            >
+              {optionJumpHint.target.kind === 'container' ? (
+                <UiIcon name="folder-open" size={13} />
+              ) : (
+                <TypeIcon type={optionJumpHint.target.componentType} size={13} />
+              )}
+            </span>
+            <span className="option-jump-popup-name">{optionJumpHint.target.name}</span>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

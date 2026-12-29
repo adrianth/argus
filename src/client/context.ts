@@ -28,3 +28,7 @@ export const EdgeLabelHoverContext = createContext<
 >(() => {})
 
 export const useEdgeLabelHover = () => useContext(EdgeLabelHoverContext)
+
+export const EdgeOptionNavigateContext = createContext<(source: string, target: string) => void>(() => {})
+
+export const useEdgeOptionNavigate = () => useContext(EdgeOptionNavigateContext)

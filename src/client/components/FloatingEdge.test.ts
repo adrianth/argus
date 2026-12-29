@@ -19,6 +19,7 @@ import {
   hasVisibleEdgeLabel,
   isEdgeLabelInView,
   isEdgeLabelSelected,
+  isOptionEdgeNavigateEvent,
   isPointInEdgeLabelBox,
   nearestEdgePathPoint,
   rectFace,
@@ -877,6 +878,16 @@ describe('resolveEdgeHoverInfoVisibility', () => {
     expect(
       resolveEdgeHoverInfoVisibility({ inFlowView: true, hasEndpoints: true, hasDescriptions: false }),
     ).toEqual({ showEndpoints: false, showDescriptions: false, showPopup: false })
+  })
+})
+
+describe('isOptionEdgeNavigateEvent', () => {
+  it('matches Alt/Option only when no other modifier is held', () => {
+    expect(isOptionEdgeNavigateEvent({ altKey: true, metaKey: false, ctrlKey: false, shiftKey: false })).toBe(true)
+    expect(isOptionEdgeNavigateEvent({ altKey: false, metaKey: false, ctrlKey: false, shiftKey: false })).toBe(false)
+    expect(isOptionEdgeNavigateEvent({ altKey: true, metaKey: true, ctrlKey: false, shiftKey: false })).toBe(false)
+    expect(isOptionEdgeNavigateEvent({ altKey: true, metaKey: false, ctrlKey: true, shiftKey: false })).toBe(false)
+    expect(isOptionEdgeNavigateEvent({ altKey: true, metaKey: false, ctrlKey: false, shiftKey: true })).toBe(false)
   })
 })
 

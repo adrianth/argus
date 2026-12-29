@@ -9,7 +9,7 @@ import {
   type EdgeProps,
   type InternalNode,
 } from '@xyflow/react'
-import { useActions, useEdgeLabelHover } from '../context'
+import { useActions, useEdgeLabelHover, useEdgeOptionNavigate } from '../context'
 import { TypeIcon, UiIcon, typeClass } from '../icons'
 import type { Confidence, Interaction, Lifecycle } from '../model'
 import { ConfidenceBadge, LIFECYCLE_BADGE, LifecycleBadge, type ComponentData, type ContainerData } from './nodes'
@@ -1046,11 +1046,22 @@ export function resolveEdgeHoverInfoVisibility(options: {
   }
 }
 
+/** Returns true when Option (macOS) / Alt (other platforms) is held with no other modifiers. */
+export function isOptionEdgeNavigateEvent(e: {
+  altKey: boolean
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+}): boolean {
+  return e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey
+}
+
 export function FloatingEdge({ id, source, target, data, selected, markerEnd }: EdgeProps<Edge<FloatingEdgeData>>) {
   const s = useInternalNode(source)
   const t = useInternalNode(target)
   const { selectEdge } = useActions()
   const onEdgeLabelHover = useEdgeLabelHover()
+  const onOptionNavigate = useEdgeOptionNavigate()
 
   if (!s || !t || !data) return null
 
@@ -1116,6 +1127,11 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
                       className={`edge-label${labelSelected ? ' selected' : ''}${linkClass ? ` ${linkClass}` : ''}`}
                       onClick={(ev) => {
                         if (data.dimmed) return
+                        if (isOptionEdgeNavigateEvent(ev)) {
+                          ev.stopPropagation()
+                          onOptionNavigate(source, target)
+                          return
+                        }
                         if (i.n !== undefined) ev.stopPropagation()
                         selectEdge(id, data.connectionIds, source, target, i.n !== undefined ? Number(i.n) : undefined)
                       }}

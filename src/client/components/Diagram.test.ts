@@ -68,6 +68,7 @@ import {
   resolveEdgeHoverState,
   resolveHoveredExpandedContainerId,
   resolveHoveredNodeId,
+  resolveOptionEdgeTargetNodeId,
   reuseUnchangedRerunNode,
   SELECTION_FIT_BOUNDARY_PADDING_PX,
   selectionAfterNodeClick,
@@ -2480,6 +2481,69 @@ describe('DiagramDocInfo', () => {
   it('renders nothing when neither a flow nor a document is present', () => {
     const html = renderToStaticMarkup(createElement(DiagramDocInfo, {}))
     expect(html).toBe('')
+  })
+})
+
+describe('resolveOptionEdgeTargetNodeId', () => {
+  const nodes = [
+    { id: 'grp-a' },
+    { id: 'grp-b' },
+    { id: 'grp-nested', parentId: 'grp-a' },
+    { id: 'comp-1', parentId: 'grp-nested' },
+    { id: 'comp-2', parentId: 'grp-a' },
+    { id: 'comp-3', parentId: 'grp-b' },
+    { id: 'comp-4' },
+  ]
+
+  it('navigates to source when no node is selected (including when a connection is selected)', () => {
+    expect(resolveOptionEdgeTargetNodeId({ source: 'comp-1', target: 'comp-3' }, new Set(), nodes)).toBe('comp-1')
+  })
+
+  it('navigates to the opposite endpoint when source or target is selected', () => {
+    expect(resolveOptionEdgeTargetNodeId({ source: 'comp-1', target: 'comp-3' }, new Set(['comp-1']), nodes)).toBe('comp-3')
+    expect(resolveOptionEdgeTargetNodeId({ source: 'comp-1', target: 'comp-3' }, new Set(['comp-3']), nodes)).toBe('comp-1')
+  })
+
+  it('works identically for group and collapsed-group endpoints', () => {
+    expect(resolveOptionEdgeTargetNodeId({ source: 'grp-a', target: 'comp-3' }, new Set(['grp-a']), nodes)).toBe('comp-3')
+    expect(resolveOptionEdgeTargetNodeId({ source: 'grp-a', target: 'comp-3' }, new Set(['comp-3']), nodes)).toBe('grp-a')
+    expect(resolveOptionEdgeTargetNodeId({ source: 'grp-a', target: 'comp-3' }, new Set(), nodes)).toBe('grp-a')
+  })
+
+  it('jumps to the outside endpoint when an expanded ancestor group is selected, and falls back to source for internal connections', () => {
+    expect(resolveOptionEdgeTargetNodeId({ source: 'comp-1', target: 'comp-3' }, new Set(['grp-a']), nodes)).toBe('comp-3')
+    expect(resolveOptionEdgeTargetNodeId({ source: 'comp-3', target: 'comp-1' }, new Set(['grp-a']), nodes)).toBe('comp-3')
+    expect(resolveOptionEdgeTargetNodeId({ source: 'comp-1', target: 'comp-2' }, new Set(['grp-a']), nodes)).toBe('comp-1')
+  })
+
+  it('handles multi-selection by jumping to the opposite end when one side is selected and falling back to source otherwise', () => {
+    expect(resolveOptionEdgeTargetNodeId({ source: 'comp-1', target: 'comp-3' }, new Set(['comp-1', 'comp-4']), nodes)).toBe('comp-3')
+    expect(resolveOptionEdgeTargetNodeId({ source: 'comp-1', target: 'comp-3' }, new Set(['comp-3', 'comp-4']), nodes)).toBe('comp-1')
+    expect(resolveOptionEdgeTargetNodeId({ source: 'comp-1', target: 'comp-3' }, new Set(['comp-1', 'comp-3']), nodes)).toBe('comp-1')
+    expect(resolveOptionEdgeTargetNodeId({ source: 'comp-1', target: 'comp-3' }, new Set(['comp-4']), nodes)).toBe('comp-1')
+  })
+
+  it('handles self-loops and multi-instance node IDs cleanly', () => {
+    expect(resolveOptionEdgeTargetNodeId({ source: 'comp-4', target: 'comp-4' }, new Set(['comp-4']), nodes)).toBe('comp-4')
+    const multiNodes = [
+      { id: 'grp-a::shared', parentId: 'grp-a' },
+      { id: 'grp-b::shared', parentId: 'grp-b' },
+      { id: 'comp-4' },
+    ]
+    expect(
+      resolveOptionEdgeTargetNodeId(
+        { source: 'grp-a::shared', target: 'comp-4' },
+        new Set(['grp-a::shared', 'grp-b::shared']),
+        multiNodes,
+      ),
+    ).toBe('comp-4')
+    expect(
+      resolveOptionEdgeTargetNodeId(
+        { source: 'comp-4', target: 'grp-b::shared' },
+        new Set(['comp-4']),
+        multiNodes,
+      ),
+    ).toBe('grp-b::shared')
   })
 })
 

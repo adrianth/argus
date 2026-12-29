@@ -500,7 +500,8 @@ export default function App() {
         record = true,
         onlyIfHidden = false,
         zoomToReadable = false,
-      }: { record?: boolean; onlyIfHidden?: boolean; zoomToReadable?: boolean } = {},
+        fit = false,
+      }: { record?: boolean; onlyIfHidden?: boolean; zoomToReadable?: boolean; fit?: boolean } = {},
     ) => {
       if (!arch) return
       const plan = resolveNavigationTarget(arch, id, {
@@ -527,7 +528,7 @@ export default function App() {
       if (record) select({ type: 'entity', id })
       else setSelection({ type: 'entity', id })
       setMultiSelection(EMPTY_SET)
-      setFocus((f) => ({ ids: plan.ids, nonce: (f?.nonce ?? 0) + 1, onlyIfHidden, zoomToReadable }))
+      setFocus((f) => ({ ids: plan.ids, nonce: (f?.nonce ?? 0) + 1, onlyIfHidden, zoomToReadable, fit }))
     },
     [arch, viewArch, activeFlow, collapsed, effectivePerspectiveId, select],
   )
@@ -538,8 +539,12 @@ export default function App() {
       const sel = history.items[index]
       if (!sel) return false
       setHistory({ ...history, index })
-      if (sel.type === 'entity') navigate(sel.id, { record: false })
-      else setSelection(sel)
+      if (sel.type === 'entity') navigate(sel.id, { record: false, fit: true })
+      else {
+        setSelection(sel)
+        setMultiSelection(EMPTY_SET)
+        setFocus((f) => ({ ids: [sel.source, sel.target], nonce: (f?.nonce ?? 0) + 1, fit: true }))
+      }
       return true
     },
     [history, navigate],
