@@ -4,7 +4,7 @@ document:
   id: netflix-digital-platform
   name: Netflix Digital Platform
   description: "Solution architecture of the Netflix digital streaming platform, reconstructed from the supplied public-source architecture files, engineering articles, conference presentations, documentation and open-source repositories. Covers client applications, edge access, federated GraphQL, playback and Open Connect content delivery, media processing, microservices runtime, online data, event streaming, observability and workflow orchestration. The architecture combines historical and more recent public descriptions; some services and integrations are illustrative or inferred rather than confirmed representations of Netflix's current internal production environment."
-  lastReviewed: "2026-12-27"
+  lastReviewed: "2026-12-29"
 
 components:
   - id: netflix-member
@@ -153,7 +153,7 @@ components:
     description: Selects suitable Open Connect appliances for playback sessions using file availability, appliance health and network proximity. Uses state maintained by the cache control service and returns appliance URLs to playback services.
     owner: Open Connect Team
     confidence: documented
-    sources: [src-open-connect-overview, src-gutarin-keynote]
+    sources: [src-open-connect-overview, src-gutarin-keynote, src-netflix-open-connect-cache-misses]
     artifacts: [art-playback-sequence]
 
   - id: cache-control-service
@@ -163,7 +163,7 @@ components:
     description: Maintains Open Connect appliance health, BGP routing information and file inventories. Coordinates content placement, file hashing and appliance fill operations, generally scheduling content distribution during off-peak periods. Also maintains playback-related telemetry.
     owner: Open Connect Team
     confidence: documented
-    sources: [src-open-connect-overview, src-gutarin-keynote]
+    sources: [src-open-connect-overview, src-gutarin-keynote, src-netflix-open-connect-cache-misses]
     artifacts: [art-playback-sequence, art-open-connect-overview-pdf]
 
   - id: open-connect
@@ -293,7 +293,7 @@ components:
     technology: [Java, Memcached, spymemcached]
     repoUrl: [https://github.com/Netflix/EVCache]
     confidence: documented
-    sources: [evcache-repo, src-evcache-intro, src-evcache-wiki]
+    sources: [evcache-repo, src-evcache-intro, src-evcache-wiki, src-netflix-evcache-warming]
 
   - id: dynamodb
     name: Amazon DynamoDB
@@ -541,6 +541,171 @@ components:
     sources: [src-infoq-commerce-evolution, src-netflix-payments-ml-obs, src-netflix-billing-meetup]
     artifacts: [art-subscription-billing-flow, billing-notes]
 
+  - id: drm-licensing
+    name: DRM Licensing Services
+    type: service
+    description: Stateless, independently deployed licensing services that issue short-lived streaming licenses and longer-lived renewable download licenses for the DRM technology supported by each client device. Playback cannot proceed when the applicable licensing service is unavailable.
+    technology: [DRM]
+    confidence: documented
+    sources: [src-netflix-drm-downloads, src-netflix-playapi-reliability]
+    artifacts: [art-playback-sequence]
+
+  - id: experimentation-platform
+    name: Netflix Experimentation Platform
+    aliases: [XP]
+    type: service
+    description: End-to-end experimentation platform for configuring tests, allocating members or playback sessions to treatments, delivering experiences, collecting experiment metadata, and running automated analysis reported through ABlaze.
+    confidence: documented
+    sources: [src-netflix-xp-platform]
+
+  - id: media-ingest
+    name: Media Ingest
+    type: service
+    description: Accepts studio mezzanine video, audio, and timed-text assets and initiates media inspection and transformation workflows for streaming and studio use cases.
+    confidence: documented
+    sources: [src-netflix-cosmos-platform, src-netflix-video-pipeline]
+    artifacts: [art-media-preparation]
+
+  - id: streaming-workflow-orchestrator
+    name: Streaming Workflow Orchestrator
+    type: service
+    description: Coordinates inspection, ladder generation, video and audio encoding, quality measurement, timed-text generation, and packaging to create member-streaming assets.
+    confidence: documented
+    sources: [src-netflix-video-pipeline]
+    artifacts: [art-media-preparation]
+
+  - id: cosmos-video-services
+    name: Cosmos Video Services
+    aliases: [VIS, CAS, LGS, VES, VVS, VQS]
+    type: service
+    description: Domain-focused Cosmos microservices for video inspection, complexity analysis, ladder generation, chunk-parallel encoding, validation, and perceptual quality measurement.
+    technology: [Cosmos, VMAF, AVC, AV1, VP9]
+    confidence: documented
+    sources: [src-netflix-video-pipeline, src-netflix-ves]
+    artifacts: [art-media-preparation]
+
+  - id: media-packaging
+    name: Media Packaging
+    type: service
+    description: Converts encoded elementary streams, audio, and timed text into synchronized, codec-agnostic packaged assets suitable for seeking and adaptive streaming.
+    technology: [ISOBMFF]
+    confidence: documented
+    sources: [src-netflix-video-pipeline, src-netflix-cloud-packaging]
+    artifacts: [art-media-preparation]
+
+  - id: media-object-store
+    name: Media Object Store
+    type: storage
+    description: Amazon S3 storage for on-demand source media, intermediate processing outputs, and packaged streaming assets before Open Connect distribution.
+    technology: [Amazon S3]
+    confidence: documented
+    sources: [src-netflix-cloud-packaging, src-netflix-live-origin]
+    artifacts: [art-media-preparation]
+
+  - id: data-mesh-controller
+    name: Data Mesh Controller
+    type: service
+    description: Control plane that accepts declarative pipeline requests and delegates lifecycle management for connectors, Kafka transports, Flink processors, and sinks.
+    confidence: documented
+    sources: [src-netflix-data-mesh]
+    artifacts: [art-data-ml-loop]
+
+  - id: data-mesh-pipeline
+    name: Data Mesh Pipeline
+    type: service
+    description: Data plane composed of source connectors, Kafka transports, and Flink processors that filters, enriches, joins, and sinks application and change-data events into Iceberg, Elasticsearch, or discoverable Kafka topics.
+    technology: [Apache Kafka, Apache Flink, Apache Iceberg]
+    confidence: documented
+    sources: [src-netflix-data-mesh]
+    artifacts: [art-data-ml-loop]
+
+  - id: metaflow-platform
+    name: Metaflow ML Platform
+    type: service
+    description: Machine-learning workflow and data-access platform used with Maestro to train and run production ML workloads over S3-backed Apache Iceberg tables.
+    technology: [Metaflow, Python, Apache Arrow, Apache Iceberg]
+    confidence: documented
+    sources: [src-netflix-metaflow-ml]
+    artifacts: [art-data-ml-loop]
+
+  - id: live-streaming-pipeline
+    name: Redundant Live Streaming Pipelines
+    type: service
+    description: Independently operating regional contribution and encoding pipelines that produce redundant live media candidates for server-side failover.
+    technology: [AWS MediaConnect, AWS MediaLive]
+    confidence: documented
+    sources: [src-netflix-live-architecture, src-netflix-live-origin]
+    artifacts: [art-live-delivery]
+
+  - id: live-packager
+    name: Live Packager
+    type: service
+    description: Packages live encoder output into constant-duration segments, performs lightweight media inspection, and publishes segments plus defect metadata to Live Origin.
+    confidence: documented
+    sources: [src-netflix-live-architecture, src-netflix-live-origin]
+    artifacts: [art-live-delivery]
+
+  - id: live-origin
+    name: Netflix Live Origin
+    type: service
+    description: Multi-tenant EC2 microservice between redundant cloud live pipelines and Open Connect. It selects valid segments across pipelines and regions and enforces strict real-time publishing and retrieval behavior.
+    technology: [Amazon EC2, HTTP, Cassandra, EVCache]
+    confidence: documented
+    sources: [src-netflix-live-origin]
+    artifacts: [art-live-delivery]
+
+  - id: netflix-ads-manager
+    name: Netflix Ads Manager
+    type: service
+    description: Decorates playback ad requests, parses ad-server responses, and supplies clients with ad placement and opaque event-token metadata.
+    technology: [VAST, Protocol Buffers]
+    confidence: documented
+    sources: [src-netflix-ads-events]
+    artifacts: [art-ads-event-loop]
+
+  - id: netflix-ad-server
+    name: Netflix Ad Server
+    type: service
+    description: In-house advertising service that selects and returns ads for playback requests and supports frequency-capping and monetization workflows.
+    confidence: documented
+    sources: [src-netflix-ads-events]
+    artifacts: [art-ads-event-loop]
+
+  - id: ads-metadata-registry
+    name: Ads Metadata Registry
+    type: database
+    description: Transient key-value persistence for ad-serving metadata referenced by compact opaque tokens sent to client devices.
+    technology: [Key-Value Data Abstraction]
+    confidence: documented
+    sources: [src-netflix-ads-events]
+    artifacts: [art-ads-event-loop]
+
+  - id: ads-event-pipeline
+    name: Ads Event Processing Pipeline
+    type: service
+    description: Kafka-based processing pipeline that validates, decrypts, sessionizes, and routes client ad events for frequency capping, billing, reporting, measurement, and verification.
+    technology: [Apache Kafka, Apache Flink]
+    confidence: documented
+    sources: [src-netflix-ads-events]
+    artifacts: [art-ads-event-loop]
+
+  - id: ads-measurement-vendors
+    name: Advertising Measurement Vendors
+    type: external
+    description: Third-party measurement and verification systems receiving eligible ad tracking events.
+    confidence: documented
+    sources: [src-netflix-ads-events]
+    artifacts: [art-ads-event-loop]
+
+  - id: pushy
+    name: Pushy WebSocket Messaging
+    aliases: [Pushy]
+    type: service
+    description: Persistent WebSocket proxy supporting backend-to-device and bidirectional device-to-device messaging, including phone-to-TV communication and companion experiences.
+    technology: [WebSocket, Kafka]
+    confidence: documented
+    sources: [src-netflix-pushy]
+
 perspectives:
   - id: logical
     name: Logical Capabilities
@@ -553,13 +718,13 @@ perspectives:
         name: Clients and Member Experience
         type: domain
         description: Netflix members, studio users and client applications, together with account management, content discovery, catalog, authentication and personalization capabilities.
-        members: [netflix-member, studio-users, member-app, auth-service, member-service, catalog-service, recommendation-service]
+        members: [netflix-member, studio-users, member-app, auth-service, member-service, catalog-service, recommendation-service, experimentation-platform]
 
       - id: edge
         name: Edge and Traffic Entry
         type: domain
         description: DNS traffic steering, edge points of presence, Zuul API gateway and device-specific backends that provide secure access to Netflix services.
-        members: [ultradns, edge-pop, zuul, bff-nodejs]
+        members: [ultradns, edge-pop, zuul, bff-nodejs, pushy]
 
       - id: graph-api
         name: Federated Graph API
@@ -570,8 +735,8 @@ perspectives:
       - id: playback-control
         name: Playback and CDN Control Plane
         type: domain
-        description: AWS-hosted playback authorization, licensing, CDN steering and Open Connect cache management services.
-        members: [playback-service, steering-service, cache-control-service]
+        description: AWS-hosted playback authorization, DRM licensing, VOD and live origin, CDN steering, and Open Connect cache management services.
+        members: [playback-service, drm-licensing, steering-service, cache-control-service, live-streaming-pipeline, live-packager, live-origin]
 
       - id: open-connect-cdn
         name: Open Connect CDN Data Plane
@@ -594,8 +759,8 @@ perspectives:
       - id: event-pipeline
         name: Event and Stream Data Pipeline
         type: domain
-        description: Keystone event ingestion, routing, stream processing and analytical sinks, including Kafka, Flink, Elasticsearch and S3.
-        members: [viewing-events, fronting-kafka, keystone-pipeline, keystone-spaas, consumer-kafka, elasticsearch, s3-batch-sink]
+        description: Keystone and Data Mesh event ingestion, routing, stream processing and analytical sinks, including Kafka, Flink, Elasticsearch and S3-backed Iceberg tables.
+        members: [viewing-events, fronting-kafka, keystone-pipeline, keystone-spaas, consumer-kafka, elasticsearch, s3-batch-sink, data-mesh-controller, data-mesh-pipeline]
 
       - id: observability
         name: Operational Insight and Telemetry
@@ -606,14 +771,14 @@ perspectives:
       - id: media-processing
         name: Media Processing and Encoding
         type: domain
-        description: Cosmos media-processing platform, its asynchronous workflow and serverless execution layers, and the legacy Reloaded platform being incrementally replaced.
-        members: [encode-job-queue, cosmos-optimus, cosmos-plato, cosmos-stratum, timestone, reloaded]
+        description: Media ingest, Cosmos processing, streaming orchestration, encoding, validation, packaging, object storage, and the legacy Reloaded platform being incrementally replaced.
+        members: [media-ingest, streaming-workflow-orchestrator, cosmos-video-services, media-packaging, media-object-store, encode-job-queue, cosmos-optimus, cosmos-plato, cosmos-stratum, timestone, reloaded]
 
       - id: workflow-orchestration
         name: Workflow Orchestration
         type: domain
-        description: General-purpose workflow orchestration engines and event-driven extensions used to coordinate long-running distributed jobs.
-        members: [conductor, maestro, maestro-events-topic, maestro-extensions]
+        description: General-purpose workflow orchestration, ML workflows, and event-driven extensions used to coordinate long-running distributed jobs.
+        members: [conductor, maestro, maestro-events-topic, maestro-extensions, metaflow-platform]
 
       - id: billing-payments
         name: Commerce, Billing and Payments
@@ -621,12 +786,18 @@ perspectives:
         description: Subscription billing, invoicing, tax calculation, method-of-payment storage, ML-assisted payment routing, third-party payment provider integrations and general-ledger revenue reporting.
         members: [billing-service, mop-storage, payment-processing-service, tax-service, general-ledger, payment-provider]
 
+      - id: advertising
+        name: Advertising Platform
+        type: domain
+        description: In-house ad selection, playback integration, event processing, metadata persistence, and third-party measurement for ad-supported experiences.
+        members: [netflix-ads-manager, netflix-ad-server, ads-metadata-registry, ads-event-pipeline, ads-measurement-vendors]
+
   - id: deployment
     name: Deployment Topology
     description: Runtime and infrastructure deployment view separating AWS-hosted control-plane services and managed cloud services from Netflix edge PoPs, Open Connect CDN appliances embedded in ISP networks and IXPs, client devices, and third-party external services. Non-deployed libraries (DGS Framework, Hystrix) are omitted from this runtime view.
     allowMultiple: false
     includeUngrouped: false
-    sources: [netflix-tech-blog, src-netflix-cloud-infra, src-open-connect-overview, src-open-connect-deployment-guide, src-infoq-edge-evolution, src-titus-overview, src-infoq-keystone-2016, src-github-maestro]
+    sources: [netflix-tech-blog, src-netflix-cloud-infra, src-netflix-regional-evacuation, src-open-connect-overview, src-open-connect-deployment-guide, src-infoq-edge-evolution, src-titus-overview, src-infoq-keystone-2016, src-github-maestro]
     groups:
       - id: deploy-aws
         name: Amazon Web Services (Control Plane)
@@ -634,7 +805,7 @@ perspectives:
         description: AWS cloud infrastructure hosting Netflix's control-plane services, container runtime, self-managed data clusters, and AWS-managed cloud services. In production, Netflix operates its control plane in an active-active multi-region AWS topology; represented here as a single cloud deployment boundary for readability.
         technology: [AWS EC2, Amazon S3, Amazon SQS, AWS SNS, Amazon DynamoDB]
         confidence: documented
-        sources: [netflix-tech-blog, src-netflix-cloud-infra, src-titus-overview, src-infoq-edge-evolution]
+        sources: [netflix-tech-blog, src-netflix-cloud-infra, src-netflix-regional-evacuation, src-titus-overview, src-infoq-edge-evolution]
         groups:
           - id: deploy-aws-edge-api
             name: Edge & API Tier
@@ -650,7 +821,7 @@ perspectives:
             description: Core member, catalog, recommendation, playback control-plane, billing and payments, and domain microservices running in AWS.
             confidence: documented
             sources: [netflix-tech-blog, src-netflix-cloud-infra, src-open-connect-overview, src-netflix-billing-aws, src-infoq-commerce-evolution]
-            members: [auth-service, member-service, catalog-service, recommendation-service, playback-service, steering-service, cache-control-service, domain-microservices, billing-service, mop-storage, payment-processing-service, tax-service, general-ledger]
+            members: [auth-service, member-service, catalog-service, recommendation-service, experimentation-platform, playback-service, drm-licensing, steering-service, cache-control-service, live-streaming-pipeline, live-packager, live-origin, domain-microservices, billing-service, mop-storage, payment-processing-service, tax-service, general-ledger, netflix-ads-manager, netflix-ad-server, ads-event-pipeline, pushy]
 
           - id: deploy-aws-compute-platform
             name: Container Runtime & Delivery
@@ -668,7 +839,7 @@ perspectives:
             technology: [Docker]
             confidence: documented
             sources: [src-infoq-cosmos-vq, src-register-cosmos, src-github-maestro, conductor-repo]
-            members: [cosmos-optimus, cosmos-plato, cosmos-stratum, timestone, reloaded, conductor, maestro, maestro-extensions]
+            members: [media-ingest, streaming-workflow-orchestrator, cosmos-video-services, media-packaging, cosmos-optimus, cosmos-plato, cosmos-stratum, timestone, reloaded, conductor, maestro, maestro-extensions, metaflow-platform]
 
           - id: deploy-aws-data-streaming
             name: Self-Managed Data & Streaming Clusters
@@ -677,7 +848,7 @@ perspectives:
             technology: [Apache Cassandra, MySQL, Memcached, Apache Kafka, Apache Flink, Elasticsearch]
             confidence: documented
             sources: [src-infoq-data-offline-online, src-infoq-keystone-2016, src-infoq-keystone-2018, src-atlas-docs, src-mantis-docs, src-netflix-billing-aws]
-            members: [kv-dal, cassandra, evcache, billing-mysql, viewing-events, fronting-kafka, keystone-pipeline, keystone-spaas, consumer-kafka, elasticsearch, atlas, mantis]
+            members: [kv-dal, cassandra, evcache, billing-mysql, viewing-events, fronting-kafka, keystone-pipeline, keystone-spaas, consumer-kafka, elasticsearch, data-mesh-controller, data-mesh-pipeline, ads-metadata-registry, atlas, mantis]
 
           - id: deploy-aws-managed
             name: AWS Managed Services
@@ -686,7 +857,7 @@ perspectives:
             technology: [Amazon DynamoDB, Amazon S3, Amazon SQS, AWS SNS]
             confidence: documented
             sources: [src-slideshare-data-abstraction, src-infoq-keystone-2016, src-github-maestro, netflix-tech-blog]
-            members: [dynamodb, s3-batch-sink, encode-job-queue, maestro-events-topic]
+            members: [dynamodb, s3-batch-sink, media-object-store, encode-job-queue, maestro-events-topic]
 
       - id: deploy-edge-pops
         name: Netflix Edge Network (PoPs)
@@ -719,7 +890,7 @@ perspectives:
         description: External third-party DNS and payment processing services outside Netflix's infrastructure boundary.
         confidence: documented
         sources: [src-infoq-edge-evolution, netflix-tech-blog]
-        members: [ultradns, payment-provider]
+        members: [ultradns, payment-provider, ads-measurement-vendors]
 
 connections:
   - id: member-to-client-app
@@ -1619,6 +1790,305 @@ connections:
     description: Reports cloud billing application telemetry, renewal health metrics and SOX compliance alerting signals to Atlas.
     sources: [src-netflix-billing-aws]
 
+  - id: app-to-drm-licensing
+    name: Request playback license
+    from: member-app
+    to: drm-licensing
+    interaction: sync
+    style: request-response
+    protocol: HTTPS
+    confidence: documented
+    description: The device requests a title- and device-specific license used to decrypt the encrypted stream.
+    sources: [src-netflix-drm-downloads, src-netflix-playapi-reliability]
+    artifacts: [art-playback-sequence]
+
+  - id: domain-to-experimentation
+    name: Resolve experiment treatments
+    from: domain-microservices
+    to: experimentation-platform
+    interaction: sync
+    style: request-response
+    confidence: documented
+    description: Product services ask XP which configured treatment should be delivered for a member or playback session.
+    sources: [src-netflix-xp-platform]
+
+  - id: experimentation-to-fronting-kafka
+    name: Publish experiment metadata
+    from: experimentation-platform
+    to: fronting-kafka
+    interaction: async
+    style: event
+    protocol: Kafka
+    confidence: documented
+    description: Experiment allocation metadata is collected with behavioral and streaming-quality data for automated analysis.
+    sources: [src-netflix-xp-platform]
+
+  - id: studio-to-media-ingest
+    name: Submit source media
+    from: studio-users
+    to: media-ingest
+    interaction: async
+    style: batch
+    confidence: documented
+    description: Studio workflows deliver mezzanine video, audio, and timed-text assets for inspection and transformation.
+    sources: [src-netflix-cosmos-platform, src-netflix-video-pipeline]
+    artifacts: [art-media-preparation]
+
+  - id: ingest-to-streaming-workflow
+    name: Start streaming asset workflow
+    from: media-ingest
+    to: streaming-workflow-orchestrator
+    interaction: async
+    style: command
+    confidence: documented
+    description: Arrival of a title initiates the workflow that produces member-streaming assets.
+    sources: [src-netflix-cosmos-platform, src-netflix-video-pipeline]
+    artifacts: [art-media-preparation]
+
+  - id: streaming-workflow-to-video-services
+    name: Orchestrate video processing
+    from: streaming-workflow-orchestrator
+    to: cosmos-video-services
+    interaction: async
+    style: command
+    protocol: Cosmos/Timestone
+    confidence: documented
+    description: Coordinates inspection, complexity analysis, ladder generation, encoding, validation, and quality measurement.
+    sources: [src-netflix-video-pipeline, src-netflix-ves]
+    artifacts: [art-media-preparation]
+
+  - id: video-services-to-packaging
+    name: Package encoded assets
+    from: cosmos-video-services
+    to: media-packaging
+    interaction: async
+    style: command
+    confidence: documented
+    description: Encoded audio, video, and timed-text outputs are handed to packaging for synchronized streaming containers.
+    sources: [src-netflix-video-pipeline, src-netflix-cloud-packaging]
+    artifacts: [art-media-preparation]
+
+  - id: packaging-to-media-store
+    name: Persist packaged media
+    from: media-packaging
+    to: media-object-store
+    interaction: async
+    style: batch
+    protocol: Amazon S3
+    confidence: documented
+    description: Packaging reads and writes encoded chunks and stores completed on-demand assets in cloud object storage.
+    sources: [src-netflix-cloud-packaging]
+    artifacts: [art-media-preparation]
+
+  - id: data-mesh-controller-to-pipeline
+    name: Provision data pipeline
+    from: data-mesh-controller
+    to: data-mesh-pipeline
+    interaction: async
+    style: command
+    confidence: documented
+    description: The controller deploys and manages source connectors, Kafka transports, Flink processors, and sinks from declarative configuration.
+    sources: [src-netflix-data-mesh]
+    artifacts: [art-data-ml-loop]
+
+  - id: fronting-kafka-to-data-mesh
+    name: Process application events
+    from: fronting-kafka
+    to: data-mesh-pipeline
+    interaction: async
+    style: stream
+    protocol: Kafka
+    confidence: documented
+    description: Flink processors consume schematized application and change-data events from Kafka transports.
+    sources: [src-netflix-data-mesh]
+    artifacts: [art-data-ml-loop]
+
+  - id: data-mesh-to-s3
+    name: Sink Iceberg tables
+    from: data-mesh-pipeline
+    to: s3-batch-sink
+    interaction: async
+    style: stream
+    protocol: Apache Iceberg on S3
+    confidence: documented
+    description: Data Mesh sink processors write transformed event data into S3-backed Apache Iceberg tables.
+    sources: [src-netflix-data-mesh]
+    artifacts: [art-data-ml-loop]
+
+  - id: maestro-to-metaflow
+    name: Orchestrate ML workflow
+    from: maestro
+    to: metaflow-platform
+    interaction: async
+    style: command
+    confidence: documented
+    description: Maestro provides production orchestration and event triggering for Metaflow projects.
+    sources: [src-netflix-maestro-techblog, src-netflix-metaflow-ml]
+    artifacts: [art-data-ml-loop]
+
+  - id: metaflow-to-s3
+    name: Read training data
+    from: metaflow-platform
+    to: s3-batch-sink
+    interaction: sync
+    style: batch
+    protocol: Apache Iceberg on S3
+    confidence: documented
+    description: Metaflow reads Parquet data resolved through Iceberg metadata for feature transformation, training, and batch inference.
+    sources: [src-netflix-metaflow-ml]
+    artifacts: [art-data-ml-loop]
+
+  - id: metaflow-to-recommendation
+    name: Deliver trained recommendation models
+    from: metaflow-platform
+    to: recommendation-service
+    interaction: async
+    style: batch
+    confidence: inferred
+    description: Production ML workflows make validated model outputs available to online recommendation capabilities; the exact serving handoff is not publicly specified.
+    sources: [src-netflix-metaflow-ml, netflix-tech-blog]
+    artifacts: [art-data-ml-loop]
+
+  - id: live-pipeline-to-packager
+    name: Send redundant live encodes
+    from: live-streaming-pipeline
+    to: live-packager
+    interaction: async
+    style: stream
+    confidence: documented
+    description: Independent regional pipelines provide encoded live media to their packagers.
+    sources: [src-netflix-live-architecture, src-netflix-live-origin]
+    artifacts: [art-live-delivery]
+
+  - id: live-packager-to-origin
+    name: Publish live segments
+    from: live-packager
+    to: live-origin
+    interaction: async
+    style: stream
+    protocol: HTTP PUT
+    confidence: documented
+    description: Packagers publish constant-duration segments and media-defect metadata to Live Origin.
+    sources: [src-netflix-live-origin]
+    artifacts: [art-live-delivery]
+
+  - id: live-origin-to-open-connect
+    name: Serve live segments to CDN
+    from: live-origin
+    to: open-connect
+    interaction: sync
+    style: request-response
+    protocol: HTTP GET
+    confidence: documented
+    description: Open Connect retrieves live segments selected across redundant pipelines from Live Origin for global delivery.
+    sources: [src-netflix-live-origin]
+    artifacts: [art-live-delivery]
+
+  - id: playback-to-ads-manager
+    name: Request ad decision
+    from: playback-service
+    to: netflix-ads-manager
+    interaction: sync
+    style: request-response
+    confidence: documented
+    description: Playback requests an ad break response decorated with member, session, and placement context.
+    sources: [src-netflix-ads-events]
+    artifacts: [art-ads-event-loop]
+
+  - id: ads-manager-to-ad-server
+    name: Select ads
+    from: netflix-ads-manager
+    to: netflix-ad-server
+    interaction: sync
+    style: request-response
+    protocol: VAST
+    confidence: documented
+    description: Ads Manager requests ad selections and converts the response into a client-oriented playback structure.
+    sources: [src-netflix-ads-events]
+    artifacts: [art-ads-event-loop]
+
+  - id: ads-manager-to-metadata-registry
+    name: Store ad tracking metadata
+    from: netflix-ads-manager
+    to: ads-metadata-registry
+    interaction: sync
+    style: request-response
+    protocol: Key-Value API
+    confidence: documented
+    description: Ad-serving metadata is persisted transiently while compact identifiers are placed in opaque client event tokens.
+    sources: [src-netflix-ads-events]
+    artifacts: [art-ads-event-loop]
+
+  - id: app-to-ads-events
+    name: Emit ad playback events
+    from: member-app
+    to: ads-event-pipeline
+    interaction: async
+    style: event
+    protocol: HTTPS/Kafka
+    confidence: documented
+    description: During ad playback, client devices emit tokenized impression and playback events through Netflix telemetry.
+    sources: [src-netflix-ads-events]
+    artifacts: [art-ads-event-loop]
+
+  - id: ads-events-to-metadata-registry
+    name: Resolve tracking metadata
+    from: ads-event-pipeline
+    to: ads-metadata-registry
+    interaction: sync
+    style: request-response
+    protocol: Key-Value API
+    confidence: documented
+    description: Event handlers resolve metadata referenced by the compact opaque token.
+    sources: [src-netflix-ads-events]
+    artifacts: [art-ads-event-loop]
+
+  - id: ads-events-to-vendors
+    name: Forward measurement events
+    from: ads-event-pipeline
+    to: ads-measurement-vendors
+    interaction: async
+    style: event
+    protocol: HTTPS
+    confidence: documented
+    description: Eligible tracking events are relayed to external measurement and verification vendors.
+    sources: [src-netflix-ads-events]
+    artifacts: [art-ads-event-loop]
+
+  - id: ads-events-to-fronting-kafka
+    name: Publish ads data
+    from: ads-event-pipeline
+    to: fronting-kafka
+    interaction: async
+    style: stream
+    protocol: Kafka
+    confidence: documented
+    description: Processed ads events feed internal frequency-capping, billing, reporting, and analytical consumers.
+    sources: [src-netflix-ads-events]
+    artifacts: [art-ads-event-loop]
+
+  - id: app-to-pushy
+    name: Maintain device messaging channel
+    from: member-app
+    to: pushy
+    interaction: sync
+    style: request-response
+    protocol: WebSocket
+    confidence: documented
+    description: Client devices maintain persistent bidirectional channels for backend push and device-to-device messaging.
+    sources: [src-netflix-pushy]
+
+  - id: pushy-to-fronting-kafka
+    name: Publish device connection events
+    from: pushy
+    to: fronting-kafka
+    interaction: async
+    style: event
+    protocol: Kafka
+    confidence: documented
+    description: Device connection information is emitted for account-scoped device discovery and subscriptions.
+    sources: [src-netflix-pushy]
+
 flows:
   - id: flow-browse-titles
     name: Browse and Discover Titles
@@ -1671,6 +2141,8 @@ flows:
         name: Gateway routes playback request
       - connection: playback-to-member
         name: Playback validates subscription entitlement
+      - connection: app-to-drm-licensing
+        name: Device acquires a DRM license
       - connection: playback-to-steering
         name: Playback requests appliance selection
       - connection: steering-to-cache-control
@@ -1833,6 +2305,82 @@ flows:
       - connection: billing-to-general-ledger
         name: Push aggregated daily revenue to General Ledger
         description: Daily revenue across all payment methods and gift cards is batched into the General Ledger for SOX-compliant financial reporting.
+
+  - id: flow-media-preparation
+    name: Source Media to Packaged Streaming Assets
+    confidence: documented
+    description: Studio source assets are ingested, processed by the Cosmos video services, packaged, and persisted for Open Connect distribution.
+    sources: [src-netflix-cosmos-platform, src-netflix-video-pipeline, src-netflix-ves, src-netflix-cloud-packaging]
+    artifacts: [art-media-preparation]
+    steps:
+      - connection: studio-to-media-ingest
+        name: Submit mezzanine assets
+      - connection: ingest-to-streaming-workflow
+        name: Start member-streaming workflow
+      - connection: streaming-workflow-to-video-services
+        name: Inspect, optimize, encode, and validate
+      - connection: video-services-to-packaging
+        name: Hand encoded outputs to packaging
+      - connection: packaging-to-media-store
+        name: Persist packaged assets in S3
+
+  - id: flow-data-mesh-ml
+    name: Event Data to ML Workflow
+    confidence: documented
+    description: Data Mesh transforms Kafka events into Iceberg tables that Maestro-orchestrated Metaflow projects use for production machine-learning workloads.
+    sources: [src-netflix-data-mesh, src-netflix-maestro-techblog, src-netflix-metaflow-ml]
+    artifacts: [art-data-ml-loop]
+    steps:
+      - connection: data-mesh-controller-to-pipeline
+        name: Provision pipeline resources
+      - connection: fronting-kafka-to-data-mesh
+        name: Consume application events
+      - connection: data-mesh-to-s3
+        name: Persist Iceberg tables
+      - connection: maestro-to-metaflow
+        name: Trigger ML workflow
+      - connection: metaflow-to-s3
+        name: Read training and inference data
+      - connection: metaflow-to-recommendation
+        name: Make validated model outputs available
+
+  - id: flow-live-delivery
+    name: Live Event Delivery
+    confidence: documented
+    description: Redundant regional live pipelines package segments, publish them to Live Origin, and deliver them through Open Connect to Netflix clients.
+    sources: [src-netflix-live-architecture, src-netflix-live-origin]
+    artifacts: [art-live-delivery]
+    steps:
+      - connection: live-pipeline-to-packager
+        name: Produce redundant live encodes
+      - connection: live-packager-to-origin
+        name: Publish inspected segments
+      - connection: live-origin-to-open-connect
+        name: Open Connect retrieves selected segments
+      - connection: app-to-open-connect
+        name: Client streams from Open Connect
+
+  - id: flow-ad-supported-playback
+    name: Ad-supported Playback and Measurement
+    confidence: documented
+    description: Playback obtains an ad decision, client devices render ads and emit tokenized events, and the event pipeline supports internal consumers and external measurement.
+    sources: [src-netflix-ads-events]
+    artifacts: [art-ads-event-loop]
+    steps:
+      - connection: playback-to-ads-manager
+        name: Request ad break decision
+      - connection: ads-manager-to-ad-server
+        name: Select ads
+      - connection: ads-manager-to-metadata-registry
+        name: Persist tracking metadata
+      - connection: app-to-ads-events
+        name: Emit client playback events
+      - connection: ads-events-to-metadata-registry
+        name: Resolve token metadata
+      - connection: ads-events-to-fronting-kafka
+        name: Feed internal ads consumers
+      - connection: ads-events-to-vendors
+        name: Notify measurement vendors
 
 sources:
   - id: netflix-tech-blog
@@ -2095,6 +2643,91 @@ sources:
     title: "Billing & Payments Engineering Meetup II"
     uri: https://netflixtechblog.com/billing-payments-engineering-meetup-ii-3bec782b3059
 
+  - id: src-netflix-drm-downloads
+    type: url
+    title: Scaling Event Sourcing for Netflix Downloads — Episode 1
+    uri: https://netflixtechblog.com/scaling-event-sourcing-for-netflix-downloads-episode-1-6bc1595c5595
+
+  - id: src-netflix-playapi-reliability
+    type: url
+    title: Enhancing Netflix Reliability with Service-Level Prioritized Load Shedding
+    uri: https://netflixtechblog.com/enhancing-netflix-reliability-with-service-level-prioritized-load-shedding-e735e6ce8f7d
+
+  - id: src-netflix-xp-platform
+    type: url
+    title: Experimentation Is a Major Focus of Data Science Across Netflix
+    uri: https://netflixtechblog.com/experimentation-is-a-major-focus-of-data-science-across-netflix-f67923f8e985
+
+  - id: src-netflix-cosmos-platform
+    type: url
+    title: The Netflix Cosmos Platform
+    uri: https://netflixtechblog.com/the-netflix-cosmos-platform-35c14d9351ad
+
+  - id: src-netflix-video-pipeline
+    type: url
+    title: Rebuilding Netflix Video Processing Pipeline with Microservices
+    uri: https://netflixtechblog.com/rebuilding-netflix-video-processing-pipeline-with-microservices-4e5e6310e359
+
+  - id: src-netflix-ves
+    type: url
+    title: The Making of VES — The Cosmos Microservice for Netflix Video Encoding
+    uri: https://netflixtechblog.com/the-making-of-ves-the-cosmos-microservice-for-netflix-video-encoding-946b9b3cd300
+
+  - id: src-netflix-cloud-packaging
+    type: url
+    title: Netflix Cloud Packaging in the Terabyte Era
+    uri: https://netflixtechblog.com/netflix-cloud-packaging-in-the-terabyte-era-d6869b4b84ae
+
+  - id: src-netflix-data-mesh
+    type: url
+    title: "Data Mesh: A Data Movement and Processing Platform at Netflix"
+    uri: https://netflixtechblog.com/data-mesh-a-data-movement-and-processing-platform-netflix-1288bcab2873
+
+  - id: src-netflix-maestro-techblog
+    type: url
+    title: Maestro — Netflix's Workflow Orchestrator
+    uri: https://netflixtechblog.com/maestro-netflixs-workflow-orchestrator-ee13a06f9c78
+
+  - id: src-netflix-metaflow-ml
+    type: url
+    title: Supporting Diverse ML Systems at Netflix
+    uri: https://netflixtechblog.com/supporting-diverse-ml-systems-at-netflix-2d2e6b6d205d
+
+  - id: src-netflix-live-architecture
+    type: url
+    title: "Behind the Streams: Live at Netflix"
+    uri: https://netflixtechblog.com/behind-the-streams-live-at-netflix-part-1-d23f917c2f40
+
+  - id: src-netflix-live-origin
+    type: url
+    title: Netflix Live Origin
+    uri: https://netflixtechblog.com/netflix-live-origin-41f1b0ad5371
+
+  - id: src-netflix-ads-events
+    type: url
+    title: "Behind the Scenes: Building a Robust Ads Event Processing Pipeline"
+    uri: https://netflixtechblog.com/behind-the-scenes-building-a-robust-ads-event-processing-pipeline-e4e86caf9249
+
+  - id: src-netflix-pushy
+    type: url
+    title: Pushy to the Limit — Evolving Netflix's WebSocket Proxy
+    uri: https://netflixtechblog.com/pushy-to-the-limit-evolving-netflixs-websocket-proxy-for-the-future-b468bc0ff658
+
+  - id: src-netflix-regional-evacuation
+    type: url
+    title: Evolving Regional Evacuation
+    uri: https://netflixtechblog.com/evolving-regional-evacuation-69e6cc1d24c6
+
+  - id: src-netflix-evcache-warming
+    type: url
+    title: Cache Warming — Agility for a Stateful Service
+    uri: https://netflixtechblog.com/cache-warming-agility-for-a-stateful-service-2d3b1da82642
+
+  - id: src-netflix-open-connect-cache-misses
+    type: url
+    title: Driving Content Delivery Efficiency Through Classifying Cache Misses
+    uri: https://netflixtechblog.com/driving-content-delivery-efficiency-through-classifying-cache-misses-ffcf08026b6c
+
 artifacts:
   - id: platform-overview
     type: markdown
@@ -2251,10 +2884,13 @@ artifacts:
         participant CC as Cache Control
         participant C as Client App
         participant PB as Playback Services
+        participant DRM as DRM Licensing Services
         participant ST as Steering Service
         OCA->>CC: Report health, routes and stored files
         C->>PB: Request playback
-        PB->>PB: Check authorization and licensing
+        PB->>PB: Check playback authorization
+        C->>DRM: Request title and device license
+        DRM-->>C: Return short-lived playback license
         PB->>ST: Request appliance selection
         ST->>CC: Read health, routes and file availability
         ST-->>PB: Appliance URLs
@@ -2313,3 +2949,54 @@ artifacts:
         P-->>B: Payment result (classify retries if failed)
         B->>M: Emit entitlement, grace period or hold event
         B->>GL: Push aggregated daily revenue feed
+
+  - id: art-media-preparation
+    type: mermaid
+    format: mermaid
+    title: Source Media to Packaged Assets
+    content: |
+      flowchart LR
+        Studio[Studio Source Assets] --> Ingest[Media Ingest]
+        Ingest --> Orch[Streaming Workflow Orchestrator]
+        Orch --> Video[Cosmos Video Services]
+        Video --> Package[Media Packaging]
+        Package --> Store[Media Object Store on S3]
+        Store --> CDN[Open Connect Distribution]
+
+  - id: art-data-ml-loop
+    type: mermaid
+    format: mermaid
+    title: Data Mesh and ML Workflow
+    content: |
+      flowchart LR
+        Controller[Data Mesh Controller] --> Pipeline[Kafka and Flink Pipeline]
+        Kafka[Fronting Kafka] --> Pipeline
+        Pipeline --> Iceberg[Iceberg Tables on S3]
+        Maestro[Maestro] --> Metaflow[Metaflow ML Platform]
+        Iceberg --> Metaflow
+        Metaflow --> Recommendation[Recommendation Service]
+
+  - id: art-live-delivery
+    type: mermaid
+    format: mermaid
+    title: Live Event Delivery
+    content: |
+      flowchart LR
+        Pipelines[Redundant Regional Live Pipelines] --> Packager[Live Packager]
+        Packager --> Origin[Netflix Live Origin]
+        Origin --> CDN[Open Connect]
+        CDN --> Client[Netflix Client]
+
+  - id: art-ads-event-loop
+    type: mermaid
+    format: mermaid
+    title: Ad-supported Playback and Event Processing
+    content: |
+      flowchart LR
+        Playback[Playback Services] --> Manager[Netflix Ads Manager]
+        Manager --> Server[Netflix Ad Server]
+        Manager --> Registry[Ads Metadata Registry]
+        Client[Netflix Client] --> Events[Ads Event Pipeline]
+        Events --> Registry
+        Events --> Kafka[Internal Kafka Consumers]
+        Events --> Vendors[Measurement Vendors]

@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { defaultPerspectiveId } from './model'
 import { parseArchitecture } from './parse'
-import sample from './sample.yaml?raw'
+import example from './example.yaml?raw'
 
 const doc = (body: string) => `schemaVersion: "1.0"\ndocument:\n  id: d\n  name: D\n${body}`
 
 describe('parseArchitecture', () => {
-  it('parses the sample without errors', () => {
-    const { architecture, diagnostics } = parseArchitecture(sample)
+  it('parses the example without errors', () => {
+    const { architecture, diagnostics } = parseArchitecture(example)
     expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([])
     expect(Object.keys(architecture!.components)).toContain('member-service')
     expect(architecture!.groups.clients.members).toContain('member-service')

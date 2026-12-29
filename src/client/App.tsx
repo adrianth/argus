@@ -82,7 +82,7 @@ import {
   type ToolbarFit,
   type ToolbarMetrics,
 } from './toolbarFit'
-import sampleYaml from './sample.yaml?raw'
+import exampleYaml from './example.yaml?raw'
 import promptTemplate from '../../resources/prompts/argus-prompt-template.md?raw'
 import logoUrl from '../../resources/images/logo.svg'
 
@@ -1573,7 +1573,7 @@ export default function App() {
                 >
                   <UiIcon name={promptCopied ? 'check' : 'copy'} /> {promptCopied ? 'Copied!' : 'Copy AI prompt'}
                 </button>
-                <button title="Load a built-in sample architecture to explore" onClick={() => loadText('sample.yaml', sampleYaml)}>Load sample YAML</button>
+                <button title="Load a built-in example architecture to explore" onClick={() => loadText('example.yaml', exampleYaml)}>Load example YAML</button>
               </div>
               {urlLoading && <p>Loading YAML from URL…</p>}
               {urlError && (
