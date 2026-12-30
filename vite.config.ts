@@ -45,5 +45,13 @@ export default defineConfig({
       },
     },
   },
-  test: { environment: 'node' },
+  test: {
+    environment: 'node',
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html'],
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['**/*.test.ts', 'src/**/*.d.ts'],
+    },
+  },
 })

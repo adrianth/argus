@@ -41,6 +41,7 @@
     "demo:extension": "npm run build && node dist-server/cli.js examples/demo-extension/diagram.yaml --config examples/demo-extension/argus.config.yaml --open",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "typecheck": "tsc --noEmit && tsc -p src/server/tsconfig.json --noEmit",
     "prepublishOnly": "npm run build && npm test"
   },
@@ -56,6 +57,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "@xyflow/react": "^13.0.3",
     "elkjs": "^0.12.2",
     "html-to-image": "^1.11.13",

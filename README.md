@@ -3,6 +3,12 @@
   <a href="https://adrianth.github.io/argus/"><picture><source media="(prefers-color-scheme: dark)" srcset="resources/images/wordmark-dark.svg"><img src="resources/images/wordmark-light.svg" alt="Argus" height="72" align="middle"></picture></a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/adrianth/argus/actions/workflows/ci.yml"><img src="https://github.com/adrianth/argus/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://www.npmjs.com/package/argus-diagrams"><img src="https://img.shields.io/npm/v/argus-diagrams.svg" alt="npm version"></a>
+  <a href="https://adrianth.github.io/argus/"><img src="https://img.shields.io/badge/demo-live-brightgreen" alt="Live demo"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"></a>
+</p>
 
 ## Architecture diagrams that stay true and tell the whole story
 
