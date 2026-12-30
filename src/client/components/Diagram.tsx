@@ -395,6 +395,37 @@ export function constrainViewportToDiagram(
   }
 }
 
+/**
+ * Screen margin kept between a focused entity and the viewport edges: the same boundary padding a selection fit uses,
+ * shrunk only when the entity is too large to keep that margin on both axes.
+ */
+export function focusMarginPx(
+  entityScreenSize: { width: number; height: number },
+  size: { width: number; height: number },
+): number {
+  return Math.max(
+    0,
+    Math.min(SELECTION_FIT_BOUNDARY_PADDING_PX, (size.width - entityScreenSize.width) / 2, (size.height - entityScreenSize.height) / 2),
+  )
+}
+
+/** Smallest pan (zoom unchanged) that keeps `bounds` at least `margin` screen px inside every edge of `size`, or null if no pan is needed. */
+export function viewportPannedToKeepInView(
+  bounds: { x: number; y: number; width: number; height: number },
+  viewport: Viewport,
+  size: { width: number; height: number },
+  margin: number,
+): Viewport | null {
+  const left = bounds.x * viewport.zoom + viewport.x
+  const top = bounds.y * viewport.zoom + viewport.y
+  const right = left + bounds.width * viewport.zoom
+  const bottom = top + bounds.height * viewport.zoom
+  const dx = left < margin ? margin - left : right > size.width - margin ? size.width - margin - right : 0
+  const dy = top < margin ? margin - top : bottom > size.height - margin ? size.height - margin - bottom : 0
+  if (dx === 0 && dy === 0) return null
+  return { x: viewport.x + dx, y: viewport.y + dy, zoom: viewport.zoom }
+}
+
 export interface FullscreenDocument {
   fullscreenElement?: Element | null
   webkitFullscreenElement?: Element | null
@@ -891,6 +922,7 @@ interface Props {
   onCloseFlow?: () => void
   showSidebarButton?: boolean
   onReopenSidebar?: () => void
+  onToggleSidebar?: () => void
   onRecordCommand?: (command: HistoryCommand) => void
   historyHandleRef?: RefObject<DiagramHistoryHandle | null>
   showControls?: boolean
@@ -900,6 +932,9 @@ interface Props {
 
 const CONNECTED_NODE_Z = 2400
 const SELECTED_NODE_Z = 2500
+// Components inside an active container sit just below the selected component, so the selected component's
+// hover pop-up and outline are never covered by its siblings in the same container.
+const ACTIVE_CONTAINER_NODE_Z = SELECTED_NODE_Z - 1
 const SELECTED_CONTAINER_Z = 1200
 const NESTED_CONTAINER_Z = SELECTED_CONTAINER_Z + 1
 // Hovered expanded groups sit above default elements, unrelated edge labels (1100), active/selected containers (1200),
@@ -1527,8 +1562,9 @@ export function reconcilePostFitDragChanges<N extends Node = FlowNode>(
 /**
  * Computes the multi-selection for Cmd/Ctrl+A:
  * - If any containers are selected, selects all visible components that are direct or indirect children of those containers.
+ * - Otherwise, if all visible components in the diagram are already selected, returns an empty set to deselect everything.
  * - Otherwise, selects all visible components in the diagram.
- * Containers themselves are unselected in both cases.
+ * Containers themselves are unselected in all cases.
  */
 export function componentsToSelectAll(
   nodes: readonly { id: string; type?: string; parentId?: string; hidden?: boolean; data?: { componentId?: string } | object }[],
@@ -1558,6 +1594,9 @@ export function componentsToSelectAll(
     if (n.type === 'component' && !n.hidden && (hasSelectedAncestor ? hasSelectedAncestor(n.parentId) : true)) {
       ids.add(nodeEntityId(n))
     }
+  }
+  if (selectedContainers.size === 0 && ids.size > 0 && [...ids].every((id) => selectedIds.has(id))) {
+    return new Set()
   }
   return ids
 }
@@ -1775,7 +1814,8 @@ export function computeNodeZIndex(
   if (node.type === 'container') {
     const collapsed = !!node.data && 'collapsed' in node.data && !!node.data.collapsed
     if (hovered && collapsed) return HOVERED_NODE_Z
-    if ((selected || inActiveContainer) && collapsed) return SELECTED_NODE_Z
+    if (selected && collapsed) return SELECTED_NODE_Z
+    if (inActiveContainer && collapsed) return ACTIVE_CONTAINER_NODE_Z
     if (connected && collapsed) return CONNECTED_NODE_Z
     if (inHoveredContainer && collapsed) return HOVERED_CONTAINER_NODE_Z
     if (isActiveContainer) return inActiveContainer ? NESTED_CONTAINER_Z + Math.max(0, depth - 1) : SELECTED_CONTAINER_Z
@@ -1786,7 +1826,7 @@ export function computeNodeZIndex(
   // Keep a selected component and its outline below its attached connections, even while hovered.
   if (selected) return SELECTED_NODE_Z
   if (hovered) return HOVERED_NODE_Z
-  if (inActiveContainer) return SELECTED_NODE_Z
+  if (inActiveContainer) return ACTIVE_CONTAINER_NODE_Z
   if (connected) return CONNECTED_NODE_Z
   if (inHoveredContainer) return HOVERED_CONTAINER_NODE_Z
   return node.zIndex
@@ -1872,6 +1912,7 @@ export interface DiagramTopRightControlsProps {
   onStep?: (index: number) => void
   onCloseFlow?: () => void
   showSidebarButton?: boolean
+  canReopenSidebar?: boolean
   onReopenSidebar?: () => void
 }
 
@@ -1881,6 +1922,7 @@ export function DiagramTopRightControls({
   onStep,
   onCloseFlow,
   showSidebarButton = false,
+  canReopenSidebar = false,
   onReopenSidebar,
 }: DiagramTopRightControlsProps) {
   const showFlowSteps = Boolean(flow && flow.steps.length > 0 && onStep)
@@ -1934,12 +1976,121 @@ export function DiagramTopRightControls({
           type="button"
           className="diagram-reopen-sidebar"
           onClick={onReopenSidebar}
-          title="Show sidebar (S)"
+          disabled={!canReopenSidebar}
+          title={canReopenSidebar ? 'Show sidebar (S)' : 'Show sidebar (select an entity first)'}
           aria-label="Show sidebar"
         >
           <UiIcon name="panel-right-open" size={16} />
         </button>
       )}
+    </div>
+  )
+}
+
+export interface DiagramOverlaysMenuPanelProps {
+  showGrid: boolean
+  onToggleGrid: () => void
+  showLifecycleBadges: boolean
+  onToggleLifecycleBadges: () => void
+  showConfidenceBadges: boolean
+  onToggleConfidenceBadges: () => void
+  showSidebar?: boolean
+  onToggleSidebar?: () => void
+  canCollapseAll: boolean
+  onCollapseAll: () => void
+  canExpandAll: boolean
+  onExpandAll: () => void
+  separateCrowdedConnections: boolean
+  onToggleSeparateCrowdedConnections: () => void
+  connectorStyle: ConnectorStyle
+  onConnectorStyleChange: (style: ConnectorStyle) => void
+}
+
+export function DiagramOverlaysMenuPanel({
+  showGrid,
+  onToggleGrid,
+  showLifecycleBadges,
+  onToggleLifecycleBadges,
+  showConfidenceBadges,
+  onToggleConfidenceBadges,
+  showSidebar = true,
+  onToggleSidebar,
+  canCollapseAll,
+  onCollapseAll,
+  canExpandAll,
+  onExpandAll,
+  separateCrowdedConnections,
+  onToggleSeparateCrowdedConnections,
+  connectorStyle,
+  onConnectorStyleChange,
+}: DiagramOverlaysMenuPanelProps) {
+  return (
+    <div className="controls-menu-panel" role="group" aria-label="Display options">
+      <div className="controls-menu-section-label">Display</div>
+      <label className="controls-menu-option" title="Toggle lifecycle badges (L)">
+        <input type="checkbox" checked={showLifecycleBadges} onChange={onToggleLifecycleBadges} />
+        <span>Lifecycle badges</span>
+      </label>
+      <label className="controls-menu-option">
+        <input type="checkbox" checked={showConfidenceBadges} onChange={onToggleConfidenceBadges} />
+        <span>Confidence badges</span>
+      </label>
+      {onToggleSidebar && (
+        <label className="controls-menu-option" title="Toggle sidebar (S)">
+          <input type="checkbox" checked={showSidebar} onChange={onToggleSidebar} />
+          <span>Sidebar</span>
+        </label>
+      )}
+      <label className="controls-menu-option">
+        <input type="checkbox" checked={showGrid} onChange={onToggleGrid} />
+        <span>Grid</span>
+      </label>
+      <div className="controls-menu-divider" role="separator" />
+      <div className="controls-menu-section-label">Groups</div>
+      <button
+        type="button"
+        className="controls-menu-option"
+        disabled={!canCollapseAll}
+        onClick={onCollapseAll}
+      >
+        <UiIcon name="copy-minus" size={15} className="controls-menu-icon" />
+        <span>Collapse all</span>
+      </button>
+      <button
+        type="button"
+        className="controls-menu-option"
+        disabled={!canExpandAll}
+        onClick={onExpandAll}
+      >
+        <UiIcon name="copy-plus" size={15} className="controls-menu-icon" />
+        <span>Expand all</span>
+      </button>
+      <div className="controls-menu-divider" role="separator" />
+      <div className="controls-menu-section-label">Connectors</div>
+      <label className="controls-menu-option">
+        <input
+          type="checkbox"
+          checked={separateCrowdedConnections}
+          onChange={onToggleSeparateCrowdedConnections}
+        />
+        <span>Separate crowded connections</span>
+      </label>
+      {CONNECTOR_STYLES.map((style) => (
+        <label key={style} className="controls-menu-option">
+          <input
+            type="radio"
+            name="argus-connector-style"
+            value={style}
+            checked={connectorStyle === style}
+            onChange={() => onConnectorStyleChange(style)}
+          />
+          <svg className="controls-connector-icon" viewBox="0 0 24 12" width="24" height="12" aria-hidden="true">
+            {style === 'straight' && <path d="M2 10 L22 2" />}
+            {style === 'sinusoid' && <path d="M2 10 C12 10 12 2 22 2" />}
+          </svg>
+          <span>{CONNECTOR_STYLE_LABELS[style]}</span>
+        </label>
+      ))}
     </div>
   )
 }
@@ -1963,6 +2114,7 @@ export function Diagram({
   onCloseFlow,
   showSidebarButton = false,
   onReopenSidebar,
+  onToggleSidebar,
   onRecordCommand,
   historyHandleRef,
   showControls = true,
@@ -2343,7 +2495,7 @@ export function Diagram({
   }, [documentKey ?? arch, flow, layout, perspectiveId])
 
   const isFullyVisible = useCallback(
-    (id: string) => {
+    (id: string, margin: number) => {
       const node = getInternalNode(id)
       if (!node) return false
       const { x, y, zoom } = getViewport()
@@ -2353,7 +2505,7 @@ export function Diagram({
       const top = ny * zoom + y
       const right = left + (node.measured.width ?? 0) * zoom
       const bottom = top + (node.measured.height ?? 0) * zoom
-      return left >= 0 && top >= 0 && right <= width && bottom <= height
+      return left >= margin && top >= margin && right <= width - margin && bottom <= height - margin
     },
     [getInternalNode, getViewport, store],
   )
@@ -2421,12 +2573,14 @@ export function Diagram({
         fitDiagram(300, undefined, req.ids)
         return
       }
-      if (req.onlyIfHidden && req.ids.every(isFullyVisible)) return
       const targetNodes = req.ids.map((id) => getInternalNode(id)).filter((n): n is NonNullable<typeof n> => n != null)
-      if (targetNodes.length > 0) {
-        const { x, y, zoom } = getViewport()
-        const { width, height } = store.viewportStore.getState()
-        const bounds = getNodesBounds(targetNodes)
+      const { x, y, zoom } = getViewport()
+      const { width, height } = store.viewportStore.getState()
+      const bounds = targetNodes.length > 0 ? getNodesBounds(targetNodes) : null
+      // Keep the same boundary padding a selection fit leaves, so a focused entity never sits against the viewport edge.
+      const margin = bounds ? focusMarginPx({ width: bounds.width * zoom, height: bounds.height * zoom }, { width, height }) : 0
+      if (req.onlyIfHidden && req.ids.every((id) => isFullyVisible(id, margin))) return
+      if (bounds) {
         if (req.zoomToReadable) {
           if (width > 0 && height > 0 && bounds.width > 0 && bounds.height > 0) {
             const next = computeReadableFocusViewport(bounds, { width, height }, zoom)
@@ -2434,19 +2588,11 @@ export function Diagram({
             return
           }
         } else {
-          const pad = FOCUS_PADDING
           const bw = bounds.width * zoom
           const bh = bounds.height * zoom
-          if (bw + pad * 2 <= width && bh + pad * 2 <= height) {
-            const left = bounds.x * zoom + x
-            const top = bounds.y * zoom + y
-            const right = left + bw
-            const bottom = top + bh
-            const dx = left < pad ? pad - left : right > width - pad ? width - pad - right : 0
-            const dy = top < pad ? pad - top : bottom > height - pad ? height - pad - bottom : 0
-            if (dx !== 0 || dy !== 0) {
-              void setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 500 })
-            }
+          if (bw + margin * 2 <= width && bh + margin * 2 <= height) {
+            const pan = viewportPannedToKeepInView(bounds, { x, y, zoom }, { width, height }, margin)
+            if (pan) void setViewport(pan, { duration: 500 })
             return
           }
           if (width > 0 && height > 0 && bounds.width > 0 && bounds.height > 0) {
@@ -2477,18 +2623,6 @@ export function Diagram({
       )
     },
     [applyFocus],
-  )
-
-  const fitAfterResize = useCallback(
-    (nodeIds: readonly string[]) => {
-      const token = ++focusFrameIdRef.current
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          if (focusFrameIdRef.current === token) fitDiagram(300, undefined, nodeIds)
-        }),
-      )
-    },
-    [fitDiagram],
   )
 
   useEffect(() => {
@@ -3511,6 +3645,8 @@ export function Diagram({
     [nodes, edges, selectedIds, selection, containersHoldingSelection],
   )
 
+  const hasFitSelection = fitSelectionNodeIds.length > 0
+
   const handleFitView = useCallback(() => {
     fullscreenRecenterRef.current?.cancel()
     savedFullscreenViewRef.current = null
@@ -3660,13 +3796,12 @@ export function Diagram({
       const entityId = targetNode ? nodeEntityId(targetNode) : targetNodeId
       if (multiSelection.size > 0) onMultiSelectionChange(new Set())
       onSelect({ type: 'entity', id: entityId })
-      if (selection === null) fitAfterResize([targetNodeId])
-      else {
-        focusFrameIdRef.current++
-        fitDiagram(300, undefined, [targetNodeId])
-      }
+      // Same focus logic as clicking a component: pan only as far as needed to bring it into view with padding.
+      const req: FocusRequest = { ids: [targetNodeId], nonce: 0, onlyIfHidden: true }
+      if (selection === null) focusAfterResize(req)
+      else applyFocus(req)
     },
-    [selectedNodeIds, multiSelection, onMultiSelectionChange, onSelect, selection, fitAfterResize, fitDiagram],
+    [selectedNodeIds, multiSelection, onMultiSelectionChange, onSelect, selection, applyFocus, focusAfterResize],
   )
 
   return (
@@ -3886,89 +4021,47 @@ export function Diagram({
           onStep={onStep}
           onCloseFlow={onCloseFlow}
           showSidebarButton={showSidebarButton}
+          canReopenSidebar={Boolean(selection || flow)}
           onReopenSidebar={onReopenSidebar}
         />
         {showControls && (
           <Controls showInteractive={false} showFitView={false} showZoom={false}>
             <ControlButton
               onClick={handleFitView}
-              title={fitSelectionNodeIds.length > 0 ? 'Fit selection to view (Shift+F)' : 'Fit view (Shift+F)'}
-              aria-label={fitSelectionNodeIds.length > 0 ? 'Fit selection to view' : 'Fit view'}
+              title={hasFitSelection ? 'Fit selection into view (Shift+F)' : 'Fit view (Shift+F)'}
+              aria-label={hasFitSelection ? 'Fit selection into view' : 'Fit view'}
             >
-              <UiIcon name="scan" size={19} />
+              <UiIcon name={hasFitSelection ? 'scan-square' : 'scan'} size={19} />
             </ControlButton>
             <div className="controls-menu" ref={overlaysMenuRef}>
               <ControlButton
                 onClick={() => setOverlaysMenuOpen((o) => !o)}
-                title="Overlays & visualization"
-                aria-label="Overlays & visualization"
+                title="Display options"
+                aria-label="Display options"
                 aria-haspopup="dialog"
                 aria-expanded={overlaysMenuOpen}
               >
                 <UiIcon name="eye" size={19} />
               </ControlButton>
               {overlaysMenuOpen && (
-                <div className="controls-menu-panel" role="group" aria-label="Overlays & visualization">
-                  <div className="controls-menu-section-label">Overlays</div>
-                  <label className="controls-menu-option">
-                    <input type="checkbox" checked={showGrid} onChange={toggleGrid} />
-                    <span>Grid</span>
-                  </label>
-                  <label className="controls-menu-option" title="Toggle lifecycle badges (L)">
-                    <input type="checkbox" checked={showLifecycleBadges} onChange={toggleLifecycleBadges} />
-                    <span>Lifecycle</span>
-                  </label>
-                  <label className="controls-menu-option">
-                    <input type="checkbox" checked={showConfidenceBadges} onChange={toggleConfidenceBadges} />
-                    <span>Confidence</span>
-                  </label>
-                  <div className="controls-menu-divider" role="separator" />
-                  <div className="controls-menu-section-label">Groups</div>
-                  <button
-                    type="button"
-                    className="controls-menu-option"
-                    disabled={!canCollapseAll}
-                    onClick={collapseAllGroups}
-                  >
-                    <UiIcon name="copy-minus" size={15} className="controls-menu-icon" />
-                    <span>Collapse all</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="controls-menu-option"
-                    disabled={!canExpandAll}
-                    onClick={expandAllGroups}
-                  >
-                    <UiIcon name="copy-plus" size={15} className="controls-menu-icon" />
-                    <span>Expand all</span>
-                  </button>
-                  <div className="controls-menu-divider" role="separator" />
-                  <div className="controls-menu-section-label">Connectors</div>
-                  <label className="controls-menu-option">
-                    <input
-                      type="checkbox"
-                      checked={separateCrowdedConnections}
-                      onChange={toggleSeparateCrowdedConnections}
-                    />
-                    <span>Separate crowded connections</span>
-                  </label>
-                  {CONNECTOR_STYLES.map((style) => (
-                    <label key={style} className="controls-menu-option">
-                      <input
-                        type="radio"
-                        name="argus-connector-style"
-                        value={style}
-                        checked={connectorStyle === style}
-                        onChange={() => setConnectorStyle(style)}
-                      />
-                      <svg className="controls-connector-icon" viewBox="0 0 24 12" width="24" height="12" aria-hidden="true">
-                        {style === 'straight' && <path d="M2 10 L22 2" />}
-                        {style === 'sinusoid' && <path d="M2 10 C12 10 12 2 22 2" />}
-                      </svg>
-                      <span>{CONNECTOR_STYLE_LABELS[style]}</span>
-                    </label>
-                  ))}
-                </div>
+                <DiagramOverlaysMenuPanel
+                  showGrid={showGrid}
+                  onToggleGrid={toggleGrid}
+                  showLifecycleBadges={showLifecycleBadges}
+                  onToggleLifecycleBadges={toggleLifecycleBadges}
+                  showConfidenceBadges={showConfidenceBadges}
+                  onToggleConfidenceBadges={toggleConfidenceBadges}
+                  showSidebar={!showSidebarButton}
+                  onToggleSidebar={onToggleSidebar}
+                  canCollapseAll={canCollapseAll}
+                  onCollapseAll={collapseAllGroups}
+                  canExpandAll={canExpandAll}
+                  onExpandAll={expandAllGroups}
+                  separateCrowdedConnections={separateCrowdedConnections}
+                  onToggleSeparateCrowdedConnections={toggleSeparateCrowdedConnections}
+                  connectorStyle={connectorStyle}
+                  onConnectorStyleChange={setConnectorStyle}
+                />
               )}
             </div>
             <ControlButton

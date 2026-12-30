@@ -17,6 +17,7 @@ import {
   formatLayoutLabel,
   layoutForOuterInner,
   nodeNameRect,
+  packRectangles,
   snapToGrid,
   splitLayoutKind,
   type Box,
@@ -576,5 +577,62 @@ describe('computeLayout grid alignment', () => {
         expect(gapBetween(boxes.get(s)!, boxes.get(t)!), `${kind}: ${s}→${t}`).toBeGreaterThanOrEqual(LINKED_CARD_GAP - GRID_SIZE)
       }
     }
+  })
+
+  describe('packRectangles', () => {
+    it('handles empty and single-item inputs', () => {
+      expect(packRectangles([], 45)).toEqual({ placed: [], width: 0, height: 0 })
+      expect(packRectangles([{ id: 'only', width: 225, height: 90 }], 45)).toEqual({
+        placed: [{ id: 'only', x: 0, y: 0, width: 225, height: 90 }],
+        width: 225,
+        height: 90,
+      })
+    })
+
+    it('packs uniform rectangles in original order with exact gaps', () => {
+      const items = Array.from({ length: 6 }, (_, i) => ({ id: `c${i}`, width: 195, height: 60 }))
+      const res = packRectangles(items, 45)
+      expect(res.placed.map((p) => p.id)).toEqual(items.map((i) => i.id))
+      for (let i = 0; i < res.placed.length; i++) {
+        for (let j = i + 1; j < res.placed.length; j++) {
+          const a = res.placed[i]
+          const b = res.placed[j]
+          const sep = Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width), b.y - (a.y + a.height), a.y - (b.y + b.height))
+          expect(sep).toBeGreaterThanOrEqual(45)
+        }
+      }
+    })
+
+    it('tucks smaller groups into open vertical pockets rather than leaving shelf-row dead space', () => {
+      const groups = [
+        { id: 'channels', width: 420, height: 330 },
+        { id: 'orch', width: 840, height: 615 },
+        { id: 'sesame', width: 630, height: 480 },
+        { id: 'ocs', width: 1050, height: 360 },
+        { id: 'delivery', width: 225, height: 315 },
+        { id: 'drivethru', width: 225, height: 315 },
+        { id: 'datastores', width: 630, height: 615 },
+        { id: 'adjacent', width: 420, height: 240 },
+      ]
+      const res = packRectangles(groups, 45)
+      expect(res.placed).toHaveLength(groups.length)
+
+      // No overlaps and at least 45px clearance between every pair, all grid-aligned.
+      for (let i = 0; i < res.placed.length; i++) {
+        const a = res.placed[i]
+        expect(a.x % GRID_SIZE).toBe(0)
+        expect(a.y % GRID_SIZE).toBe(0)
+        for (let j = i + 1; j < res.placed.length; j++) {
+          const b = res.placed[j]
+          const sep = Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width), b.y - (a.y + a.height), a.y - (b.y + b.height))
+          expect(sep).toBeGreaterThanOrEqual(45)
+        }
+      }
+
+      // Shelf-based packing puts these 8 groups into 2280×1575 (~54.7% fill); 2D MaxRects packs >70% fill.
+      const sumArea = groups.reduce((s, g) => s + g.width * g.height, 0)
+      expect(sumArea / (res.width * res.height)).toBeGreaterThan(0.7)
+      expect(Math.max(res.width / 1.5, res.height)).toBeLessThan(1400)
+    })
   })
 })

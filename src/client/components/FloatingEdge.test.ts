@@ -310,8 +310,18 @@ describe('bidirectional edge label positioning', () => {
     const shortSize = estimateEdgeLabelSize({ label: 'Short' })
     const wrappedSize = estimateEdgeLabelSize({ label: 'Very long bidirectional edge label that wraps onto two lines' })
     expect(shortSize.width).toBeLessThan(220)
-    expect(wrappedSize.width).toBe(220)
+    // Text column capped at 220px, plus 16px horizontal padding and border.
+    expect(wrappedSize.width).toBe(220 + 16)
     expect(wrappedSize.height).toBeGreaterThan(shortSize.height)
+  })
+
+  it('adds badge slots beside a capped label instead of counting them against the text cap', () => {
+    const label = 'A very long connection name that always wraps onto a second line in the label'
+    const bare = estimateEdgeLabelSize({ label })
+    const badged = estimateEdgeLabelSize({ label, lifecycle: 'deprecated', confidence: 'documented' }, true, true)
+    // Two badge slots of 3 chars (6px each) beside the 220px text column.
+    expect(badged.width).toBe(bare.width + 2 * 3 * 6)
+    expect(badged.height).toBe(bare.height)
   })
 })
 

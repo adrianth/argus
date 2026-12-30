@@ -42,7 +42,7 @@ export const INNER_LAYOUT_HINT =
 const OUTER_DESCRIPTIONS: Readonly<Record<OuterLayout, string>> = {
   stress:
     'Places connected groups and components near each other and pushes unrelated ones apart, aiming for even line lengths. Good for spotting clusters.',
-  grid: 'Packs groups and components into compact rows, ignoring connections. Good for a space-efficient overview.',
+  grid: 'Packs groups and components tightly into a 2D grid to minimize wasted space, reordering groups if needed and ignoring connections. Good for a space-efficient overview.',
   'layered-down':
     'Arranges groups and components in rows so connections flow from top to bottom, with as few line crossings as possible. Good for request paths and pipelines.',
   'layered-right':
@@ -579,7 +579,6 @@ function buildElkGraph(
 ): ElkNode {
   const childrenOf = childrenByParent(nodes)
   const leafCount = leafCountOf(nodes)
-  const t = smallGraphFactor(leafCount)
   const { outer, inner } = splitLayoutKind(kind)
   const unified = inner === 'unified'
   const topLevel = childrenOf.get(undefined) ?? []
@@ -590,20 +589,16 @@ function buildElkGraph(
     leafCount,
     unified ? spacing : spacingForChildren(topLevel, spacing),
   )
-  // Intermediate groups always pack expanded child groups; keep their gaps independent of the slider.
-  const innerGrid = gridOptions(snapUpToGrid(lerpInt(20, 45, t)))
 
   const build = (n: GNode): ElkNode => {
     const kids = childrenOf.get(n.id)
     const fixed = prelaid.get(n.id)
     if (fixed) return { id: n.id, width: fixed.width, height: fixed.height }
     if (n.kind === 'group' && !n.collapsed) {
-      // Leaf groups are pre-laid, so the rest pack their members in a 2D grid to avoid tall 1-column towers.
-      const groupOpts = unified ? outerOpts : innerGrid
       return {
         id: n.id,
         layoutOptions: {
-          ...groupOpts,
+          ...outerOpts,
           'elk.padding': `[top=${tops.get(n.id) ?? CONTAINER_PADDING.top},left=${CONTAINER_PADDING.left},bottom=${CONTAINER_PADDING.bottom},right=${CONTAINER_PADDING.right}]`,
         },
         children: kids?.map(build) ?? [],
@@ -638,6 +633,179 @@ function buildElkGraph(
   return root
 }
 
+export interface PackItem {
+  id: string
+  width: number
+  height: number
+}
+
+export interface PackedRect extends PackItem {
+  x: number
+  y: number
+}
+
+export interface PackResult {
+  placed: PackedRect[]
+  width: number
+  height: number
+}
+
+type PackHeuristic = 'top-left' | 'bottom-left' | 'bssf'
+
+function maxRectsPack(
+  items: readonly PackItem[],
+  maxWidth: number,
+  gap: number,
+  heuristic: PackHeuristic,
+): PackResult | null {
+  const binWidth = maxWidth + gap
+  let free: { x: number; y: number; w: number; h: number }[] = [
+    { x: 0, y: 0, w: binWidth, h: Number.MAX_SAFE_INTEGER / 2 },
+  ]
+  const placed: PackedRect[] = []
+  for (const item of items) {
+    const iw = item.width + gap
+    const ih = item.height + gap
+    let bestIdx = -1
+    let bestScore1 = Infinity
+    let bestScore2 = Infinity
+    for (let i = 0; i < free.length; i++) {
+      const r = free[i]
+      if (r.w < iw || r.h < ih) continue
+      let s1: number
+      let s2: number
+      if (heuristic === 'top-left') {
+        s1 = r.y
+        s2 = r.x
+      } else if (heuristic === 'bottom-left') {
+        s1 = r.y + ih
+        s2 = r.x
+      } else {
+        s1 = Math.min(r.w - iw, r.h - ih)
+        s2 = r.y * 1e6 + r.x
+      }
+      if (s1 < bestScore1 || (s1 === bestScore1 && s2 < bestScore2)) {
+        bestScore1 = s1
+        bestScore2 = s2
+        bestIdx = i
+      }
+    }
+    if (bestIdx === -1) return null
+    const { x: px, y: py } = free[bestIdx]
+    placed.push({ id: item.id, x: px, y: py, width: item.width, height: item.height })
+    const nextFree: { x: number; y: number; w: number; h: number }[] = []
+    for (const f of free) {
+      if (px >= f.x + f.w || px + iw <= f.x || py >= f.y + f.h || py + ih <= f.y) {
+        nextFree.push(f)
+        continue
+      }
+      if (px > f.x) nextFree.push({ x: f.x, y: f.y, w: px - f.x, h: f.h })
+      if (px + iw < f.x + f.w) nextFree.push({ x: px + iw, y: f.y, w: f.x + f.w - (px + iw), h: f.h })
+      if (py > f.y) nextFree.push({ x: f.x, y: f.y, w: f.w, h: py - f.y })
+      if (py + ih < f.y + f.h) nextFree.push({ x: f.x, y: py + ih, w: f.w, h: f.y + f.h - (py + ih) })
+    }
+    free = nextFree.filter(
+      (a, i) =>
+        !nextFree.some(
+          (b, j) => i !== j && a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h,
+        ),
+    )
+  }
+  const width = Math.max(...placed.map((p) => p.x + p.width))
+  const height = Math.max(...placed.map((p) => p.y + p.height))
+  return { placed, width, height }
+}
+
+/**
+ * Packs axis-aligned rectangles into a tight 2D bounding box with uniform `gap` between neighbors,
+ * optimizing for `fitView` scale at `targetAspectRatio` (minimizing `max(width / aspect, height)`,
+ * breaking ties by bounding-box area).
+ */
+export function packRectangles(
+  items: readonly PackItem[],
+  gap: number,
+  targetAspectRatio = 1.5,
+): PackResult {
+  if (items.length === 0) return { placed: [], width: 0, height: 0 }
+  if (items.length === 1) {
+    const only = items[0]
+    return { placed: [{ ...only, x: 0, y: 0 }], width: only.width, height: only.height }
+  }
+
+  const first = items[0]
+  if (items.every((it) => it.width === first.width && it.height === first.height)) {
+    let bestCols = 1
+    let bestFit = Infinity
+    let bestArea = Infinity
+    for (let cols = 1; cols <= items.length; cols++) {
+      const rows = Math.ceil(items.length / cols)
+      const w = cols * first.width + (cols - 1) * gap
+      const h = rows * first.height + (rows - 1) * gap
+      const fit = Math.max(w / targetAspectRatio, h)
+      const area = w * h
+      if (fit < bestFit - 1e-6 || (Math.abs(fit - bestFit) <= 1e-6 && area < bestArea)) {
+        bestFit = fit
+        bestArea = area
+        bestCols = cols
+      }
+    }
+    const placed: PackedRect[] = items.map((it, i) => ({
+      ...it,
+      x: (i % bestCols) * (it.width + gap),
+      y: Math.floor(i / bestCols) * (it.height + gap),
+    }))
+    const rows = Math.ceil(items.length / bestCols)
+    return {
+      placed,
+      width: bestCols * first.width + (bestCols - 1) * gap,
+      height: rows * first.height + (rows - 1) * gap,
+    }
+  }
+
+  const minW = Math.max(...items.map((it) => it.width))
+  const sumW = items.reduce((s, it) => s + it.width, 0) + gap * (items.length - 1)
+  const totalArea = items.reduce((s, it) => s + (it.width + gap) * (it.height + gap), 0)
+  const idealW = Math.sqrt(totalArea * targetAspectRatio)
+  const maxTryW = Math.min(sumW, Math.max(minW, idealW * 1.8))
+
+  const large = items.length > 60
+  const steps = large ? 8 : 24
+  const widths = new Set<number>([minW, sumW])
+  for (let i = 0; i <= steps; i++) {
+    widths.add(Math.round(minW + ((maxTryW - minW) * i) / steps))
+  }
+
+  const orderings: readonly (readonly PackItem[])[] = large
+    ? [items, [...items].sort((a, b) => b.height - a.height || b.width - a.width)]
+    : [
+        items,
+        [...items].sort((a, b) => b.height - a.height || b.width - a.width),
+        [...items].sort((a, b) => b.width * b.height - a.width * a.height || b.height - a.height),
+        [...items].sort((a, b) => Math.max(b.width, b.height) - Math.max(a.width, a.height)),
+      ]
+  const heuristics: readonly PackHeuristic[] = large ? ['top-left', 'bssf'] : ['top-left', 'bottom-left', 'bssf']
+
+  let best: PackResult | null = null
+  let bestFit = Infinity
+  let bestArea = Infinity
+  for (const ord of orderings) {
+    for (const h of heuristics) {
+      for (const w of widths) {
+        const res = maxRectsPack(ord, w, gap, h)
+        if (!res) continue
+        const fit = Math.max(res.width / targetAspectRatio, res.height)
+        const area = res.width * res.height
+        if (fit < bestFit - 1e-6 || (Math.abs(fit - bestFit) <= 1e-6 && area < bestArea)) {
+          bestFit = fit
+          bestArea = area
+          best = res
+        }
+      }
+    }
+  }
+  return best ?? maxRectsPack(items, sumW, gap, 'top-left')!
+}
+
 /** Lays out the full graph once, splicing pre-laid groups' members back in. */
 async function layoutPass(
   nodes: GNode[],
@@ -646,7 +814,83 @@ async function layoutPass(
   tops: Map<string, number>,
   spacing: number,
 ): Promise<ElkNode> {
+  const { outer, inner } = splitLayoutKind(kind)
   const prelaid = await layoutLeafGroupsAlone(nodes, edges, kind, tops, spacing)
+
+  if (inner !== 'unified') {
+    const childrenOf = childrenByParent(nodes)
+    const leafCount = leafCountOf(nodes)
+    const t = smallGraphFactor(leafCount)
+    const innerGridGap = snapUpToGrid(lerpInt(20, 45, t))
+
+    const sizeOf = (n: GNode): { width: number; height: number } => {
+      const fixed = prelaid.get(n.id)
+      if (fixed) return { width: fixed.width ?? 0, height: fixed.height ?? 0 }
+      if (n.kind === 'group' && !n.collapsed) return EMPTY_CONTAINER_SIZE
+      return n.kind === 'group' ? COLLAPSED_SIZE : COMPONENT_SIZE
+    }
+
+    const packIntermediate = (g: GNode) => {
+      if (prelaid.has(g.id)) return
+      const kids = childrenOf.get(g.id)
+      if (!kids?.length) return
+      for (const k of kids) {
+        if (isExpandedGroup(k)) packIntermediate(k)
+      }
+      const packed = packRectangles(
+        kids.map((k) => ({ id: k.id, ...sizeOf(k) })),
+        innerGridGap,
+      )
+      const topPad = tops.get(g.id) ?? CONTAINER_PADDING.top
+      const children: ElkNode[] = packed.placed.map((p) => {
+        const sub = prelaid.get(p.id)
+        return {
+          id: p.id,
+          x: p.x + CONTAINER_PADDING.left,
+          y: p.y + topPad,
+          width: p.width,
+          height: p.height,
+          ...(sub?.children ? { children: sub.children } : {}),
+        }
+      })
+      prelaid.set(g.id, {
+        id: g.id,
+        width: packed.width + CONTAINER_PADDING.left + CONTAINER_PADDING.right,
+        height: packed.height + topPad + CONTAINER_PADDING.bottom,
+        children,
+      })
+    }
+
+    for (const n of nodes) {
+      if (isExpandedGroup(n)) packIntermediate(n)
+    }
+
+    if (outer === 'grid') {
+      const topLevel = childrenOf.get(undefined) ?? []
+      const gap = snapUpToGrid(scaleSpacing(40, spacingForChildren(topLevel, spacing)))
+      const packed = packRectangles(
+        topLevel.map((k) => ({ id: k.id, ...sizeOf(k) })),
+        gap,
+      )
+      return {
+        id: ROOT_ID,
+        width: packed.width,
+        height: packed.height,
+        children: packed.placed.map((p) => {
+          const sub = prelaid.get(p.id)
+          return {
+            id: p.id,
+            x: p.x,
+            y: p.y,
+            width: p.width,
+            height: p.height,
+            ...(sub?.children ? { children: sub.children } : {}),
+          }
+        }),
+      }
+    }
+  }
+
   const result = await elk.layout(buildElkGraph(nodes, edges, kind, tops, spacing, prelaid))
   const splice = (n: ElkNode) => {
     for (const c of n.children ?? []) {

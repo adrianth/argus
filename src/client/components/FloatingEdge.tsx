@@ -261,7 +261,11 @@ function FitText({ text }: { text?: string }) {
       pendingFitText.delete(el)
     }
   }, [text])
-  return <span ref={ref}>{text}</span>
+  return (
+    <span ref={ref} className="edge-text">
+      {text}
+    </span>
+  )
 }
 
 /** Returns `[sx, sy, tx, ty]` on node borders, offsetting opposite-direction edges onto parallel lines. */
@@ -288,27 +292,48 @@ export function edgeEndpoints(sr: Rect, tr: Rect, hasReverse?: boolean): [number
   return [sr.cx + px + dx * us, sr.cy + py + dy * us, tr.cx + px - dx * ut, tr.cy + py - dy * ut]
 }
 
+// Maximum width of the label text. Step number and badges sit beside it and are not counted against this cap.
 const EDGE_LABEL_MAX_WIDTH = 220
+const EDGE_LABEL_FONT = '11.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
+// Approximate pixel width per character for the step number and badge slots, and for text when no canvas is available.
+const EDGE_CHAR_PX = 6
+
+let edgeMeasureCtx: CanvasRenderingContext2D | null | undefined
+
+/** Rendered width of label text in px, or `undefined` without a canvas (Node tests, SSR). */
+function measureEdgeText(text: string): number | undefined {
+  if (edgeMeasureCtx === undefined) {
+    edgeMeasureCtx = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+  }
+  if (!edgeMeasureCtx) return undefined
+  edgeMeasureCtx.font = EDGE_LABEL_FONT
+  return edgeMeasureCtx.measureText(text).width
+}
 
 export function estimateEdgeLabelSize(
   spec: EdgeLabelSpec,
   showLifecycle?: boolean,
   showConfidence?: boolean,
 ): { width: number; height: number } {
-  const badgeWidthChars = (lc?: Lifecycle, cf?: Confidence) =>
+  const badgeChars = (lc?: Lifecycle, cf?: Confidence) =>
     (hasLifecycleBadgeFor(lc, showLifecycle) ? 3 : 0) + (hasConfidenceBadgeFor(cf, showConfidence) ? 3 : 0)
-  const chars = spec.stepItems
-    ? Math.max(
-        ...spec.stepItems.map(
-          (i) => i.name.length + String(i.n).length + 3 + badgeWidthChars(i.lifecycle, i.confidence),
-        ),
-      )
-    : (spec.label?.length ?? 0) +
-      (spec.step ? spec.step.length + 3 : 0) +
-      badgeWidthChars(spec.lifecycle, spec.confidence)
-  const rawWidth = chars * 6 + 16
-  const width = Math.min(EDGE_LABEL_MAX_WIDTH, rawWidth)
-  const linesPerItem = Math.max(1, Math.ceil(rawWidth / EDGE_LABEL_MAX_WIDTH))
+  const textPx = (name: string) => measureEdgeText(name) ?? name.length * EDGE_CHAR_PX
+  // Each row: wrapped text (capped) + fixed slots (step number, badges) + horizontal padding and border.
+  const rows = spec.stepItems
+    ? spec.stepItems.map((i) => ({
+        textPx: textPx(i.name),
+        slotChars: String(i.n).length + 3 + badgeChars(i.lifecycle, i.confidence),
+      }))
+    : [
+        {
+          textPx: textPx(spec.label ?? ''),
+          slotChars: (spec.step ? spec.step.length + 3 : 0) + badgeChars(spec.lifecycle, spec.confidence),
+        },
+      ]
+  const width = Math.max(
+    ...rows.map((r) => Math.min(EDGE_LABEL_MAX_WIDTH, r.textPx) + r.slotChars * EDGE_CHAR_PX + 16),
+  )
+  const linesPerItem = Math.max(1, Math.ceil(Math.max(...rows.map((r) => r.textPx)) / EDGE_LABEL_MAX_WIDTH))
   const height = (6 + 14 * linesPerItem) * (spec.stepItems?.length ?? 1)
   return { width, height }
 }

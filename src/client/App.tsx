@@ -1522,6 +1522,10 @@ export default function App() {
                     setSidebarDragHidden(false)
                     setSidebarHidden(false)
                   }}
+                  onToggleSidebar={() => {
+                    setSidebarDragHidden(false)
+                    setSidebarHidden(!(sidebarHidden || sidebarDragHidden))
+                  }}
                   onRecordCommand={recordCommand}
                   historyHandleRef={diagramHistoryRef}
                   showControls={uiConfig.controls}

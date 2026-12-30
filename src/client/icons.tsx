@@ -185,6 +185,15 @@ const UI_ICON_PATHS = {
       <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
     </>
   ),
+  'scan-square': (
+    <>
+      <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+      <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+      <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+      <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+      <rect width="10" height="10" x="7" y="7" rx="1" />
+    </>
+  ),
   camera: (
     <>
       <path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z" />
@@ -292,11 +301,10 @@ const UI_ICON_PATHS = {
       <circle cx="4" cy="20" r="2" />
     </>
   ),
-  'circle-question-mark': (
+  'question-mark': (
     <>
-      <circle cx="12" cy="12" r="10" />
-      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
-      <path d="M12 17h.01" />
+      <path d="M12 15c0-2.48 5-2.99 5-6.5a5 4.5 0 0 0-10 0" />
+      <path d="M12 20h.01" />
     </>
   ),
   workflow: (

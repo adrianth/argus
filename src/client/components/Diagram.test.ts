@@ -24,6 +24,7 @@ import {
   createLongPressController,
   diagramShortcutAction,
   DiagramDocInfo,
+  DiagramOverlaysMenuPanel,
   DiagramTopRightControls,
   DRAG_FIT_DEBOUNCE_MS,
   edgeArrowSize,
@@ -39,6 +40,7 @@ import {
   FIT_VIEW_MAX_ZOOM,
   fitContainersInNodes,
   fitPaddingPxForBounds,
+  focusMarginPx,
   getConnectedNodeIds,
   getFitViewSelectionNodeIds,
   getFullscreenElement,
@@ -82,6 +84,7 @@ import {
   viewportCenterInFlow,
   viewportFittingBounds,
   viewportKeepingCenter,
+  viewportPannedToKeepInView,
   zoomViewportAtPoint,
   type FullscreenViewportStore,
   type GestureElement,
@@ -1082,6 +1085,30 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(unrelatedComponentZ).toBe(10)
   })
 
+  it('keeps a selected component above its siblings in the same active container so its pop-up is not covered', () => {
+    const selectedZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: true, inActiveContainer: true, isActiveContainer: false, connected: false },
+    )!
+    const siblingComponentZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: false, inActiveContainer: true, isActiveContainer: false, connected: false },
+    )!
+    const siblingCollapsedContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: true } },
+      { selected: false, inActiveContainer: true, isActiveContainer: false, connected: false },
+    )!
+    const connectedComponentZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: true },
+    )!
+
+    expect(siblingComponentZ).toBeLessThan(selectedZ)
+    expect(siblingCollapsedContainerZ).toBeLessThan(selectedZ)
+    expect(siblingComponentZ).toBeGreaterThan(connectedComponentZ)
+    expect(siblingCollapsedContainerZ).toBeGreaterThan(connectedComponentZ)
+  })
+
   it('elevates hovered components and collapsed containers above selected nodes, and hovered expanded containers above active containers but below selected nodes', () => {
     const activeContainerZ = computeNodeZIndex(
       { type: 'container', zIndex: 0, data: { collapsed: false } },
@@ -1544,6 +1571,35 @@ describe('componentsToSelectAll and countSelectedComponents', () => {
     expect([...componentsToSelectAll(sampleNodes(), new Set(['empty']))]).toEqual([])
   })
 
+  it('deselects everything when all visible components in the current view are already selected', () => {
+    const allVisible = new Set(['comp-outer', 'comp-inner', 'comp-deep', 'comp-other', 'comp-free'])
+    expect([...componentsToSelectAll(sampleNodes(), allVisible)]).toEqual([])
+  })
+
+  it('selects all visible components when only a subset is selected', () => {
+    expect([...componentsToSelectAll(sampleNodes(), new Set(['comp-outer', 'comp-free']))]).toEqual([
+      'comp-outer',
+      'comp-inner',
+      'comp-deep',
+      'comp-other',
+      'comp-free',
+    ])
+  })
+
+  it('deselects when a multi-instance component is the only visible component and is already selected', () => {
+    const nodes = [
+      { id: 'api::g1', type: 'component', data: { componentId: 'api' } },
+      { id: 'api::g2', type: 'component', data: { componentId: 'api' } },
+    ]
+    expect([...componentsToSelectAll(nodes, new Set(['api']))]).toEqual([])
+  })
+
+  it('selects container children rather than deselecting when a container is selected', () => {
+    expect([
+      ...componentsToSelectAll(sampleNodes(), new Set(['inner', 'comp-inner', 'comp-deep'])),
+    ]).toEqual(['comp-inner', 'comp-deep'])
+  })
+
   it('counts distinct visible selected components across React Flow and panel selection', () => {
     const nodes = [
       { id: 'group-1', type: 'container', selected: true },
@@ -1818,6 +1874,57 @@ describe('viewportFittingBounds', () => {
     ])
     expect(boundsOfBoxes(boxes.values())).toEqual({ x: 10, y: 20, width: 490, height: 200 })
     expect(boundsOfBoxes([])).toBeUndefined()
+  })
+})
+
+describe('focusMarginPx', () => {
+  const size = { width: 1200, height: 800 }
+
+  it('uses the selection-fit boundary padding for an entity that comfortably fits', () => {
+    expect(focusMarginPx({ width: 300, height: 200 }, size)).toBe(SELECTION_FIT_BOUNDARY_PADDING_PX)
+  })
+
+  it('shrinks to whatever space remains on the tighter axis when the entity nearly fills the viewport', () => {
+    expect(focusMarginPx({ width: 1100, height: 200 }, size)).toBe(50)
+    expect(focusMarginPx({ width: 300, height: 760 }, size)).toBe(20)
+  })
+
+  it('returns zero when the entity is larger than the viewport or the viewport is unmeasured', () => {
+    expect(focusMarginPx({ width: 1400, height: 200 }, size)).toBe(0)
+    expect(focusMarginPx({ width: 300, height: 200 }, { width: 0, height: 0 })).toBe(0)
+  })
+})
+
+describe('viewportPannedToKeepInView', () => {
+  const size = { width: 1000, height: 800 }
+  const margin = 150
+
+  it('returns null when the bounds already sit at least the margin inside every edge', () => {
+    const bounds = { x: 150, y: 150, width: 200, height: 100 }
+    expect(viewportPannedToKeepInView(bounds, { x: 0, y: 0, zoom: 1 }, size, margin)).toBeNull()
+  })
+
+  it('pans a node flush against the left edge so it clears the margin, keeping zoom', () => {
+    const bounds = { x: 0, y: 200, width: 200, height: 100 }
+    expect(viewportPannedToKeepInView(bounds, { x: 0, y: 0, zoom: 1 }, size, margin)).toEqual({ x: 150, y: 0, zoom: 1 })
+  })
+
+  it('pans a node that overhangs the right and bottom margins back inside them', () => {
+    // Right edge at 980 > 1000 - 150; bottom edge at 780 > 800 - 150.
+    const bounds = { x: 880, y: 680, width: 100, height: 100 }
+    expect(viewportPannedToKeepInView(bounds, { x: 0, y: 0, zoom: 1 }, size, margin)).toEqual({ x: -130, y: -130, zoom: 1 })
+  })
+
+  it('does not pan a node that already clears the margin on the right', () => {
+    // Right edge at 800 < 1000 - 150.
+    const bounds = { x: 700, y: 300, width: 100, height: 100 }
+    expect(viewportPannedToKeepInView(bounds, { x: 0, y: 0, zoom: 1 }, size, margin)).toBeNull()
+  })
+
+  it('measures the margin in screen pixels at the current zoom', () => {
+    const bounds = { x: 10, y: 10, width: 50, height: 50 }
+    const next = viewportPannedToKeepInView(bounds, { x: 0, y: 0, zoom: 2 }, size, margin)
+    expect(next).toEqual({ x: margin - 20, y: margin - 20, zoom: 2 })
   })
 })
 
@@ -2445,6 +2552,30 @@ describe('DiagramTopRightControls', () => {
     expect(onStep).toHaveBeenNthCalledWith(1, 0)
     expect(onStep).toHaveBeenNthCalledWith(2, 2)
   })
+
+  it('disables the show sidebar button when nothing is selected and enables it when canReopenSidebar is true', () => {
+    const disabledHtml = renderToStaticMarkup(
+      createElement(DiagramTopRightControls, {
+        showSidebarButton: true,
+        canReopenSidebar: false,
+        onReopenSidebar: () => {},
+      }),
+    )
+    expect(disabledHtml).toContain('class="diagram-reopen-sidebar"')
+    expect(disabledHtml).toMatch(/disabled=""/)
+    expect(disabledHtml).toContain('title="Show sidebar (select an entity first)"')
+
+    const enabledHtml = renderToStaticMarkup(
+      createElement(DiagramTopRightControls, {
+        showSidebarButton: true,
+        canReopenSidebar: true,
+        onReopenSidebar: () => {},
+      }),
+    )
+    expect(enabledHtml).toContain('class="diagram-reopen-sidebar"')
+    expect(enabledHtml).not.toMatch(/disabled=""/)
+    expect(enabledHtml).toContain('title="Show sidebar (S)"')
+  })
 })
 
 describe('DiagramDocInfo', () => {
@@ -2491,6 +2622,55 @@ describe('DiagramDocInfo', () => {
   it('renders nothing when neither a flow nor a document is present', () => {
     const html = renderToStaticMarkup(createElement(DiagramDocInfo, {}))
     expect(html).toBe('')
+  })
+})
+
+describe('DiagramOverlaysMenuPanel', () => {
+  const baseProps = {
+    showGrid: true,
+    onToggleGrid: () => {},
+    showLifecycleBadges: false,
+    onToggleLifecycleBadges: () => {},
+    showConfidenceBadges: false,
+    onToggleConfidenceBadges: () => {},
+    canCollapseAll: true,
+    onCollapseAll: () => {},
+    canExpandAll: false,
+    onExpandAll: () => {},
+    separateCrowdedConnections: false,
+    onToggleSeparateCrowdedConnections: () => {},
+    connectorStyle: 'straight' as const,
+    onConnectorStyleChange: () => {},
+  }
+
+  it('renders the Sidebar checkbox checked when showSidebar is true and unchecked when false', () => {
+    const shownHtml = renderToStaticMarkup(
+      createElement(DiagramOverlaysMenuPanel, {
+        ...baseProps,
+        showSidebar: true,
+        onToggleSidebar: () => {},
+      }),
+    )
+    expect(shownHtml).toContain('<div class="controls-menu-section-label">Display</div>')
+    expect(shownHtml).toContain('<span>Lifecycle badges</span>')
+    expect(shownHtml).toContain('<span>Confidence badges</span>')
+    expect(shownHtml).toContain('title="Toggle sidebar (S)"')
+    expect(shownHtml).toMatch(/title="Toggle sidebar \(S\)"><input type="checkbox" checked=""\/><span>Sidebar<\/span>/)
+    expect(shownHtml.indexOf('<span>Sidebar</span>')).toBeLessThan(shownHtml.indexOf('<span>Grid</span>'))
+
+    const hiddenHtml = renderToStaticMarkup(
+      createElement(DiagramOverlaysMenuPanel, {
+        ...baseProps,
+        showSidebar: false,
+        onToggleSidebar: () => {},
+      }),
+    )
+    expect(hiddenHtml).toMatch(/title="Toggle sidebar \(S\)"><input type="checkbox"\/><span>Sidebar<\/span>/)
+  })
+
+  it('omits the Sidebar option when onToggleSidebar is not provided', () => {
+    const html = renderToStaticMarkup(createElement(DiagramOverlaysMenuPanel, baseProps))
+    expect(html).not.toContain('Sidebar')
   })
 })
 

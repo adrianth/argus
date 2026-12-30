@@ -648,25 +648,25 @@ background-size: 14px 14px;
   bottom: 5px;
 }
 .lifecycle-proposed {
-  background: color-mix(in srgb, #7c3aed 72%, transparent);
+  background: #7c3aed;
 }
 .lifecycle-deprecated {
-  background: color-mix(in srgb, #dc2626 72%, transparent);
+  background: #dc2626;
 }
 .lifecycle-historical {
-  background: color-mix(in srgb, #64748b 72%, transparent);
+  background: #64748b;
 }
 .confidence-verified {
-  background: color-mix(in srgb, #16a34a 72%, transparent);
+  background: #16a34a;
 }
 .confidence-documented {
-  background: color-mix(in srgb, #2563eb 72%, transparent);
+  background: #2563eb;
 }
 .confidence-inferred {
-  background: color-mix(in srgb, #d97706 72%, transparent);
+  background: #d97706;
 }
 .confidence-unknown {
-  background: color-mix(in srgb, #dc2626 72%, transparent);
+  background: #dc2626;
 }
 .extension-node-badges {
   position: absolute;
@@ -1287,7 +1287,9 @@ background-size: 14px 14px;
   flex-direction: column;
   align-items: center;
   gap: 3px;
-  opacity: 0.85;
+  /* Alpha is applied to label surfaces, not the container. Badges stay fully opaque unless the label is dimmed. */
+  --label-alpha: 0.85;
+  --badge-alpha: 1;
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
@@ -1304,15 +1306,15 @@ background-size: 14px 14px;
 }
 .edge-labels.linked {
   z-index: 2600;
-  opacity: 1;
+  --label-alpha: 1;
 }
 .edge-labels.selected {
   z-index: 2700;
-  opacity: 1;
+  --label-alpha: 1;
 }
 .edge-labels.hovered {
   z-index: 2801;
-  opacity: 1;
+  --label-alpha: 1;
 }
 .edge-labels.hovered .edge-label {
   background: var(--node-bg);
@@ -1321,7 +1323,8 @@ background-size: 14px 14px;
   pointer-events: none;
 }
 .edge-labels.dimmed {
-  opacity: 0.2;
+  --label-alpha: 0.2;
+  --badge-alpha: 0.2;
 }
 .edge-labels.dimmed .edge-label {
   pointer-events: none;
@@ -1333,13 +1336,12 @@ background-size: 14px 14px;
   font-size: 11.5px;
   padding: 1px 7px;
   border-radius: 10px;
-  background: var(--edge-label-bg);
-  border: 1px solid var(--edge-label-border);
-  color: var(--text);
+  background: color-mix(in srgb, var(--edge-label-bg) calc(var(--label-alpha) * 100%), transparent);
+  border: 1px solid color-mix(in srgb, var(--edge-label-border) calc(var(--label-alpha) * 100%), transparent);
+  color: color-mix(in srgb, var(--text) calc(var(--label-alpha) * 100%), transparent);
   display: flex;
   align-items: flex-start;
   width: max-content;
-  max-width: 220px;
   line-height: 1.25;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -1352,6 +1354,10 @@ background-size: 14px 14px;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+}
+/* Wrapping happens here, so badges and the step number stay beside the text instead of wrapping with it. */
+.edge-text {
+  max-width: 220px;
 }
 .edge-step,
 .edge-lifecycle {
@@ -1369,6 +1375,7 @@ background-size: 14px 14px;
   margin: 0 5px 0 -6px;
   background: var(--accent);
   color: var(--accent-fg);
+  opacity: var(--label-alpha);
 }
 .edge-badges {
   flex: none;
@@ -1376,6 +1383,7 @@ background-size: 14px 14px;
   align-items: center;
   gap: 2px;
   margin: 0 -6px 0 5px;
+  opacity: var(--badge-alpha);
 }
 .edge-badges:first-child {
   margin-left: -6px;
@@ -1384,7 +1392,11 @@ background-size: 14px 14px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 16px;
   height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 10px;
 }
 .edge-confidence {
   width: 16px;
@@ -1427,6 +1439,7 @@ background-size: 14px 14px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--panel) 94%, transparent);
   border: 1px solid var(--border);
+  opacity: var(--label-alpha);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
   color: var(--text);
   font-size: 11px;

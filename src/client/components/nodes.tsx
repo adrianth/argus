@@ -41,11 +41,11 @@ export function LifecycleBadge({ lifecycle, className }: { lifecycle?: Lifecycle
   )
 }
 
-const CONFIDENCE_ICON: Record<Confidence, 'check' | 'file-text' | 'sparkles' | 'circle-question-mark'> = {
+const CONFIDENCE_ICON: Record<Confidence, 'check' | 'file-text' | 'sparkles' | 'question-mark'> = {
   verified: 'check',
   documented: 'file-text',
   inferred: 'sparkles',
-  unknown: 'circle-question-mark',
+  unknown: 'question-mark',
 }
 
 /** Renders a confidence icon badge for verified, documented, inferred, or unknown confidence. */
