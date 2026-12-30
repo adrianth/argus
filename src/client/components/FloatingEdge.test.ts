@@ -29,6 +29,7 @@ import {
   type Rect,
 } from './FloatingEdge'
 import { nodeNameRect } from '../layout'
+import { routeConnections } from '../connectionRouting'
 import { LifecycleBadge } from './nodes'
 
 const parseSeconds = (v?: string) => (v ? parseFloat(v) : 0)
@@ -210,6 +211,38 @@ describe('bidirectional edge label positioning', () => {
     const b: FloatingEdgeData = { connectionIds: ['c2'], hasReverse: true, label: 'Response payload', reverseLabel: { label: 'Request payload' } }
     assertLabelsClear(top, bottom, a, b)
     assertLabelsClear(left, right, a, b)
+  })
+
+  it('restores sourceward label separation on routed near-horizontal bidirectional pairs', () => {
+    const left: Rect = { cx: 100, cy: 100, hw: 100, hh: 30 }
+    const right: Rect = { cx: 500, cy: 112, hw: 100, hh: 30 }
+    const routes = routeConnections(
+      [
+        { id: 'forward', source: 'left', target: 'right', hasReverse: true },
+        { id: 'reverse', source: 'right', target: 'left', hasReverse: true },
+      ],
+      new Map([
+        ['left', left],
+        ['right', right],
+      ]),
+    )
+    const forward: FloatingEdgeData = {
+      connectionIds: ['forward'],
+      hasReverse: true,
+      label: 'Forward near-horizontal request',
+      reverseLabel: { label: 'Reverse near-horizontal response' },
+      route: routes.get('forward'),
+      reverseRoute: routes.get('reverse'),
+    }
+    const reverse: FloatingEdgeData = {
+      connectionIds: ['reverse'],
+      hasReverse: true,
+      label: 'Reverse near-horizontal response',
+      reverseLabel: { label: 'Forward near-horizontal request' },
+      route: routes.get('reverse'),
+      reverseRoute: routes.get('forward'),
+    }
+    assertLabelsClear(left, right, forward, reverse)
   })
 
   it('separates asymmetric-length labels without leaving the shorter one unshifted', () => {

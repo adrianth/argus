@@ -1,0 +1,163 @@
+schemaVersion: "2.0"
+document:
+  id: connection-routing-fixture
+  name: Connection Routing Fixture
+  description: Synthetic geometry cases for connection corridor routing regression tests.
+  lastReviewed: "2026-12-29"
+  defaults:
+    layout: stress+layered-down
+    perspective: logical
+components:
+  - id: fan-source
+    name: Fan Source
+    type: service
+    confidence: verified
+  - id: fan-a
+    name: Fan A
+    type: service
+    confidence: verified
+  - id: fan-b
+    name: Fan B
+    type: service
+    confidence: verified
+  - id: fan-c
+    name: Fan C
+    type: service
+    confidence: verified
+  - id: corridor-a-source
+    name: Corridor A Source
+    type: service
+    confidence: verified
+  - id: corridor-a-target
+    name: Corridor A Target
+    type: service
+    confidence: verified
+  - id: corridor-b-source
+    name: Corridor B Source
+    type: service
+    confidence: verified
+  - id: corridor-b-target
+    name: Corridor B Target
+    type: service
+    confidence: verified
+  - id: reverse-left
+    name: Reverse Left
+    type: service
+    confidence: verified
+  - id: reverse-right
+    name: Reverse Right
+    type: service
+    confidence: verified
+  - id: crossing-top
+    name: Crossing Top
+    type: service
+    confidence: verified
+  - id: crossing-right
+    name: Crossing Right
+    type: service
+    confidence: verified
+  - id: crossing-bottom
+    name: Crossing Bottom
+    type: service
+    confidence: verified
+  - id: crossing-left
+    name: Crossing Left
+    type: service
+    confidence: verified
+perspectives:
+  - id: logical
+    name: Routing Cases
+    default: true
+    groups:
+      - id: fan-group
+        name: Fan-in and Fan-out
+        members: [fan-source, fan-a, fan-b, fan-c]
+      - id: corridor-group
+        name: Parallel Corridors
+        groups:
+          - id: corridor-sources
+            name: Sources
+            members: [corridor-a-source, corridor-b-source]
+          - id: corridor-targets
+            name: Targets
+            members: [corridor-a-target, corridor-b-target]
+      - id: reverse-group
+        name: Opposite Directions
+        members: [reverse-left, reverse-right]
+      - id: crossing-group
+        name: Ordinary Crossings
+        members: [crossing-top, crossing-right, crossing-bottom, crossing-left]
+connections:
+  - id: fan-source-a
+    name: Fan to A
+    from: fan-source
+    to: fan-a
+    interaction: sync
+    style: request-response
+    confidence: verified
+  - id: fan-source-b
+    name: Fan to B
+    from: fan-source
+    to: fan-b
+    interaction: sync
+    style: request-response
+    confidence: verified
+  - id: fan-source-c
+    name: Fan to C
+    from: fan-source
+    to: fan-c
+    interaction: async
+    style: event
+    confidence: verified
+  - id: fan-a-source
+    name: Fan return
+    from: fan-a
+    to: fan-source
+    interaction: sync
+    style: request-response
+    confidence: verified
+  - id: corridor-a
+    name: Corridor A
+    from: corridor-a-source
+    to: corridor-a-target
+    interaction: sync
+    style: request-response
+    confidence: verified
+  - id: corridor-b
+    name: Corridor B
+    from: corridor-b-source
+    to: corridor-b-target
+    interaction: async
+    style: stream
+    confidence: verified
+  - id: reverse-forward
+    name: Forward
+    from: reverse-left
+    to: reverse-right
+    interaction: sync
+    style: command
+    confidence: verified
+  - id: reverse-back
+    name: Back
+    from: reverse-right
+    to: reverse-left
+    interaction: async
+    style: event
+    confidence: verified
+  - id: crossing-vertical
+    name: Vertical crossing
+    from: crossing-top
+    to: crossing-bottom
+    interaction: sync
+    style: request-response
+    confidence: verified
+  - id: crossing-horizontal
+    name: Horizontal crossing
+    from: crossing-left
+    to: crossing-right
+    interaction: sync
+    style: request-response
+    confidence: verified
+flows: []
+sources: []
+artifacts: []

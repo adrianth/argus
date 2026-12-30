@@ -76,8 +76,10 @@ import {
 } from './FloatingEdge'
 import { TypeIcon, UiIcon, typeClass } from '../icons'
 import { observationsForTarget, type ExtensionBadge, type ExtensionSnapshot } from '../extensions'
+import { pickNearestRoute, routeConnections, type RouteRect } from '../connectionRouting'
 
 const SHOW_GRID_KEY = 'argus.showGrid'
+const SEPARATE_CROWDED_CONNECTIONS_KEY = 'argus.separateCrowdedConnections'
 
 function loadFlag(key: string, defaultOn: boolean) {
   try {
@@ -910,7 +912,8 @@ const OUTSIDE_HOVERED_CONTAINER_EDGE_Z = HOVERED_CONTAINER_NODE_Z - 1
 const EDGE_Z = 20
 // Connections touching a selected component are drawn above it; an explicitly selected connection is above those.
 const LINKED_EDGE_Z = SELECTED_NODE_Z + 1
-const SELECTED_EDGE_Z = LINKED_EDGE_Z + 1
+const LINKED_INCOMING_EDGE_Z = LINKED_EDGE_Z + 1
+const SELECTED_EDGE_Z = LINKED_INCOMING_EDGE_Z + 1
 // Connections touching a selected container or its descendants; drawn above the selected container and below its child components.
 const OVER_CONTAINER_EDGE_Z = 1300
 // Hovered components, collapsed groups, and connections sit above all non-hovered elements.
@@ -1780,8 +1783,10 @@ export function computeNodeZIndex(
     if (inActiveContainer) return NESTED_CONTAINER_Z + Math.max(0, depth - 1)
     return node.zIndex
   }
+  // Keep a selected component and its outline below its attached connections, even while hovered.
+  if (selected) return SELECTED_NODE_Z
   if (hovered) return HOVERED_NODE_Z
-  if (selected || inActiveContainer) return SELECTED_NODE_Z
+  if (inActiveContainer) return SELECTED_NODE_Z
   if (connected) return CONNECTED_NODE_Z
   if (inHoveredContainer) return HOVERED_CONTAINER_NODE_Z
   return node.zIndex
@@ -1805,7 +1810,8 @@ export function computeEdgeZIndex({
 }): number {
   if (hovered) return HOVERED_EDGE_Z
   if (selected) return SELECTED_EDGE_Z
-  if (linkDirection) return LINKED_EDGE_Z
+  if (linkDirection === 'incoming') return LINKED_INCOMING_EDGE_Z
+  if (linkDirection === 'outgoing') return LINKED_EDGE_Z
   if (overHoveredContainer) return OVER_HOVERED_CONTAINER_EDGE_Z
   if (outsideHoveredContainer) return OUTSIDE_HOVERED_CONTAINER_EDGE_Z
   if (overContainer) return OVER_CONTAINER_EDGE_Z
@@ -2003,6 +2009,9 @@ export function Diagram({
   const [showLifecycleBadges, setShowLifecycleBadges] = useState(true)
   const [showConfidenceBadges, setShowConfidenceBadges] = useState(false)
   const [connectorStyle, setConnectorStyle] = useState<ConnectorStyle>('straight')
+  const [separateCrowdedConnections, setSeparateCrowdedConnections] = useState(() =>
+    loadFlag(SEPARATE_CROWDED_CONNECTIONS_KEY, true),
+  )
   const [overlaysMenuOpen, setOverlaysMenuOpen] = useState(false)
   const overlaysMenuRef = useRef<HTMLDivElement>(null)
   const [pngState, setPngState] = useState<'idle' | 'copying' | 'copied'>('idle')
@@ -2064,6 +2073,11 @@ export function Diagram({
   }, [])
   const toggleConfidenceBadges = () => {
     setShowConfidenceBadges((prev) => !prev)
+  }
+  const toggleSeparateCrowdedConnections = () => {
+    const next = !separateCrowdedConnections
+    saveFlag(SEPARATE_CROWDED_CONNECTIONS_KEY, next)
+    setSeparateCrowdedConnections(next)
   }
   useEffect(() => {
     if (!showControls) setOverlaysMenuOpen(false)
@@ -3171,8 +3185,7 @@ export function Diagram({
       return !!n.selected === selected && n.zIndex === zIndex && data === n.data ? n : { ...n, selected, zIndex, data }
     })
   }, [nodes, selectedIds, containersHoldingSelection, activeContainers, connectedNodeIds, hoveredNode, resolvedHoveredNodeId, hoveredExpandedContainerId, showLifecycleBadges, showConfidenceBadges])
-  // Compute label path offsets independent of selection/hover/dimming so labels stay stable during interaction.
-  const edgeLabelOffsets = useMemo(() => {
+  const routingNodeRects = useMemo(() => {
     const byId = new Map(nodes.map((n) => [n.id, n]))
     const absPos = new Map<string, { x: number; y: number }>()
     const resolvePos = (id: string): { x: number; y: number } => {
@@ -3185,34 +3198,67 @@ export function Diagram({
       absPos.set(id, pos)
       return pos
     }
-    const nodeRects = new Map<string, Rect>()
-    const nameRects: Rect[] = []
+    const rects = new Map<string, RouteRect>()
     for (const n of nodes) {
       const internal = getInternalNode(n.id)
-      const w =
-        n.measured?.width ??
-        internal?.measured?.width ??
-        n.width ??
-        (typeof n.style?.width === 'number' ? n.style.width : 0)
-      const h =
-        n.measured?.height ??
-        internal?.measured?.height ??
-        n.height ??
-        (typeof n.style?.height === 'number' ? n.style.height : 0)
+      const width = n.measured?.width ?? internal?.measured?.width ?? n.width ?? (typeof n.style?.width === 'number' ? n.style.width : 0)
+      const height = n.measured?.height ?? internal?.measured?.height ?? n.height ?? (typeof n.style?.height === 'number' ? n.style.height : 0)
       const pos = resolvePos(n.id)
-      nodeRects.set(n.id, { cx: pos.x + w / 2, cy: pos.y + h / 2, hw: w / 2, hh: h / 2 })
+      rects.set(n.id, { cx: pos.x + width / 2, cy: pos.y + height / 2, hw: width / 2, hh: height / 2 })
+    }
+    return rects
+  }, [nodes, getInternalNode])
+  const connectionRoutes = useMemo(
+    () => routeConnections(
+      edges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target, hasReverse: edge.data?.hasReverse })),
+      routingNodeRects,
+      { separateCrowdedConnections },
+    ),
+    [edges, routingNodeRects, separateCrowdedConnections],
+  )
+  const reverseRoutes = useMemo(() => {
+    const byPair = new Map(edges.map((edge) => [`${edge.source}\0${edge.target}`, edge.id]))
+    const routes = new Map<string, ReturnType<typeof connectionRoutes.get>>()
+    for (const edge of edges) {
+      if (!edge.data?.hasReverse) continue
+      const reverseId = byPair.get(`${edge.target}\0${edge.source}`)
+      if (reverseId) routes.set(edge.id, connectionRoutes.get(reverseId))
+    }
+    return routes
+  }, [edges, connectionRoutes])
+  // Compute label path offsets independent of selection/hover/dimming so labels stay stable during interaction.
+  const edgeLabelOffsets = useMemo(() => {
+    const nameRects: Rect[] = []
+    for (const n of nodes) {
       if (n.hidden || (n.type !== 'component' && n.type !== 'container')) continue
+      const rect = routingNodeRects.get(n.id)
+      if (!rect) continue
       const { label, collapsed, memberCount } = n.data as Pick<ComponentData, 'label'> & Partial<ContainerData>
-      const name = nodeNameRect({ kind: n.type, label, x: pos.x, y: pos.y, width: w, height: h, collapsed, memberCount })
+      const name = nodeNameRect({
+        kind: n.type,
+        label,
+        x: rect.cx - rect.hw,
+        y: rect.cy - rect.hh,
+        width: rect.hw * 2,
+        height: rect.hh * 2,
+        collapsed,
+        memberCount,
+      })
       if (name) nameRects.push(name)
     }
-    return computeEdgeLabelOffsets(edges, nodeRects, {
+    const routedEdges = edges.map((edge) => ({
+      ...edge,
+      data: edge.data
+        ? { ...edge.data, route: connectionRoutes.get(edge.id), reverseRoute: reverseRoutes.get(edge.id) }
+        : edge.data,
+    }))
+    return computeEdgeLabelOffsets(routedEdges, routingNodeRects, {
       connectorStyle,
       showLifecycleBadges,
       showConfidenceBadges,
       nameRects,
     })
-  }, [edges, nodes, connectorStyle, showLifecycleBadges, showConfidenceBadges, getInternalNode])
+  }, [edges, nodes, connectorStyle, showLifecycleBadges, showConfidenceBadges, routingNodeRects, connectionRoutes, reverseRoutes])
   const [optionNavActive, setOptionNavActive] = useState(false)
   const pointerClientRef = useRef<{ x: number; y: number } | null>(null)
   const [optionCursorPos, setOptionCursorPos] = useState<{ x: number; y: number } | null>(null)
@@ -3261,6 +3307,8 @@ export function Diagram({
       })
       const dimmed = outsideHovered || isEdgeDimmedBySelection(e, selectedNodeIds, dimUnrelatedEdges, selected)
       const labelT = edgeLabelOffsets.get(e.id)
+      const route = connectionRoutes.get(e.id)
+      const reverseRoute = reverseRoutes.get(e.id)
       const hasDetails = !optionNavActive && (!flow || (e.data?.hoverDescriptions?.length ?? 0) > 0)
       const { hovered, hoverDetails } = resolveEdgeHoverState({
         edgeId: e.id,
@@ -3292,16 +3340,16 @@ export function Diagram({
           ? stepIndex + 1
           : undefined
       const zIndex = computeEdgeZIndex({ hovered, selected, linkDirection, overContainer: over, overHoveredContainer: overHovered, outsideHoveredContainer: outsideHovered })
-      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && !!e.data?.overHoveredContainer === overHovered && !!e.data?.outsideHoveredContainer === outsideHovered && !!e.data?.hovered === hovered && !!e.data?.hoverDetails === hoverDetails && e.data?.hoverPoint === hoverPoint && e.data?.activeStep === activeStep && e.data?.connectorStyle === connectorStyle && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && e.data?.labelT === labelT && m?.color === color && m.width === size && m.height === size) return e
+      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && !!e.data?.overHoveredContainer === overHovered && !!e.data?.outsideHoveredContainer === outsideHovered && !!e.data?.hovered === hovered && !!e.data?.hoverDetails === hoverDetails && e.data?.hoverPoint === hoverPoint && e.data?.activeStep === activeStep && e.data?.connectorStyle === connectorStyle && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && e.data?.labelT === labelT && e.data?.route === route && e.data?.reverseRoute === reverseRoute && m?.color === color && m.width === size && m.height === size) return e
       return {
         ...e,
         selected,
         zIndex,
-        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, overHoveredContainer: overHovered, outsideHoveredContainer: outsideHovered, hovered, hoverDetails, hoverPoint, activeStep, connectorStyle, showLifecycleBadges, showConfidenceBadges, labelT },
+        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, overHoveredContainer: overHovered, outsideHoveredContainer: outsideHovered, hovered, hoverDetails, hoverPoint, activeStep, connectorStyle, showLifecycleBadges, showConfidenceBadges, labelT, route, reverseRoute },
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
-  }, [edges, nodes, edgeLabelOffsets, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredExpandedContainerId, hoveredEdge, optionNavActive, flow, stepIndex, connectorStyle, showLifecycleBadges, showConfidenceBadges, getInternalNode, getViewport, store])
+  }, [edges, nodes, edgeLabelOffsets, connectionRoutes, reverseRoutes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredExpandedContainerId, hoveredEdge, optionNavActive, flow, stepIndex, connectorStyle, showLifecycleBadges, showConfidenceBadges, getInternalNode, getViewport, store])
   renderEdgesRef.current = renderEdges
 
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(() => !!getFullscreenElement(document))
@@ -3744,20 +3792,34 @@ export function Diagram({
           onMultiSelectionChange(multiSelectionAfterNodeClick(multiSelection, clicked, panelEntityId, multiSelect))
         }}
         onEdgeClick={(ev, e) => {
-          const edgeData = e.data as FloatingEdgeData
+          const point = screenToFlowPosition({ x: ev.clientX, y: ev.clientY })
+          const targetId = pickNearestRoute(
+            renderEdges.flatMap((candidate) => {
+              const data = candidate.data
+              return data?.route && !data.dimmed
+                ? [{ id: candidate.id, route: data.route, style: data.connectorStyle ?? connectorStyle }]
+                : []
+            }),
+            point,
+            e.id,
+            10,
+            hoveredEdge?.id,
+          )
+          const targetEdge = renderEdges.find((candidate) => candidate.id === targetId) ?? e
+          const edgeData = targetEdge.data as FloatingEdgeData
           if (edgeData.dimmed) return
           if (isOptionEdgeNavigateEvent(ev)) {
-            navigateEdgeEndpoint(e.source, e.target)
+            navigateEdgeEndpoint(targetEdge.source, targetEdge.target)
             return
           }
           fullscreenRecenterRef.current?.cancel()
           if (!(ev.metaKey || ev.ctrlKey || ev.shiftKey) && multiSelection.size > 0) onMultiSelectionChange(new Set())
           const ids = edgeData.connectionIds
-          const next: Selection = ids.length === 1 ? { type: 'entity', id: ids[0] } : { type: 'bundle', edgeId: e.id, connectionIds: ids, source: e.source, target: e.target }
-          const isSelected = selection?.type === 'bundle' ? selection.edgeId === e.id && next.type === 'bundle' : selection?.type === 'entity' && next.type === 'entity' && selection.id === next.id
+          const next: Selection = ids.length === 1 ? { type: 'entity', id: ids[0] } : { type: 'bundle', edgeId: targetEdge.id, connectionIds: ids, source: targetEdge.source, target: targetEdge.target }
+          const isSelected = selection?.type === 'bundle' ? selection.edgeId === targetEdge.id && next.type === 'bundle' : selection?.type === 'entity' && next.type === 'entity' && selection.id === next.id
           onSelect(isSelected ? null : next)
           if (!isSelected) {
-            const req: FocusRequest = { ids: [e.source, e.target], nonce: 0, onlyIfHidden: true }
+            const req: FocusRequest = { ids: [targetEdge.source, targetEdge.target], nonce: 0, onlyIfHidden: true }
             if (selection === null) focusAfterResize(req)
             else applyFocus(req)
           }
@@ -3882,6 +3944,14 @@ export function Diagram({
                   </button>
                   <div className="controls-menu-divider" role="separator" />
                   <div className="controls-menu-section-label">Connectors</div>
+                  <label className="controls-menu-option">
+                    <input
+                      type="checkbox"
+                      checked={separateCrowdedConnections}
+                      onChange={toggleSeparateCrowdedConnections}
+                    />
+                    <span>Separate crowded connections</span>
+                  </label>
                   {CONNECTOR_STYLES.map((style) => (
                     <label key={style} className="controls-menu-option">
                       <input

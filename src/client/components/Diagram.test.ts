@@ -1099,6 +1099,10 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
       { type: 'component', zIndex: 10 },
       { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true },
     )!
+    const selectedHoveredComponentZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: true, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true },
+    )!
     const hoveredCollapsedContainerZ = computeNodeZIndex(
       { type: 'container', zIndex: 0, data: { collapsed: true } },
       { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true },
@@ -1125,6 +1129,10 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     )!
 
     expect(hoveredComponentZ).toBeGreaterThan(selectedNodeZ)
+    expect(selectedHoveredComponentZ).toBe(selectedNodeZ)
+    expect(computeEdgeZIndex({ selected: false, linkDirection: 'outgoing', overContainer: false })).toBeGreaterThan(
+      selectedHoveredComponentZ,
+    )
     expect(hoveredCollapsedContainerZ).toBe(hoveredComponentZ)
     expect(hoveredExpandedContainerZ).toBeGreaterThan(activeContainerZ)
     expect(hoveredExpandedContainerZ).toBeGreaterThan(nestedActiveContainerZ)
@@ -1144,6 +1152,7 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     const overHoveredContainerZ = computeEdgeZIndex({ selected: false, overContainer: false, overHoveredContainer: true })
     const overBothContainersZ = computeEdgeZIndex({ selected: false, overContainer: true, overHoveredContainer: true })
     const linkedZ = computeEdgeZIndex({ selected: false, linkDirection: 'outgoing', overContainer: false })
+    const incomingLinkedZ = computeEdgeZIndex({ selected: false, linkDirection: 'incoming', overContainer: false })
     const selectedZ = computeEdgeZIndex({ selected: true, overContainer: false })
     const hoveredZ = computeEdgeZIndex({ hovered: true, selected: false, overContainer: false })
     const hoveredExpandedContainerZ = computeNodeZIndex(
@@ -1160,7 +1169,8 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     )!
 
     expect(hoveredZ).toBeGreaterThan(selectedZ)
-    expect(selectedZ).toBeGreaterThan(linkedZ)
+    expect(selectedZ).toBeGreaterThan(incomingLinkedZ)
+    expect(incomingLinkedZ).toBeGreaterThan(linkedZ)
     expect(linkedZ).toBeGreaterThan(overHoveredContainerZ)
     expect(overBothContainersZ).toBe(overHoveredContainerZ)
     expect(overHoveredContainerZ).toBeGreaterThan(componentInHoveredContainerZ)

@@ -10,6 +10,13 @@ import {
   type InternalNode,
 } from '@xyflow/react'
 import { useActions, useEdgeLabelHover, useEdgeOptionNavigate } from '../context'
+import {
+  nearestRoutePoint,
+  routeLength,
+  routePath,
+  routePoint,
+  type ConnectionRoute,
+} from '../connectionRouting'
 import { TypeIcon, UiIcon, typeClass } from '../icons'
 import type { Confidence, Interaction, Lifecycle } from '../model'
 import { ConfidenceBadge, LIFECYCLE_BADGE, LifecycleBadge, type ComponentData, type ContainerData } from './nodes'
@@ -73,6 +80,10 @@ export interface FloatingEdgeData extends EdgeLabelSpec, Record<string, unknown>
   hoverPoint?: { x: number; y: number }
   /** Resolved path parameter `t` in `[0, 1]` when shifted to avoid overlapping neighboring edge labels. */
   labelT?: number
+  /** View-derived route shared by rendering, labels, animation, hover, and pointer picking. */
+  route?: ConnectionRoute
+  /** Opposite direction's route, used to restore pair-specific label separation. */
+  reverseRoute?: ConnectionRoute
 }
 
 export interface Rect {
@@ -343,7 +354,12 @@ export function edgePath(
   tx: number,
   ty: number,
   style: ConnectorStyle = 'straight',
+  route?: ConnectionRoute,
 ): { path: string; labelX: number; labelY: number } {
+  if (route) {
+    const midpoint = routePoint(route, style, 0.5)
+    return { path: routePath(route, style), labelX: midpoint.x, labelY: midpoint.y }
+  }
   if (style === 'straight') {
     const [path, labelX, labelY] = getStraightPath({ sourceX: sx, sourceY: sy, targetX: tx, targetY: ty })
     return { path, labelX, labelY }
@@ -371,7 +387,12 @@ export function edgePathPoint(
   ty: number,
   style: ConnectorStyle = 'straight',
   t = 0.5,
+  route?: ConnectionRoute,
 ): [number, number] {
+  if (route) {
+    const p = routePoint(route, style, t)
+    return [p.x, p.y]
+  }
   if (style === 'straight') {
     return [sx + (tx - sx) * t, sy + (ty - sy) * t]
   }
@@ -402,7 +423,12 @@ export function nearestEdgePathPoint(
   ty: number,
   style: ConnectorStyle = 'straight',
   point: { x: number; y: number },
+  route?: ConnectionRoute,
 ): [number, number] {
+  if (route) {
+    const nearest = nearestRoutePoint(route, style, point).point
+    return [nearest.x, nearest.y]
+  }
   if (style === 'straight') {
     const dx = tx - sx
     const dy = ty - sy
@@ -446,9 +472,10 @@ export function edgeLabelPosition(
 ): [number, number] {
   const style = data.connectorStyle ?? 'straight'
   if (data.labelT !== undefined) {
-    return edgePathPoint(sr, tr, sx, sy, tx, ty, style, data.labelT)
+    return edgePathPoint(sr, tr, sx, sy, tx, ty, style, data.labelT, data.route)
   }
-  const { labelX: mx, labelY: my } = edgePath(sr, tr, sx, sy, tx, ty, style)
+  const { labelX: mx, labelY: my } = edgePath(sr, tr, sx, sy, tx, ty, style, data.route)
+  if (data.route && !data.hasReverse) return [mx, my]
   if (!data.hasReverse || !hasVisibleEdgeLabel(data)) return [mx, my]
   if (
     data.reverseLabel &&
@@ -461,8 +488,11 @@ export function edgeLabelPosition(
   ) {
     return [mx, my]
   }
-  const [rsx, rsy, rtx, rty] = edgeEndpoints(tr, sr, true)
-  const { labelX: rmx, labelY: rmy } = edgePath(tr, sr, rsx, rsy, rtx, rty, style)
+  const reverseEnds = data.reverseRoute?.points
+  const [rsx, rsy, rtx, rty] = reverseEnds
+    ? [reverseEnds[0].x, reverseEnds[0].y, reverseEnds[1].x, reverseEnds[1].y]
+    : edgeEndpoints(tr, sr, true)
+  const { labelX: rmx, labelY: rmy } = edgePath(tr, sr, rsx, rsy, rtx, rty, style, data.reverseRoute)
   const ox = mx - rmx
   const oy = my - rmy
   const len = Math.hypot(tx - sx, ty - sy) || 1
@@ -545,6 +575,7 @@ interface LabelPlacementItem {
   x: number
   y: number
   moved: boolean
+  route?: ConnectionRoute
 }
 
 export interface EdgeLabelLayoutOptions {
@@ -569,8 +600,8 @@ export function computeEdgeLabelOffsets(
   const showLifecycle = options.showLifecycleBadges
   const showConfidence = options.showConfidenceBadges
 
-  const evalPoint = (item: Pick<LabelPlacementItem, 'sr' | 'tr' | 'sx' | 'sy' | 'tx' | 'ty'>, t: number) =>
-    edgePathPoint(item.sr, item.tr, item.sx, item.sy, item.tx, item.ty, style, t)
+  const evalPoint = (item: Pick<LabelPlacementItem, 'sr' | 'tr' | 'sx' | 'sy' | 'tx' | 'ty' | 'route'>, t: number) =>
+    edgePathPoint(item.sr, item.tr, item.sx, item.sy, item.tx, item.ty, style, t, item.route)
 
   const endpointOverlap = (
     item: Pick<LabelPlacementItem, 'sr' | 'tr' | 'hw' | 'hh'>,
@@ -603,7 +634,11 @@ export function computeEdgeLabelOffsets(
     }
     if (!hasVisibleEdgeLabel(effectiveData)) continue
 
-    const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, effectiveData.hasReverse)
+    const routeEnds = effectiveData.route?.points
+    const [sx, sy, tx, ty] =
+      routeEnds && routeEnds.length >= 2
+        ? [routeEnds[0].x, routeEnds[0].y, routeEnds[routeEnds.length - 1].x, routeEnds[routeEnds.length - 1].y]
+        : edgeEndpoints(sr, tr, effectiveData.hasReverse)
     const [baseX, baseY] = edgeLabelPosition(sr, tr, sx, sy, tx, ty, effectiveData)
     const { width, height } = estimateEdgeLabelSize(effectiveData, showLifecycle, showConfidence)
     const hw = width / 2
@@ -642,6 +677,7 @@ export function computeEdgeLabelOffsets(
       x: baseX,
       y: baseY,
       moved: false,
+      route: effectiveData.route,
     })
   }
 
@@ -967,7 +1003,11 @@ export function isPointInEdgeLabelBox(
   point: { x: number; y: number },
 ): boolean {
   if (!hasVisibleEdgeLabel(data)) return false
-  const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, data.hasReverse)
+  const ends = data.route?.points
+  const [sx, sy, tx, ty] =
+    ends && ends.length >= 2
+      ? [ends[0].x, ends[0].y, ends[ends.length - 1].x, ends[ends.length - 1].y]
+      : edgeEndpoints(sr, tr, data.hasReverse)
   const [lx, ly] = edgeLabelPosition(sr, tr, sx, sy, tx, ty, data)
   const { width, height } = estimateEdgeLabelSize(data, data.showLifecycleBadges, data.showConfidenceBadges)
   const hw = width / 2
@@ -984,7 +1024,11 @@ export function isEdgeLabelInView(
   size: { width: number; height: number },
 ): boolean {
   if (!hasVisibleEdgeLabel(data) || size.width <= 0 || size.height <= 0) return false
-  const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, data.hasReverse)
+  const ends = data.route?.points
+  const [sx, sy, tx, ty] =
+    ends && ends.length >= 2
+      ? [ends[0].x, ends[0].y, ends[ends.length - 1].x, ends[ends.length - 1].y]
+      : edgeEndpoints(sr, tr, data.hasReverse)
   const [lx, ly] = edgeLabelPosition(sr, tr, sx, sy, tx, ty, data)
   const { width, height } = estimateEdgeLabelSize(data, data.showLifecycleBadges, data.showConfidenceBadges)
   const cx = lx * viewport.zoom + viewport.x
@@ -1023,7 +1067,7 @@ export function edgeLabelPlacements(
     if (!hasVisibleEdgeLabel(data) && !data.hoverDetails) return []
     return [{ x: lx, y: ly, hoverCopy: false, showInfo: !!data.hoverDetails }]
   }
-  const [cx, cy] = nearestEdgePathPoint(sr, tr, sx, sy, tx, ty, data.connectorStyle, hoverPoint)
+  const [cx, cy] = nearestEdgePathPoint(sr, tr, sx, sy, tx, ty, data.connectorStyle, hoverPoint, data.route)
   const copy: EdgeLabelPlacement = { x: cx, y: cy, hoverCopy: true, showInfo: true }
   if (!hasVisibleEdgeLabel(data)) return [copy]
   const { width, height } = estimateEdgeLabelSize(data, data.showLifecycleBadges, data.showConfidenceBadges)
@@ -1067,8 +1111,12 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
 
   const sr = rectOf(s)
   const tr = rectOf(t)
-  const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, data.hasReverse)
-  const { path } = edgePath(sr, tr, sx, sy, tx, ty, data.connectorStyle)
+  const ends = data.route?.points
+  const [sx, sy, tx, ty] =
+    ends && ends.length >= 2
+      ? [ends[0].x, ends[0].y, ends[ends.length - 1].x, ends[ends.length - 1].y]
+      : edgeEndpoints(sr, tr, data.hasReverse)
+  const { path } = edgePath(sr, tr, sx, sy, tx, ty, data.connectorStyle, data.route)
   const items = data.stepItems
   const showLabel = hasVisibleEdgeLabel(data)
   const placements = edgeLabelPlacements(sr, tr, sx, sy, tx, ty, data)
@@ -1081,7 +1129,12 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
   })
   const linkClass = data.linkDirection ? `edge-${data.linkDirection}` : undefined
   const dotClass = selected ? 'edge-selected' : linkClass
-  const motion = edgeMotionTiming(Math.hypot(tx - sx, ty - sy), source, target, data.hasReverse)
+  const motion = edgeMotionTiming(
+    data.route ? routeLength(data.route, data.connectorStyle ?? 'straight') : Math.hypot(tx - sx, ty - sy),
+    source,
+    target,
+    data.hasReverse,
+  )
   return (
     <>
       <BaseEdge
