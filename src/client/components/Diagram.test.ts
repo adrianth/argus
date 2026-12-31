@@ -1370,6 +1370,28 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(outsideZ).toBeLessThan(overContainerZ)
   })
 
+  it('keeps dimmed connections over an active container visible above the container and its nested groups but below its components', () => {
+    const dimmedOverActiveZ = computeEdgeZIndex({ selected: false, overContainer: true, dimmed: true })
+    const overContainerZ = computeEdgeZIndex({ selected: false, overContainer: true })
+    const activeContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: false, isActiveContainer: true, connected: false, depth: 0 },
+    )!
+    const nestedContainerZ = computeNodeZIndex(
+      { type: 'container', zIndex: 0, data: { collapsed: false } },
+      { selected: false, inActiveContainer: true, isActiveContainer: false, connected: false, depth: 3 },
+    )!
+    const componentInActiveContainerZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: false, inActiveContainer: true, isActiveContainer: false, connected: false },
+    )!
+
+    expect(dimmedOverActiveZ).toBeGreaterThan(activeContainerZ)
+    expect(dimmedOverActiveZ).toBeGreaterThan(nestedContainerZ)
+    expect(dimmedOverActiveZ).toBeLessThan(componentInActiveContainerZ)
+    expect(dimmedOverActiveZ).toBeLessThan(overContainerZ)
+  })
+
   it('draws connections over a selected container above its child components while keeping dimmed outside connections below them', () => {
     const parentContainerZ = computeNodeZIndex(
       { type: 'container', zIndex: 0, data: { collapsed: false } },

@@ -15,6 +15,15 @@ from pathlib import Path
 from typing import Any
 
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+ID_PREFIXES: dict[str, str] = {
+    "perspective": "persp-",
+    "group": "grp-",
+    "component": "cmp-",
+    "connection": "conn-",
+    "flow": "flow-",
+    "source": "src-",
+    "artifact": "art-",
+}
 SUPPORTED_VERSIONS = {"1.0", "2.0"}
 INTERACTIONS = {"sync", "async"}
 STYLES = {"request-response", "event", "command", "batch", "stream"}
@@ -187,6 +196,14 @@ def validate_file(path: Path) -> Diagnostics:
     sources: dict[str, dict[str, Any]] = {}
     artifacts: dict[str, dict[str, Any]] = {}
 
+    def check_id_format(kind: str, eid: str) -> None:
+        prefix = ID_PREFIXES[kind]
+        label = "Perspective ID" if kind == "perspective" else "Flow ID" if kind == "flow" else "ID"
+        if not ID_RE.match(eid):
+            diag.add("warning", f'{label} "{eid}" does not match recommended kebab-case (^[a-z0-9]+(?:-[a-z0-9]+)*$).')
+        elif not eid.startswith(prefix):
+            diag.add("warning", f'{label} "{eid}" does not use the recommended "{prefix}" prefix for {kind}s.')
+
     def register_unique_id(kind: str, eid: str) -> bool:
         existing = entity_kinds.get(eid)
         if existing == kind:
@@ -196,8 +213,7 @@ def validate_file(path: Path) -> Diagnostics:
             diag.add("error", f'ID "{eid}" is already used by a {existing}; this {kind} is ignored.')
             return False
         entity_kinds[eid] = kind
-        if not ID_RE.match(eid):
-            diag.add("warning", f'ID "{eid}" does not match recommended kebab-case (^[a-z0-9]+(?:-[a-z0-9]+)*$).')
+        check_id_format(kind, eid)
         return True
 
     def parse_groups(section: Any, perspective_id: str, parent_id: str | None, path_label: str) -> list[str]:
@@ -251,8 +267,7 @@ def validate_file(path: Path) -> Diagnostics:
                 if pid in perspectives:
                     diag.add("error", f'Duplicate perspective "{pid}"; the first definition is used.')
                     continue
-                if not ID_RE.match(pid):
-                    diag.add("warning", f'Perspective ID "{pid}" does not match recommended kebab-case.')
+                check_id_format("perspective", pid)
                 root_group_ids = parse_groups(raw.get("groups"), pid, None, f"{label}.groups")
                 perspectives[pid] = {
                     "raw": raw,
@@ -493,6 +508,7 @@ def validate_file(path: Path) -> Diagnostics:
                 if fid in flows:
                     diag.add("error", f'Duplicate flow "{fid}"; the first definition is used.')
                     continue
+                check_id_format("flow", fid)
                 check_ref_list(fid, "source", raw.get("sources"), "source")
                 check_ref_list(fid, "artifact", raw.get("artifacts"), "artifact")
                 valid_persp = check_perspectives_list(fid, raw.get("perspectives"))

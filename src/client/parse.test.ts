@@ -9,9 +9,9 @@ describe('parseArchitecture', () => {
   it('parses the example without errors', () => {
     const { architecture, diagnostics } = parseArchitecture(example)
     expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([])
-    expect(Object.keys(architecture!.components)).toContain('member-service')
-    expect(architecture!.groups.clients.members).toContain('member-service')
-    expect(architecture!.perspectives.deployment).toBeDefined()
+    expect(Object.keys(architecture!.components)).toContain('cmp-member-service')
+    expect(architecture!.groups['grp-clients'].members).toContain('cmp-member-service')
+    expect(architecture!.perspectives['persp-deployment']).toBeDefined()
     expect(architecture!.components.aws).toBeUndefined()
   })
 
@@ -63,7 +63,78 @@ describe('parseArchitecture', () => {
   it('warns on invalid ID format without dropping the entity', () => {
     const { architecture, diagnostics } = parseArchitecture(doc('components:\n  - id: Bad_Id\n'))
     expect(diagnostics.some((d) => d.severity === 'warning' && /recommended pattern/.test(d.message))).toBe(true)
+    expect(diagnostics.some((d) => /prefix/.test(d.message))).toBe(false)
     expect(architecture!.components['Bad_Id']).toBeDefined()
+  })
+
+  it('warns when IDs omit recommended kind-based prefixes and accepts prefixed IDs cleanly', () => {
+    const unprefixed = parseArchitecture(`schemaVersion: "2.0"
+document: {id: d, name: D}
+components:
+  - id: order-service
+perspectives:
+  - id: logical
+    groups:
+      - id: ordering
+        members: [order-service]
+connections:
+  - id: web-to-orders
+    from: order-service
+    to: ordering
+flows:
+  - id: place-order
+    steps: [{connection: web-to-orders}]
+sources:
+  - id: shop-repo
+artifacts:
+  - id: order-api
+    uri: https://example.com/openapi.yaml
+`)
+    const prefixWarnings = unprefixed.diagnostics.filter(
+      (d) => d.severity === 'warning' && /does not use the recommended ".*" prefix/.test(d.message),
+    )
+    expect(prefixWarnings).toHaveLength(7)
+    expect(prefixWarnings.map((d) => d.message)).toEqual([
+      expect.stringContaining('"persp-" prefix for perspectives'),
+      expect.stringContaining('"grp-" prefix for groups'),
+      expect.stringContaining('"cmp-" prefix for components'),
+      expect.stringContaining('"conn-" prefix for connections'),
+      expect.stringContaining('"src-" prefix for sources'),
+      expect.stringContaining('"art-" prefix for artifacts'),
+      expect.stringContaining('"flow-" prefix for flows'),
+    ])
+    expect(unprefixed.architecture!.components['order-service']).toBeDefined()
+
+    const prefixed = parseArchitecture(`schemaVersion: "2.0"
+document: {id: shop-platform, name: Shop Platform}
+components:
+  - id: cmp-order-service
+    name: Order Service
+perspectives:
+  - id: persp-logical
+    name: Logical
+    groups:
+      - id: grp-ordering
+        name: Ordering
+        members: [cmp-order-service]
+connections:
+  - id: conn-orders-to-grp
+    name: Link
+    from: cmp-order-service
+    to: grp-ordering
+flows:
+  - id: flow-place-order
+    name: Place order
+    steps: [{connection: conn-orders-to-grp}]
+sources:
+  - id: src-shop-repo
+    title: Shop Repo
+artifacts:
+  - id: art-order-api
+    title: Order API
+    uri: https://example.com/openapi.yaml
+`)
+    expect(prefixed.diagnostics).toEqual([])
   })
 
   it('maps legacy and retired connection types onto interaction and style', () => {
@@ -95,7 +166,11 @@ describe('parseArchitecture', () => {
     expect(architecture!.connections.c0).toMatchObject({ interaction: 'async', style: 'stream' })
     expect(architecture!.connections.c1.interaction).toBeUndefined()
     expect(architecture!.connections.c1.style).toBeUndefined()
-    expect(diagnostics.filter((d) => d.severity === 'warning').map((d) => d.entityId)).toEqual(['c1', 'c1'])
+    expect(
+      diagnostics
+        .filter((d) => d.severity === 'warning' && !/prefix/.test(d.message))
+        .map((d) => d.entityId),
+    ).toEqual(['c1', 'c1'])
   })
 
   it('defaults component aliases to an empty list and keeps given aliases', () => {
@@ -112,7 +187,7 @@ describe('parseArchitecture', () => {
     )
     expect(architecture!.flows.f1.confidence).toBe('documented')
     expect(architecture!.flows.f2.confidence).toBeUndefined()
-    expect(diagnostics.filter((d) => d.severity === 'warning')).toHaveLength(1)
+    expect(diagnostics.filter((d) => d.severity === 'warning' && !/prefix/.test(d.message))).toHaveLength(1)
   })
 
   it('keeps flow sources and artifacts and drops unknown references with a warning', () => {
@@ -124,7 +199,7 @@ describe('parseArchitecture', () => {
     expect(architecture!.flows.f.sources).toEqual(['s1'])
     expect(architecture!.flows.f.artifacts).toEqual(['a1'])
     expect(architecture!.flows.f.description).toBe('d')
-    expect(diagnostics.filter((d) => d.severity === 'warning')).toHaveLength(1)
+    expect(diagnostics.filter((d) => d.severity === 'warning' && !/prefix/.test(d.message))).toHaveLength(1)
   })
 
   it('keeps valid lifecycle on components, connections and flows and drops unknown values with a warning', () => {
@@ -152,7 +227,11 @@ describe('parseArchitecture', () => {
     expect(architecture!.components.a.confidence).toBe('verified')
     expect(architecture!.components.b.confidence).toBeUndefined()
     expect(architecture!.connections.c0.confidence).toBe('inferred')
-    expect(diagnostics.filter((d) => d.severity === 'warning').map((d) => d.entityId)).toEqual(['b'])
+    expect(
+      diagnostics
+        .filter((d) => d.severity === 'warning' && !/prefix/.test(d.message))
+        .map((d) => d.entityId),
+    ).toEqual(['b'])
   })
 
   it('preserves unknown types and metadata', () => {
@@ -305,7 +384,7 @@ flows:
     steps:
       - connection: svc-db
 `)
-    expect(diagnostics).toEqual([])
+    expect(diagnostics.filter((d) => !/prefix/.test(d.message))).toEqual([])
     expect(architecture!.document?.defaults).toEqual({
       layout: 'layered-down',
       perspective: 'deployment',
@@ -364,7 +443,7 @@ components:
     name: Service
 `)
     expect(architecture!.document?.defaults).toEqual({ layout: 'stress+layered-down' })
-    expect(diagnostics).toEqual([
+    expect(diagnostics.filter((d) => !/prefix/.test(d.message))).toEqual([
       expect.objectContaining({
         severity: 'warning',
         message: expect.stringContaining('document.defaults.focus must be a list'),
@@ -395,7 +474,7 @@ components:
     name: Service
 `)
       expect(architecture!.document?.defaults?.layout).toBe(expected)
-      expect(diagnostics).toEqual([])
+      expect(diagnostics.filter((d) => !/prefix/.test(d.message))).toEqual([])
     }
   })
 

@@ -1298,6 +1298,7 @@ background-size: 14px 14px;
 .edge-labels.over-container {
   z-index: 2460;
 }
+.edge-labels.over-container.dimmed,
 .edge-labels.outside-hovered-container {
   z-index: 1449;
 }
@@ -1673,6 +1674,34 @@ body.is-resizing-sidebar {
 .sidebar .id {
   font-size: 12px;
   color: var(--muted);
+}
+.sidebar .entity-id-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+.sidebar .copy-id-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.sidebar .copy-id-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: transparent;
+  background: var(--surface-hover, rgba(127, 127, 127, 0.12));
+}
+.sidebar .copy-id-btn.is-copied {
+  color: var(--accent);
 }
 .sidebar-body {
   overflow: auto;
@@ -2385,7 +2414,15 @@ li.sev-info .sev-dot {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding: 2px 0;
+  padding: 4px 0;
+}
+.diagnostics-msg {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.diagnostics .muted {
+  white-space: nowrap;
 }
 .sev-dot {
   flex: none;
@@ -2399,6 +2436,9 @@ li.sev-info .sev-dot {
   padding: 0;
   text-align: left;
   color: var(--accent);
+  white-space: normal;
+  display: inline;
+  font: inherit;
 }
 
 /* Empty state & drop */

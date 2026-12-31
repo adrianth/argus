@@ -34,6 +34,15 @@ import {
 } from './model'
 
 const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const ID_PREFIXES: Record<EntityKind | 'perspective' | 'flow', string> = {
+  perspective: 'persp-',
+  group: 'grp-',
+  component: 'cmp-',
+  connection: 'conn-',
+  flow: 'flow-',
+  source: 'src-',
+  artifact: 'art-',
+}
 const SUPPORTED_VERSIONS = new Set(['1.0', '2.0'])
 
 /** Pre-split `type` values, mapped to the equivalent interaction and style. */
@@ -384,6 +393,28 @@ function parseExtensionBindings(
   return Object.keys(bindings).length > 0 ? bindings : undefined
 }
 
+function checkIdFormat(
+  kind: EntityKind | 'perspective' | 'flow',
+  id: string,
+  idPath: YamlPath,
+  add: Add,
+  entityId?: string,
+) {
+  const prefix = ID_PREFIXES[kind]
+  const label = kind === 'perspective' ? 'Perspective ID' : kind === 'flow' ? 'Flow ID' : 'ID'
+  if (!ID_RE.test(id)) {
+    add('warning', `${label} "${id}" does not match the recommended pattern (lowercase words joined by "-").`, {
+      ...(entityId ? { entityId } : {}),
+      path: idPath,
+    })
+  } else if (!id.startsWith(prefix)) {
+    add('warning', `${label} "${id}" does not use the recommended "${prefix}" prefix for ${kind}s.`, {
+      ...(entityId ? { entityId } : {}),
+      path: idPath,
+    })
+  }
+}
+
 function registerUniqueId(arch: Architecture, kind: EntityKind, id: string, itemPath: YamlPath, add: Add): boolean {
   const existing = kindOf(arch, id)
   if (existing === kind) {
@@ -400,12 +431,7 @@ function registerUniqueId(arch: Architecture, kind: EntityKind, id: string, item
     })
     return false
   }
-  if (!ID_RE.test(id)) {
-    add('warning', `ID "${id}" does not match the recommended pattern (lowercase words joined by "-").`, {
-      entityId: id,
-      path: [...itemPath, 'id'],
-    })
-  }
+  checkIdFormat(kind, id, [...itemPath, 'id'], add, id)
   return true
 }
 
@@ -436,11 +462,7 @@ function parsePerspectives(section: unknown, arch: Architecture, entityPaths: Ma
       add('error', `Duplicate perspective "${p.id}"; the first definition is used.`, { path: [...itemPath, 'id'] })
       return
     }
-    if (!ID_RE.test(p.id)) {
-      add('warning', `Perspective ID "${p.id}" does not match the recommended pattern (lowercase words joined by "-").`, {
-        path: [...itemPath, 'id'],
-      })
-    }
+    checkIdFormat('perspective', p.id, [...itemPath, 'id'], add)
     entityPaths.set(entityKey('perspective', p.id), itemPath)
     const rootGroupIds = parseGroups(p.groups, p.id, undefined, `${label}.groups`, [...itemPath, 'groups'], arch, entityPaths, add)
     arch.perspectives[p.id] = clean({
@@ -636,6 +658,7 @@ function parseFlows(section: unknown, arch: Architecture, add: Add) {
       add('error', `Duplicate flow "${f.id}"; the first definition is used.`, { path: [...itemPath, 'id'] })
       return
     }
+    checkIdFormat('flow', f.id, [...itemPath, 'id'], add)
     const steps = (f.steps ?? [])
       .filter((s, stepIndex) => {
         if (s.connection in arch.connections) return true

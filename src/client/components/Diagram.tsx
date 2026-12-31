@@ -1921,19 +1921,21 @@ export function computeEdgeZIndex({
   linkDirection,
   overContainer,
   outsideHoveredContainer = false,
+  dimmed = false,
 }: {
   hovered?: boolean
   selected: boolean
   linkDirection?: EdgeLinkDirection
   overContainer: boolean
   outsideHoveredContainer?: boolean
+  dimmed?: boolean
 }): number {
   if (hovered) return HOVERED_EDGE_Z
   if (selected) return SELECTED_EDGE_Z
   if (linkDirection === 'incoming') return LINKED_INCOMING_EDGE_Z
   if (linkDirection === 'outgoing') return LINKED_EDGE_Z
   if (outsideHoveredContainer) return OUTSIDE_HOVERED_CONTAINER_EDGE_Z
-  if (overContainer) return OVER_CONTAINER_EDGE_Z
+  if (overContainer) return dimmed ? OUTSIDE_HOVERED_CONTAINER_EDGE_Z : OVER_CONTAINER_EDGE_Z
   return EDGE_Z
 }
 
@@ -3505,7 +3507,7 @@ export function Diagram({
       const dimmed =
         outsideHovered ||
         (!overSelected && isEdgeDimmedBySelection(e, selectedNodeIds, dimUnrelatedEdges, selected))
-      const over = overSelected || (overActive && !dimmed)
+      const over = overSelected || overActive
       const labelT = edgeLabelOffsets.get(e.id)
       const route = connectionRoutes.get(e.id)
       const reverseRoute = reverseRoutes.get(e.id)
@@ -3539,7 +3541,7 @@ export function Diagram({
         flow && selected && stepIndex !== undefined && e.data?.stepItems?.some((x) => x.n === stepIndex + 1)
           ? stepIndex + 1
           : undefined
-      const zIndex = computeEdgeZIndex({ hovered, selected, linkDirection, overContainer: over, outsideHoveredContainer: outsideHovered })
+      const zIndex = computeEdgeZIndex({ hovered, selected, linkDirection, overContainer: over, outsideHoveredContainer: outsideHovered, dimmed })
       if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && !!e.data?.outsideHoveredContainer === outsideHovered && !!e.data?.hovered === hovered && !!e.data?.hoverDetails === hoverDetails && e.data?.hoverPoint === hoverPoint && e.data?.activeStep === activeStep && e.data?.connectorStyle === connectorStyle && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && (e.data?.animationsEnabled ?? true) === enableAnimations && e.data?.labelT === labelT && e.data?.route === route && e.data?.reverseRoute === reverseRoute && m?.color === color && m.width === size && m.height === size) return e
       return {
         ...e,

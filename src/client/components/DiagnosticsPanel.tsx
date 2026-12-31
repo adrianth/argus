@@ -40,20 +40,22 @@ export function DiagnosticsPanel({
             return (
               <li key={i} className={`sev-${d.severity}`}>
                 <span className="sev-dot" />
-                {navigable ? (
-                  <button className="link" onClick={() => onNavigate(d.entityId!)}>
-                    {d.message}
-                  </button>
-                ) : (
-                  <span>{d.message}</span>
-                )}
-                {d.line !== undefined && (
-                  <span className="muted">
-                    {' '}
-                    (line {d.line}
-                    {d.column !== undefined ? `, col ${d.column}` : ''})
-                  </span>
-                )}
+                <span className="diagnostics-msg">
+                  {navigable ? (
+                    <button className="link" onClick={() => onNavigate(d.entityId!)}>
+                      {d.message}
+                    </button>
+                  ) : (
+                    <span>{d.message}</span>
+                  )}
+                  {d.line !== undefined && (
+                    <span className="muted">
+                      {' '}
+                      (line {d.line}
+                      {d.column !== undefined ? `, col ${d.column}` : ''})
+                    </span>
+                  )}
+                </span>
               </li>
             )
           })}

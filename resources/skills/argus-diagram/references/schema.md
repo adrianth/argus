@@ -25,6 +25,15 @@ Recommended section order: `schemaVersion`, `document`, `components`, `perspecti
 ## IDs and Reference Rules
 
 - **Format**: Kebab-case matching `^[a-z0-9]+(?:-[a-z0-9]+)*$`. Non-matching IDs still load with a warning.
+- **Naming**: Derive concise IDs from the entity's name (especially the component name). Aim for intuitive, recognizable IDs rather than the shortest possible string—avoid cryptic abbreviations as well as overly verbose slugs. Derive connection IDs from the names of the connected endpoints (e.g. `conn-billing-to-member` for a connection from Billing Platform to Member Service).
+- **Recommended kind-based prefixes**: Keep display `name`/`title` fields and `document.id` unprefixed, and prefix IDs by kind (omitting a prefix emits a warning, but still loads):
+  - `perspectives` → `persp-` (e.g. `persp-logical`)
+  - `groups` → `grp-` (e.g. `grp-ordering`)
+  - `components` → `cmp-` (e.g. `cmp-order-service`)
+  - `connections` → `conn-` (e.g. `conn-web-to-orders`)
+  - `flows` → `flow-` (e.g. `flow-place-order`)
+  - `sources` → `src-` (e.g. `src-shop-repo`)
+  - `artifacts` → `art-` (e.g. `art-order-api`)
 - **Uniqueness**:
   - **Entities** (`group`, `component`, `connection`, `source`, `artifact`) share **one global ID namespace**. Reusing an ID—even across different entity kinds—is an error and the duplicate is ignored.
   - **Perspectives** are unique within `perspectives`.

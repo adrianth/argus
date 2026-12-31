@@ -52,7 +52,7 @@ _Avoid_: Attachment, file
 Any group, component, connection, source or artifact, identified by a globally unique ID.
 
 **Entity ID**:
-A stable, human-friendly identifier used to reference an entity.
+A stable, concise, human-friendly kebab-case identifier derived from the entity's name (e.g. component name, or the connected endpoint names for connections such as `conn-billing-to-member`) so it stays intuitive and recognizable rather than as short as possible. Recommended kind-based prefixes are `persp-` (perspective), `grp-` (group), `cmp-` (component), `conn-` (connection), `flow-` (flow), `src-` (source), and `art-` (artifact); omitting a prefix emits a warning.
 
 **Extension**:
 Trusted, operator-installed server logic that enriches architecture entities with transient observations. Extensions return bounded semantic data; Argus owns its presentation.

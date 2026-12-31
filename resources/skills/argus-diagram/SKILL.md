@@ -110,10 +110,19 @@ successful authoring, set `document.lastReviewed` to today's date as
 ### Authoring rules
 
 1. **IDs**: Lowercase letters, digits, and hyphens only
-   (`^[a-z0-9]+(?:-[a-z0-9]+)*$`). Group, component, connection, source, and
-   artifact IDs share **one global namespace** across all sections—never reuse
-   an ID across types. Perspective and flow IDs are unique within their own
-   sections.
+   (`^[a-z0-9]+(?:-[a-z0-9]+)*$`), with recommended kind-based prefixes:
+   `persp-` (perspectives), `grp-` (groups), `cmp-` (components), `conn-`
+   (connections), `flow-` (flows), `src-` (sources), and `art-` (artifacts).
+   Derive each ID from the entity's name (especially the component name) so it
+   is concise, intuitive, and recognizable; do not aim for the shortest possible
+   ID or use cryptic abbreviations, but avoid overly verbose slugs.
+   Derive connection IDs from the names of the connected endpoints (e.g.
+   `conn-billing-to-member` for a connection from Billing Platform to Member
+   Service).
+   Keep display `name`/`title` fields and `document.id` unprefixed. Group,
+   component, connection, source, and artifact IDs share **one global
+   namespace** across all sections—never reuse an ID across types. Perspective
+   and flow IDs are unique within their own sections.
 2. **References**: Every reference (`members`, `from`, `to`, `fromGroup`,
    `toGroup`, `perspectives`, `sources`, `artifacts`, `steps[*].connection`,
    `document.defaults.*`) must resolve to an ID defined in this file of the

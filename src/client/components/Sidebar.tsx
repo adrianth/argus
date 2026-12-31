@@ -148,12 +148,63 @@ function Disclosure({
   )
 }
 
+function CopyableEntityId({ id }: { id: string }) {
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    setCopied(false)
+    if (timerRef.current) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+    }
+  }, [id])
+
+  const handleCopy = () => {
+    if (!navigator.clipboard?.writeText) return
+    navigator.clipboard.writeText(id).then(
+      () => {
+        setCopied(true)
+        if (timerRef.current) clearTimeout(timerRef.current)
+        timerRef.current = setTimeout(() => {
+          setCopied(false)
+          timerRef.current = null
+        }, 1500)
+      },
+      () => {
+        // Ignore clipboard write failures (e.g. permission denied).
+      },
+    )
+  }
+
+  return (
+    <span className="entity-id-row">
+      <code className="id">{id}</code>
+      <button
+        type="button"
+        className={`copy-id-btn${copied ? ' is-copied' : ''}`}
+        aria-label={copied ? 'Copied entity ID' : 'Copy entity ID'}
+        title={copied ? 'Copied!' : 'Copy entity ID'}
+        onClick={handleCopy}
+      >
+        <UiIcon name={copied ? 'check' : 'copy'} size={13} />
+      </button>
+    </span>
+  )
+}
+
 function MoreDetails({ id, children }: { id: string; children?: ReactNode }) {
   return (
     <section className="more-details">
       {children}
       <Field label="Entity ID">
-        <code className="id">{id}</code>
+        <CopyableEntityId id={id} />
       </Field>
     </section>
   )

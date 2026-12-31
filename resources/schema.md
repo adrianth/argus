@@ -25,6 +25,16 @@ Recommended section order: `schemaVersion`, `document`, `components`, `perspecti
 ## IDs and Reference Rules
 
 - **Format**: Recommended kebab-case matching `^[a-z0-9]+(?:-[a-z0-9]+)*$`. Non-matching IDs still load with a warning.
+- **Naming**: Derive concise IDs from the entity's name (especially the component name). Aim for intuitive, recognizable IDs rather than the shortest possible string; avoid cryptic abbreviations as well as overly verbose slugs. Derive connection IDs from the names of the connected endpoints (e.g. `conn-billing-to-member` for a connection from Billing Platform to Member Service).
+- **Recommended kind-based prefixes**: Keep display `name`/`title` fields unprefixed, and prefix IDs by kind (omitting a prefix emits a warning, but still loads):
+  - `perspectives` → `persp-` (e.g. `persp-logical`)
+  - `groups` → `grp-` (e.g. `grp-ordering`)
+  - `components` → `cmp-` (e.g. `cmp-order-service`)
+  - `connections` → `conn-` (e.g. `conn-web-to-orders`)
+  - `flows` → `flow-` (e.g. `flow-place-order`)
+  - `sources` → `src-` (e.g. `src-shop-repo`)
+  - `artifacts` → `art-` (e.g. `art-order-api`)
+  - `document.id` has no required prefix.
 - **Uniqueness**:
   - **Entities** (`group`, `component`, `connection`, `source`, `artifact`) share **one global ID namespace**. Reusing an ID—even across different entity kinds—is an error and the duplicate is ignored.
   - **Perspectives** are unique within `perspectives`.
@@ -272,7 +282,7 @@ Argus parses permissively so diagrams still load whenever possible:
 
 - **Fatal errors** (diagram fails to load): empty file, YAML syntax error, non-mapping root.
 - **Non-fatal errors** (item skipped, rest loads): missing/unsupported `schemaVersion`, missing `document.id`/`document.name`, multiple YAML documents (only first used), wrong section type, duplicate ID, cross-kind ID collision, wrong-kind reference.
-- **Warnings** (field or reference dropped, entity still loads): non-kebab-case ID, unknown enum value (`confidence`, `lifecycle`, `interaction`, `style`, `document.defaults.layout`), missing referenced ID, malformed extension binding or use of `extensions` in schema `1.0`, invalid `document.defaults` (non-mapping, unknown keys, wrong field types, wrong-kind `focus` IDs, `perspective`/`flow` mismatch, or `focus` IDs hidden in the initial perspective or flow), duplicate member in a perspective without `allowMultiple: true`, connection missing `from`/`to` or self-referencing, retired connection `type`, artifact with neither `uri` nor `content`.
+- **Warnings** (field or reference dropped, entity still loads): non-kebab-case ID or missing recommended kind-based ID prefix, unknown enum value (`confidence`, `lifecycle`, `interaction`, `style`, `document.defaults.layout`), missing referenced ID, malformed extension binding or use of `extensions` in schema `1.0`, invalid `document.defaults` (non-mapping, unknown keys, wrong field types, wrong-kind `focus` IDs, `perspective`/`flow` mismatch, or `focus` IDs hidden in the initial perspective or flow), duplicate member in a perspective without `allowMultiple: true`, connection missing `from`/`to` or self-referencing, retired connection `type`, artifact with neither `uri` nor `content`.
 - **Info**: unnamed perspective/group/component, deprecated `1.0` fields (`containers`, deprecated connection `type`).
 
 ---
