@@ -55,6 +55,7 @@ export interface FloatingEdgeData extends EdgeLabelSpec, Record<string, unknown>
   connectorStyle?: ConnectorStyle
   showLifecycleBadges?: boolean
   showConfidenceBadges?: boolean
+  animationsEnabled?: boolean
   connectionIds: string[]
   hasReverse?: boolean
   /** Label metadata for the opposite-direction edge when `hasReverse` is true, used to avoid label overlap. */
@@ -538,21 +539,23 @@ export function edgeLabelPosition(
 
 const LABEL_COLLISION_GAP_X = 3
 const LABEL_COLLISION_GAP_Y = 1
-const LABEL_ENDPOINT_MARGIN = 4
+const LABEL_CARD_MARGIN = 4
+const LABEL_GROUP_MARGIN = 4
 const LABEL_NAME_MARGIN = 4
 const LABEL_T_MIN = 0.12
 const LABEL_T_MAX = 0.88
 const OVERLAP_EPS = 1e-3
 const RELAX_MAX_STEPS = 200
+const SCORE_AREA_COUNT = 4
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v))
 }
 
-/** Lexicographic score comparison; the first three entries are overlap areas, later ones path-parameter distances. */
+/** Lexicographic score comparison; the first four entries are overlap areas, later ones path-parameter distances. */
 function isLowerScore(a: readonly number[], b: readonly number[]): boolean {
   for (let i = 0; i < a.length; i++) {
-    const eps = i < 3 ? OVERLAP_EPS : 1e-4
+    const eps = i < SCORE_AREA_COUNT ? OVERLAP_EPS : 1e-4
     if (a[i] < b[i] - eps) return true
     if (a[i] > b[i] + eps) return false
   }
@@ -578,6 +581,21 @@ function boxOverlapArea(
   return ox * oy
 }
 
+function commonAncestors(
+  a: string,
+  b: string,
+  parents: ReadonlyMap<string, string | undefined> | undefined,
+): Set<string> {
+  const result = new Set<string>()
+  if (!parents) return result
+  const ancestorsA = new Set<string>()
+  for (let p = parents.get(a); p; p = parents.get(p)) ancestorsA.add(p)
+  for (let p = parents.get(b); p; p = parents.get(p)) {
+    if (ancestorsA.has(p)) result.add(p)
+  }
+  return result
+}
+
 interface LabelPlacementItem {
   id: string
   source: string
@@ -593,8 +611,10 @@ interface LabelPlacementItem {
   hh: number
   baseX: number
   baseY: number
-  baseEpOverlap: number
   baseNameOverlap: number
+  baseCardOverlap: number
+  baseGroupOverlap: number
+  applicableGroups: readonly Rect[]
   t0: number
   t: number
   x: number
@@ -603,18 +623,30 @@ interface LabelPlacementItem {
   route?: ConnectionRoute
 }
 
+export interface GroupBoxRect {
+  id: string
+  rect: Rect
+}
+
 export interface EdgeLabelLayoutOptions {
   connectorStyle?: ConnectorStyle
   showLifecycleBadges?: boolean
   showConfidenceBadges?: boolean
-  /** Title text boxes of visible components and groups; labels avoid these first, then each other. */
+  /** Title text boxes of visible components and groups; labels avoid these first. */
   nameRects?: readonly Rect[]
+  /** Solid card boxes (visible components and collapsed groups); defaults to non-group entries of `nodeRects`. */
+  cardRects?: readonly Rect[]
+  /** Expanded group bounding boxes; labels minimize overlap with these last, excluding groups enclosing both endpoints. */
+  groupRects?: readonly GroupBoxRect[]
+  /** Node-to-parentId mapping used to identify expanded groups that contain both endpoints of a connection. */
+  nodeParents?: ReadonlyMap<string, string | undefined>
 }
 
 /**
- * Computes per-edge path parameters `t` in `[0, 1]` that move labels off component/group names and off each other.
- * Only edges whose baseline label box covers a name or collides with another visible label are adjusted;
- * the rest (including already-clear bidirectional pairs) are omitted from the result.
+ * Computes per-edge path parameters `t` in `[0, 1]` that minimize label collisions in priority order:
+ * titles (`nameRects`), other connection labels, solid component/collapsed-group cards (`cardRects`),
+ * expanded group boxes (`groupRects`, excluding groups containing both endpoints), and distance from baseline.
+ * Only edges whose baseline label box triggers any of those overlaps are adjusted; the rest are omitted.
  */
 export function computeEdgeLabelOffsets(
   edges: readonly Pick<Edge<FloatingEdgeData>, 'id' | 'source' | 'target' | 'data'>[],
@@ -628,20 +660,36 @@ export function computeEdgeLabelOffsets(
   const evalPoint = (item: Pick<LabelPlacementItem, 'sr' | 'tr' | 'sx' | 'sy' | 'tx' | 'ty' | 'route'>, t: number) =>
     edgePathPoint(item.sr, item.tr, item.sx, item.sy, item.tx, item.ty, style, t, item.route)
 
-  const endpointOverlap = (
-    item: Pick<LabelPlacementItem, 'sr' | 'tr' | 'hw' | 'hh'>,
+  const nameRects = options.nameRects ?? []
+  const groupRects = options.groupRects ?? []
+  const groupIds = new Set(groupRects.map((g) => g.id))
+  const cardRects =
+    options.cardRects ??
+    [...nodeRects.entries()].filter(([id]) => !groupIds.has(id)).map(([, rect]) => rect)
+
+  const rectListOverlap = (
+    item: Pick<LabelPlacementItem, 'hw' | 'hh'>,
     x: number,
     y: number,
-  ): number =>
-    boxOverlapArea(x, y, item.hw, item.hh, item.sr.cx, item.sr.cy, item.sr.hw, item.sr.hh, LABEL_ENDPOINT_MARGIN) +
-    boxOverlapArea(x, y, item.hw, item.hh, item.tr.cx, item.tr.cy, item.tr.hw, item.tr.hh, LABEL_ENDPOINT_MARGIN)
-
-  const nameRects = options.nameRects ?? []
-  const nameOverlap = (item: Pick<LabelPlacementItem, 'hw' | 'hh'>, x: number, y: number): number => {
+    rects: readonly Rect[],
+    margin: number,
+  ): number => {
     let sum = 0
-    for (const r of nameRects) sum += boxOverlapArea(x, y, item.hw, item.hh, r.cx, r.cy, r.hw, r.hh, LABEL_NAME_MARGIN)
+    for (const r of rects) sum += boxOverlapArea(x, y, item.hw, item.hh, r.cx, r.cy, r.hw, r.hh, margin)
     return sum
   }
+
+  const nameOverlap = (item: Pick<LabelPlacementItem, 'hw' | 'hh'>, x: number, y: number): number =>
+    rectListOverlap(item, x, y, nameRects, LABEL_NAME_MARGIN)
+
+  const cardOverlap = (item: Pick<LabelPlacementItem, 'hw' | 'hh'>, x: number, y: number): number =>
+    rectListOverlap(item, x, y, cardRects, LABEL_CARD_MARGIN)
+
+  const groupOverlap = (
+    item: Pick<LabelPlacementItem, 'hw' | 'hh' | 'applicableGroups'>,
+    x: number,
+    y: number,
+  ): number => rectListOverlap(item, x, y, item.applicableGroups, LABEL_GROUP_MARGIN)
 
   const items: LabelPlacementItem[] = []
   for (const e of edges) {
@@ -679,7 +727,12 @@ export function computeEdgeLabelOffsets(
       }
     }
 
-    const baseEpOverlap = endpointOverlap({ sr, tr, hw, hh }, baseX, baseY)
+    const excludedGroups = commonAncestors(e.source, e.target, options.nodeParents)
+    const applicableGroups = groupRects
+      .filter((g) => !excludedGroups.has(g.id))
+      .map((g) => g.rect)
+
+    const metricsItem = { hw, hh, applicableGroups }
     items.push({
       id: e.id,
       source: e.source,
@@ -695,8 +748,10 @@ export function computeEdgeLabelOffsets(
       hh,
       baseX,
       baseY,
-      baseEpOverlap,
-      baseNameOverlap: nameOverlap({ hw, hh }, baseX, baseY),
+      baseNameOverlap: nameOverlap(metricsItem, baseX, baseY),
+      baseCardOverlap: cardOverlap(metricsItem, baseX, baseY),
+      baseGroupOverlap: groupOverlap(metricsItem, baseX, baseY),
+      applicableGroups,
       t0,
       t: t0,
       x: baseX,
@@ -742,7 +797,12 @@ export function computeEdgeLabelOffsets(
   const visited = new Uint8Array(n)
   const clusters: number[][] = []
   for (let i = 0; i < n; i++) {
-    if (visited[i] || (adj[i].length === 0 && items[i].baseNameOverlap <= OVERLAP_EPS)) continue
+    const item = items[i]
+    const hasObstacle =
+      item.baseNameOverlap > OVERLAP_EPS ||
+      item.baseCardOverlap > OVERLAP_EPS ||
+      item.baseGroupOverlap > OVERLAP_EPS
+    if (visited[i] || (adj[i].length === 0 && !hasObstacle)) continue
     const cluster: number[] = []
     const queue = [i]
     visited[i] = 1
@@ -815,11 +875,12 @@ export function computeEdgeLabelOffsets(
     const applyPolarity = (startSign: -1 | 1) => {
       const trial = new Map<
         number,
-        { t: number; x: number; y: number; moved: boolean; tDir: number; epExcess: number; nameOv: number }
+        { t: number; x: number; y: number; moved: boolean; tDir: number; nameOv: number; cardOv: number; groupOv: number }
       >()
       const fits = (item: LabelPlacementItem, x: number, y: number) =>
-        endpointOverlap(item, x, y) <= item.baseEpOverlap + OVERLAP_EPS &&
-        nameOverlap(item, x, y) <= item.baseNameOverlap + OVERLAP_EPS
+        nameOverlap(item, x, y) <= item.baseNameOverlap + OVERLAP_EPS &&
+        cardOverlap(item, x, y) <= item.baseCardOverlap + OVERLAP_EPS &&
+        groupOverlap(item, x, y) <= item.baseGroupOverlap + OVERLAP_EPS
       for (let rank = 0; rank < cluster.length; rank++) {
         const idx = cluster[rank]
         const item = items[idx]
@@ -856,19 +917,31 @@ export function computeEdgeLabelOffsets(
           chosenT = item.t0
           ;[cx, cy] = [item.baseX, item.baseY]
         }
-        const epExcess = Math.max(0, endpointOverlap(item, cx, cy) - item.baseEpOverlap)
         const nameOv = nameOverlap(item, cx, cy)
-        trial.set(idx, { t: chosenT, x: cx, y: cy, moved: Math.abs(chosenT - item.t0) > 1e-4, tDir, epExcess, nameOv })
+        const cardOv = cardOverlap(item, cx, cy)
+        const groupOv = groupOverlap(item, cx, cy)
+        trial.set(idx, {
+          t: chosenT,
+          x: cx,
+          y: cy,
+          moved: Math.abs(chosenT - item.t0) > 1e-4,
+          tDir,
+          nameOv,
+          cardOv,
+          groupOv,
+        })
       }
       let totalName = 0
-      let totalEp = 0
       let totalOv = 0
+      let totalCard = 0
+      let totalGroup = 0
       for (let i = 0; i < cluster.length; i++) {
         const ai = cluster[i]
         const a = items[ai]
         const ta = trial.get(ai)!
         totalName += ta.nameOv
-        totalEp += ta.epExcess
+        totalCard += ta.cardOv
+        totalGroup += ta.groupOv
         for (let j = i + 1; j < cluster.length; j++) {
           const bi = cluster[j]
           const b = items[bi]
@@ -887,7 +960,7 @@ export function computeEdgeLabelOffsets(
           )
         }
       }
-      return { trial, score: [totalName, totalEp, totalOv] }
+      return { trial, score: [totalName, totalOv, totalCard, totalGroup] }
     }
 
     const neg = applyPolarity(-1)
@@ -904,32 +977,49 @@ export function computeEdgeLabelOffsets(
       prefDirs.set(idx, state.tDir)
     }
 
-    // Phase 2: resolve any remaining overlaps (e.g. 3+ wide labels or crossing edges) via bounded search.
-    const GRID_STEPS = 18
+    // Phase 2: resolve any remaining overlaps (names, labels, cards, groups) via bounded search.
+    // Move longer edges first so they clear shorter edges' midpoints before short labels get pushed onto cards.
+    const phase2Order = [...cluster].sort((ai, bi) => {
+      const a = items[ai]
+      const b = items[bi]
+      const lenDiff = Math.hypot(b.tx - b.sx, b.ty - b.sy) - Math.hypot(a.tx - a.sx, a.ty - a.sy)
+      if (Math.abs(lenDiff) > 1e-3) return lenDiff
+      return a.id.localeCompare(b.id)
+    })
     for (let pass = 0; pass < 3; pass++) {
       let changed = false
-      for (const idx of cluster) {
+      for (const idx of phase2Order) {
         const item = items[idx]
         const tDir = prefDirs.get(idx) ?? 1
-        // Ranked: name overlap, extra endpoint-card overlap, label overlap, distance from t0, moving against tDir.
+        // Ranked: name overlap, label overlap, card overlap, group overlap, distance from t0, moving against tDir.
         const scoreAt = (t: number, x: number, y: number) => [
           nameOverlap(item, x, y),
-          Math.max(0, endpointOverlap(item, x, y) - item.baseEpOverlap),
           totalLabelOverlap(idx, x, y),
+          cardOverlap(item, x, y),
+          groupOverlap(item, x, y),
           Math.abs(t - item.t0),
           (t - item.t0) * tDir >= -1e-4 ? 0 : 1,
         ]
         let best = { t: item.t, x: item.x, y: item.y, score: scoreAt(item.t, item.x, item.y) }
-        if (best.score[0] <= OVERLAP_EPS && best.score[1] <= OVERLAP_EPS && best.score[2] <= OVERLAP_EPS) continue
+        if (
+          best.score[0] <= OVERLAP_EPS &&
+          best.score[1] <= OVERLAP_EPS &&
+          best.score[2] <= OVERLAP_EPS &&
+          best.score[3] <= OVERLAP_EPS
+        ) {
+          continue
+        }
 
+        const pathLen = Math.hypot(item.tx - item.sx, item.ty - item.sy) || 1
+        const gridSteps = Math.min(64, Math.max(18, Math.ceil(pathLen / 16)))
         const tierDt = tierDts.get(idx) ?? 0.1
         const candidates: number[] = [item.t, item.t0]
         for (const k of [0.5, 1, 1.5, 2, 2.5, 3, 4]) {
           candidates.push(clamp(item.t0 + tDir * k * tierDt, LABEL_T_MIN, LABEL_T_MAX))
           candidates.push(clamp(item.t0 - tDir * k * tierDt, LABEL_T_MIN, LABEL_T_MAX))
         }
-        for (let s = 0; s <= GRID_STEPS; s++) {
-          candidates.push(LABEL_T_MIN + ((LABEL_T_MAX - LABEL_T_MIN) * s) / GRID_STEPS)
+        for (let s = 0; s <= gridSteps; s++) {
+          candidates.push(LABEL_T_MIN + ((LABEL_T_MAX - LABEL_T_MIN) * s) / gridSteps)
         }
 
         for (const candT of candidates) {
@@ -967,7 +1057,8 @@ export function computeEdgeLabelOffsets(
         if (!item.moved) continue
         const curNameOv = nameOverlap(item, item.x, item.y)
         const curLabelOv = totalLabelOverlap(idx, item.x, item.y)
-        const curEpExcess = Math.max(0, endpointOverlap(item, item.x, item.y) - item.baseEpOverlap)
+        const curCardOv = cardOverlap(item, item.x, item.y)
+        const curGroupOv = groupOverlap(item, item.x, item.y)
         // Walk from t0 towards the current t in ~1px steps; the first acceptable spot is the closest one.
         const span = item.t - item.t0
         const pathLen = Math.hypot(item.tx - item.sx, item.ty - item.sy) || 1
@@ -977,7 +1068,8 @@ export function computeEdgeLabelOffsets(
           const [cx, cy] = s === 0 ? [item.baseX, item.baseY] : evalPoint(item, candT)
           if (nameOverlap(item, cx, cy) > curNameOv + OVERLAP_EPS) continue
           if (totalLabelOverlap(idx, cx, cy) > curLabelOv + OVERLAP_EPS) continue
-          if (Math.max(0, endpointOverlap(item, cx, cy) - item.baseEpOverlap) > curEpExcess + OVERLAP_EPS) continue
+          if (cardOverlap(item, cx, cy) > curCardOv + OVERLAP_EPS) continue
+          if (groupOverlap(item, cx, cy) > curGroupOv + OVERLAP_EPS) continue
           item.t = candT
           item.x = cx
           item.y = cy
@@ -1173,7 +1265,7 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
           strokeWidth: data.bundled ? 2.5 : 1.6,
         }}
       />
-      {dotClass && (
+      {dotClass && data.animationsEnabled !== false && (
         <circle className={`edge-flow-dot ${dotClass}`} r={selected ? 4.5 : data.bundled ? 4 : 3.2}>
           <animateMotion dur={motion.dur} begin={motion.begin} repeatCount="indefinite" path={path} />
         </circle>

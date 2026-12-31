@@ -25,6 +25,7 @@ import {
   rectFace,
   resolveEdgeHoverInfoVisibility,
   type ConnectorStyle,
+  type EdgeLabelLayoutOptions,
   type FloatingEdgeData,
   type Rect,
 } from './FloatingEdge'
@@ -524,8 +525,9 @@ describe('edge label collision avoidance', () => {
     nodeRects: Map<string, Rect>,
     connectorStyle: ConnectorStyle = 'straight',
     nameRects: Rect[] = [],
+    extra: Pick<EdgeLabelLayoutOptions, 'cardRects' | 'groupRects' | 'nodeParents'> = {},
   ) {
-    const offsets = computeEdgeLabelOffsets(edges, nodeRects, { connectorStyle, nameRects })
+    const offsets = computeEdgeLabelOffsets(edges, nodeRects, { connectorStyle, nameRects, ...extra })
     return edges.map((e) => {
       const sr = nodeRects.get(e.source)!
       const tr = nodeRects.get(e.target)!
@@ -629,7 +631,7 @@ describe('edge label collision avoidance', () => {
     expect(boxes[0].x).not.toBeCloseTo(boxes[1].x, 1)
   })
 
-  it('clamps shifted labels away from endpoint component cards when vertical space is tight', () => {
+  it('separates colliding labels even when vertical space between endpoint cards is tight', () => {
     const top: Rect = { cx: 200, cy: 50, hw: 100, hh: 30 } // bottom at y=80
     const b1: Rect = { cx: 140, cy: 150, hw: 90, hh: 30 } // top at y=120 (only 40px gap)
     const b2: Rect = { cx: 260, cy: 150, hw: 90, hh: 30 }
@@ -644,11 +646,8 @@ describe('edge label collision avoidance', () => {
     ]
 
     const boxes = placedBoxes(edges, nodeRects)
-    for (const box of boxes) {
-      // Label box must not invade the top or bottom node cards.
-      expect(box.y - box.height / 2).toBeGreaterThanOrEqual(top.cy + top.hh)
-      expect(box.y + box.height / 2).toBeLessThanOrEqual(b1.cy - b1.hh)
-    }
+    // Avoiding label-label collisions outranks avoiding empty component card area.
+    expectAllClear(boxes)
   })
 
   it('leaves non-colliding edges and already-clear bidirectional pairs untouched', () => {
@@ -835,6 +834,148 @@ describe('edge label collision avoidance', () => {
       const [x, y] = edgeLabelPosition(sr, tr, sx, sy, tx, ty, { ...data, labelT: 0.12 + (0.76 * s) / 18 })
       expect(chosen).toBeLessThanOrEqual(nameOverlapArea({ x, y, width: box.width, height: box.height }, names, 4) + 1e-6)
     }
+  })
+
+  it('moves a lone label completely off an intermediate component card even when not overlapping its title', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['a', { cx: 0, cy: 0, hw: 90, hh: 30 }],
+      ['b', { cx: 0, cy: 400, hw: 90, hh: 30 }],
+      // Card body sits across the midpoint y=200 while its title is near the top at y=180.
+      ['mid', { cx: 0, cy: 200, hw: 90, hh: 30 }],
+    ])
+    const edges = [{ id: 'ab', source: 'a', target: 'b', data: { connectionIds: ['c1'], label: 'Calls' } }]
+
+    const [base] = placedBoxes(edges, nodeRects, 'straight', [], { cardRects: [] })
+    expect(nameOverlapArea(base, [nodeRects.get('mid')!])).toBeGreaterThan(0)
+
+    const [box] = placedBoxes(edges, nodeRects)
+    expect(box.labelT).toBeDefined()
+    expect(nameOverlapArea(box, [nodeRects.get('mid')!], 4)).toBeLessThan(1e-3)
+  })
+
+  it('moves a lone label off its own endpoint card padding when space exists along the edge', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['a', { cx: 0, cy: 0, hw: 100, hh: 30 }],
+      ['b', { cx: 400, cy: 0, hw: 100, hh: 30 }],
+    ])
+    const edge = {
+      id: 'ab',
+      source: 'a',
+      target: 'b',
+      data: { connectionIds: ['c1'], label: 'Call API' },
+    }
+    // Card extends across x in 100..205 so midpoint x=200 overlaps it, while room exists to the right (209..300).
+    const shiftedCard: Rect = { cx: 152.5, cy: 0, hw: 52.5, hh: 30 }
+    const [box] = placedBoxes([edge], nodeRects, 'straight', [], { cardRects: [shiftedCard] })
+    expect(box.labelT).toBeDefined()
+    expect(box.x).toBeGreaterThan(205)
+    expect(nameOverlapArea(box, [shiftedCard], 4)).toBeLessThan(1e-3)
+  })
+
+  it('prefers avoiding another connection label over avoiding a component card when both cannot clear', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['a1', { cx: 0, cy: 0, hw: 90, hh: 30 }],
+      ['b1', { cx: 0, cy: 200, hw: 90, hh: 30 }],
+      ['a2', { cx: 10, cy: 0, hw: 90, hh: 30 }],
+      ['b2', { cx: 10, cy: 200, hw: 90, hh: 30 }],
+    ])
+    // A wide obstacle covering the entire corridor leaves no spot clear of cards, so labels must still separate.
+    const fullCard: Rect = { cx: 5, cy: 100, hw: 200, hh: 200 }
+    const edges = [
+      { id: 'e1', source: 'a1', target: 'b1', data: { connectionIds: ['c1'], label: 'First label' } },
+      { id: 'e2', source: 'a2', target: 'b2', data: { connectionIds: ['c2'], label: 'Second label' } },
+    ]
+
+    const boxes = placedBoxes(edges, nodeRects, 'straight', [], { cardRects: [fullCard] })
+    expectAllClear(boxes)
+  })
+
+  it('prefers avoiding a component card over avoiding an expanded group box', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['a', { cx: 0, cy: 0, hw: 90, hh: 30 }],
+      ['b', { cx: 0, cy: 400, hw: 90, hh: 30 }],
+    ])
+    // Lower half is a component card; upper half is an expanded group box.
+    const card: Rect = { cx: 0, cy: 260, hw: 120, hh: 80 }
+    const group = { id: 'g1', rect: { cx: 0, cy: 110, hw: 160, hh: 80 } }
+    const edges = [{ id: 'ab', source: 'a', target: 'b', data: { connectionIds: ['c1'], label: 'Call' } }]
+
+    const [box] = placedBoxes(edges, nodeRects, 'straight', [], {
+      cardRects: [card],
+      groupRects: [group],
+      nodeParents: new Map([['a', undefined], ['b', undefined]]),
+    })
+    expect(nameOverlapArea(box, [card], 4)).toBe(0)
+  })
+
+  it('avoids collapsed group cards passed in cardRects', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['a', { cx: 0, cy: 0, hw: 90, hh: 30 }],
+      ['b', { cx: 0, cy: 420, hw: 90, hh: 30 }],
+    ])
+    const collapsedGroup: Rect = { cx: 0, cy: 210, hw: 100, hh: 36 }
+    const edges = [{ id: 'ab', source: 'a', target: 'b', data: { connectionIds: ['c1'], label: 'Crosses' } }]
+
+    const [box] = placedBoxes(edges, nodeRects, 'straight', [], { cardRects: [collapsedGroup] })
+    expect(box.labelT).toBeDefined()
+    expect(nameOverlapArea(box, [collapsedGroup], 4)).toBe(0)
+  })
+
+  it('slides a cross-group edge label just outside an expanded group box with a 4px margin', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['a', { cx: 0, cy: 0, hw: 90, hh: 30 }],
+      ['b', { cx: 0, cy: 500, hw: 90, hh: 30 }],
+    ])
+    const group = { id: 'g1', rect: { cx: 0, cy: 160, hw: 160, hh: 120 } } // y in 40..280, midpoint y=250 is inside
+    const edges = [{ id: 'ab', source: 'a', target: 'b', data: { connectionIds: ['c1'], label: 'Out' } }]
+
+    const [box] = placedBoxes(edges, nodeRects, 'straight', [], {
+      cardRects: [nodeRects.get('a')!, nodeRects.get('b')!],
+      groupRects: [group],
+      nodeParents: new Map([['a', 'g1'], ['b', undefined]]),
+    })
+    expect(box.labelT).toBeDefined()
+    expect(nameOverlapArea(box, [group.rect], 4)).toBeLessThan(1e-3)
+    // Relaxed to just outside the group's bottom edge (y=280) plus 4px margin.
+    expect(box.y - box.height / 2).toBeGreaterThanOrEqual(284 - 1e-2)
+    expect(box.y - box.height / 2).toBeLessThanOrEqual(286)
+  })
+
+  it('excludes expanded groups containing both endpoints via parentId ancestry', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['a', { cx: 0, cy: 100, hw: 90, hh: 30 }],
+      ['b', { cx: 0, cy: 400, hw: 90, hh: 30 }],
+    ])
+    const outer = { id: 'outer', rect: { cx: 0, cy: 250, hw: 240, hh: 220 } }
+    const edges = [{ id: 'ab', source: 'a', target: 'b', data: { connectionIds: ['c1'], label: 'Internal' } }]
+
+    const offsets = computeEdgeLabelOffsets(edges, nodeRects, {
+      cardRects: [nodeRects.get('a')!, nodeRects.get('b')!],
+      groupRects: [outer],
+      nodeParents: new Map([['a', 'outer'], ['b', 'outer'], ['outer', undefined]]),
+    })
+    expect(offsets.size).toBe(0)
+  })
+
+  it('handles nested groups by excluding shared outer ancestors while avoiding inner groups', () => {
+    const nodeRects = new Map<string, Rect>([
+      ['a', { cx: 0, cy: 80, hw: 90, hh: 30 }],
+      ['b', { cx: 0, cy: 480, hw: 90, hh: 30 }],
+    ])
+    const outer = { id: 'outer', rect: { cx: 0, cy: 280, hw: 260, hh: 260 } }
+    const inner = { id: 'inner', rect: { cx: 0, cy: 190, hw: 180, hh: 120 } } // y in 70..310, midpoint y=280 is inside inner
+    const edges = [{ id: 'ab', source: 'a', target: 'b', data: { connectionIds: ['c1'], label: 'Sibling' } }]
+
+    const [box] = placedBoxes(edges, nodeRects, 'straight', [], {
+      cardRects: [nodeRects.get('a')!, nodeRects.get('b')!],
+      groupRects: [outer, inner],
+      nodeParents: new Map([['a', 'inner'], ['inner', 'outer'], ['b', 'outer'], ['outer', undefined]]),
+    })
+    expect(box.labelT).toBeDefined()
+    expect(nameOverlapArea(box, [inner.rect], 4)).toBe(0)
+    // Stays inside outer (since outer is excluded) and settles just below inner's bottom edge (310 + 4).
+    expect(box.y - box.height / 2).toBeGreaterThanOrEqual(314 - 1e-2)
+    expect(box.y - box.height / 2).toBeLessThanOrEqual(316)
   })
 
   it('keeps isPointInEdgeLabelBox in sync when labelT shifts a label off the midpoint', () => {

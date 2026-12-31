@@ -72,6 +72,7 @@ import {
   type ConnectorStyle,
   type EdgeLinkDirection,
   type FloatingEdgeData,
+  type GroupBoxRect,
   type Rect,
 } from './FloatingEdge'
 import { TypeIcon, UiIcon, typeClass } from '../icons'
@@ -80,6 +81,7 @@ import { pickNearestRoute, routeConnections, type RouteRect } from '../connectio
 
 const SHOW_GRID_KEY = 'argus.showGrid'
 const SEPARATE_CROWDED_CONNECTIONS_KEY = 'argus.separateCrowdedConnections'
+const ENABLE_ANIMATIONS_KEY = 'argus.enableAnimations'
 
 function loadFlag(key: string, defaultOn: boolean) {
   try {
@@ -108,7 +110,9 @@ export const MAX_ZOOM = 3
 export const FIT_VIEW_MAX_ZOOM = 1.2
 const SINGLE_SELECTION_MOBILE_MAX_ZOOM = 0.85
 const SINGLE_SELECTION_DESKTOP_MAX_ZOOM = 0.95
+const SINGLE_SELECTION_LARGE_SCREEN_MAX_ZOOM = FIT_VIEW_MAX_ZOOM
 const MOBILE_VIEWPORT_MAX_WIDTH = 749
+const LARGE_SCREEN_VIEWPORT_MIN_WIDTH = 1500
 const READABLE_FOCUS_MAX_ZOOM = 0.9
 const FOCUS_PADDING = 80
 
@@ -305,12 +309,12 @@ export const FIT_PADDING_MIN_PX = 16
 export const FIT_PADDING_MAX_PX = 40
 export const SELECTION_FIT_BOUNDARY_PADDING_PX = 150
 
-/** Keeps a lone fitted selection contextual on mobile and slightly below the general cap on desktop. */
+/** Keeps a lone fitted selection contextual on mobile and laptops, while allowing the general fit cap on large screens. */
 export function selectionFitMaxZoom(targetCount: number, viewportWidth: number): number {
   if (targetCount !== 1) return FIT_VIEW_MAX_ZOOM
-  return viewportWidth <= MOBILE_VIEWPORT_MAX_WIDTH
-    ? SINGLE_SELECTION_MOBILE_MAX_ZOOM
-    : SINGLE_SELECTION_DESKTOP_MAX_ZOOM
+  if (viewportWidth <= MOBILE_VIEWPORT_MAX_WIDTH) return SINGLE_SELECTION_MOBILE_MAX_ZOOM
+  if (viewportWidth >= LARGE_SCREEN_VIEWPORT_MIN_WIDTH) return SINGLE_SELECTION_LARGE_SCREEN_MAX_ZOOM
+  return SINGLE_SELECTION_DESKTOP_MAX_ZOOM
 }
 
 /** Maximum zoom at which `diagramSize` fits inside `viewportSize` with component-relative margin clamped to `[minPx, maxPx]`. */
@@ -2005,6 +2009,8 @@ export interface DiagramOverlaysMenuPanelProps {
   onExpandAll: () => void
   separateCrowdedConnections: boolean
   onToggleSeparateCrowdedConnections: () => void
+  enableAnimations: boolean
+  onToggleEnableAnimations: () => void
   connectorStyle: ConnectorStyle
   onConnectorStyleChange: (style: ConnectorStyle) => void
 }
@@ -2024,6 +2030,8 @@ export function DiagramOverlaysMenuPanel({
   onExpandAll,
   separateCrowdedConnections,
   onToggleSeparateCrowdedConnections,
+  enableAnimations,
+  onToggleEnableAnimations,
   connectorStyle,
   onConnectorStyleChange,
 }: DiagramOverlaysMenuPanelProps) {
@@ -2077,6 +2085,14 @@ export function DiagramOverlaysMenuPanel({
           onChange={onToggleSeparateCrowdedConnections}
         />
         <span>Separate crowded connections</span>
+      </label>
+      <label className="controls-menu-option">
+        <input
+          type="checkbox"
+          checked={enableAnimations}
+          onChange={onToggleEnableAnimations}
+        />
+        <span>Enable animations</span>
       </label>
       {CONNECTOR_STYLES.map((style) => (
         <label key={style} className="controls-menu-option">
@@ -2167,6 +2183,9 @@ export function Diagram({
   const [separateCrowdedConnections, setSeparateCrowdedConnections] = useState(() =>
     loadFlag(SEPARATE_CROWDED_CONNECTIONS_KEY, true),
   )
+  const [enableAnimations, setEnableAnimations] = useState(() =>
+    loadFlag(ENABLE_ANIMATIONS_KEY, true),
+  )
   const [overlaysMenuOpen, setOverlaysMenuOpen] = useState(false)
   const overlaysMenuRef = useRef<HTMLDivElement>(null)
   const [pngState, setPngState] = useState<'idle' | 'copying' | 'copied'>('idle')
@@ -2233,6 +2252,11 @@ export function Diagram({
     const next = !separateCrowdedConnections
     saveFlag(SEPARATE_CROWDED_CONNECTIONS_KEY, next)
     setSeparateCrowdedConnections(next)
+  }
+  const toggleEnableAnimations = () => {
+    const next = !enableAnimations
+    saveFlag(ENABLE_ANIMATIONS_KEY, next)
+    setEnableAnimations(next)
   }
   useEffect(() => {
     if (!showControls) setOverlaysMenuOpen(false)
@@ -3367,11 +3391,17 @@ export function Diagram({
   // Compute label path offsets independent of selection/hover/dimming so labels stay stable during interaction.
   const edgeLabelOffsets = useMemo(() => {
     const nameRects: Rect[] = []
+    const cardRects: Rect[] = []
+    const groupRects: GroupBoxRect[] = []
+    const nodeParents = new Map<string, string | undefined>()
     for (const n of nodes) {
+      nodeParents.set(n.id, n.parentId)
       if (n.hidden || (n.type !== 'component' && n.type !== 'container')) continue
       const rect = routingNodeRects.get(n.id)
       if (!rect) continue
       const { label, collapsed, memberCount } = n.data as Pick<ComponentData, 'label'> & Partial<ContainerData>
+      if (n.type === 'component' || collapsed) cardRects.push(rect)
+      else groupRects.push({ id: n.id, rect })
       const name = nodeNameRect({
         kind: n.type,
         label,
@@ -3395,6 +3425,9 @@ export function Diagram({
       showLifecycleBadges,
       showConfidenceBadges,
       nameRects,
+      cardRects,
+      groupRects,
+      nodeParents,
     })
   }, [edges, nodes, connectorStyle, showLifecycleBadges, showConfidenceBadges, routingNodeRects, connectionRoutes, reverseRoutes])
   const [optionNavActive, setOptionNavActive] = useState(false)
@@ -3478,16 +3511,16 @@ export function Diagram({
           ? stepIndex + 1
           : undefined
       const zIndex = computeEdgeZIndex({ hovered, selected, linkDirection, overContainer: over, overHoveredContainer: overHovered, outsideHoveredContainer: outsideHovered })
-      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && !!e.data?.overHoveredContainer === overHovered && !!e.data?.outsideHoveredContainer === outsideHovered && !!e.data?.hovered === hovered && !!e.data?.hoverDetails === hoverDetails && e.data?.hoverPoint === hoverPoint && e.data?.activeStep === activeStep && e.data?.connectorStyle === connectorStyle && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && e.data?.labelT === labelT && e.data?.route === route && e.data?.reverseRoute === reverseRoute && m?.color === color && m.width === size && m.height === size) return e
+      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && !!e.data?.overHoveredContainer === overHovered && !!e.data?.outsideHoveredContainer === outsideHovered && !!e.data?.hovered === hovered && !!e.data?.hoverDetails === hoverDetails && e.data?.hoverPoint === hoverPoint && e.data?.activeStep === activeStep && e.data?.connectorStyle === connectorStyle && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && (e.data?.animationsEnabled ?? true) === enableAnimations && e.data?.labelT === labelT && e.data?.route === route && e.data?.reverseRoute === reverseRoute && m?.color === color && m.width === size && m.height === size) return e
       return {
         ...e,
         selected,
         zIndex,
-        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, overHoveredContainer: overHovered, outsideHoveredContainer: outsideHovered, hovered, hoverDetails, hoverPoint, activeStep, connectorStyle, showLifecycleBadges, showConfidenceBadges, labelT, route, reverseRoute },
+        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, overHoveredContainer: overHovered, outsideHoveredContainer: outsideHovered, hovered, hoverDetails, hoverPoint, activeStep, connectorStyle, showLifecycleBadges, showConfidenceBadges, animationsEnabled: enableAnimations, labelT, route, reverseRoute },
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
-  }, [edges, nodes, edgeLabelOffsets, connectionRoutes, reverseRoutes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredExpandedContainerId, hoveredEdge, optionNavActive, flow, stepIndex, connectorStyle, showLifecycleBadges, showConfidenceBadges, getInternalNode, getViewport, store])
+  }, [edges, nodes, edgeLabelOffsets, connectionRoutes, reverseRoutes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredExpandedContainerId, hoveredEdge, optionNavActive, flow, stepIndex, connectorStyle, showLifecycleBadges, showConfidenceBadges, enableAnimations, getInternalNode, getViewport, store])
   renderEdgesRef.current = renderEdges
 
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(() => !!getFullscreenElement(document))
@@ -4063,6 +4096,8 @@ export function Diagram({
                   onExpandAll={expandAllGroups}
                   separateCrowdedConnections={separateCrowdedConnections}
                   onToggleSeparateCrowdedConnections={toggleSeparateCrowdedConnections}
+                  enableAnimations={enableAnimations}
+                  onToggleEnableAnimations={toggleEnableAnimations}
                   connectorStyle={connectorStyle}
                   onConnectorStyleChange={setConnectorStyle}
                 />

@@ -1961,8 +1961,14 @@ describe('selectionFitMaxZoom', () => {
     expect(selectionFitMaxZoom(1, 390)).toBe(0.85)
   })
 
-  it('fits a single selected component just below natural size on desktop', () => {
+  it('fits a single selected component just below natural size on laptop-sized viewports', () => {
     expect(selectionFitMaxZoom(1, 1200)).toBe(0.95)
+    expect(selectionFitMaxZoom(1, 1499)).toBe(0.95)
+  })
+
+  it('allows a single selected component to zoom up to the general fit-view cap on large screens', () => {
+    expect(selectionFitMaxZoom(1, 1500)).toBe(FIT_VIEW_MAX_ZOOM)
+    expect(selectionFitMaxZoom(1, 1920)).toBe(FIT_VIEW_MAX_ZOOM)
   })
 
   it('retains the general fit-view cap for multiple components or the full diagram', () => {
@@ -2667,6 +2673,8 @@ describe('DiagramOverlaysMenuPanel', () => {
     onExpandAll: () => {},
     separateCrowdedConnections: false,
     onToggleSeparateCrowdedConnections: () => {},
+    enableAnimations: true,
+    onToggleEnableAnimations: () => {},
     connectorStyle: 'straight' as const,
     onConnectorStyleChange: () => {},
   }
@@ -2694,6 +2702,20 @@ describe('DiagramOverlaysMenuPanel', () => {
       }),
     )
     expect(hiddenHtml).toMatch(/title="Toggle sidebar \(S\)"><input type="checkbox"\/><span>Sidebar<\/span>/)
+  })
+
+  it('renders the Enable animations checkbox under Separate crowded connections', () => {
+    const enabledHtml = renderToStaticMarkup(createElement(DiagramOverlaysMenuPanel, baseProps))
+    const separateIdx = enabledHtml.indexOf('<span>Separate crowded connections</span>')
+    const animationsIdx = enabledHtml.indexOf('<span>Enable animations</span>')
+    expect(separateIdx).toBeGreaterThan(-1)
+    expect(animationsIdx).toBeGreaterThan(separateIdx)
+    expect(enabledHtml).toMatch(/<input type="checkbox" checked=""\/><span>Enable animations<\/span>/)
+
+    const disabledHtml = renderToStaticMarkup(
+      createElement(DiagramOverlaysMenuPanel, { ...baseProps, enableAnimations: false }),
+    )
+    expect(disabledHtml).toMatch(/<input type="checkbox"\/><span>Enable animations<\/span>/)
   })
 
   it('omits the Sidebar option when onToggleSidebar is not provided', () => {
