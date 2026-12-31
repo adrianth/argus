@@ -1109,6 +1109,34 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(siblingCollapsedContainerZ).toBeGreaterThan(connectedComponentZ)
   })
 
+  it('elevates a selected component above its connections and labels once its hover pop-up is shown', () => {
+    const selectedHoveredZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: true, inActiveContainer: true, isActiveContainer: false, connected: false, hovered: true },
+    )!
+    const selectedWithPopupZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      {
+        selected: true,
+        inActiveContainer: true,
+        isActiveContainer: false,
+        connected: false,
+        hovered: true,
+        showingDetails: true,
+      },
+    )!
+    const linkedOutgoingZ = computeEdgeZIndex({ selected: false, linkDirection: 'outgoing', overContainer: false })
+    const linkedIncomingZ = computeEdgeZIndex({ selected: false, linkDirection: 'incoming', overContainer: false })
+    const selectedEdgeZ = computeEdgeZIndex({ selected: true, overContainer: false })
+
+    expect(selectedHoveredZ).toBeLessThan(linkedOutgoingZ)
+    expect(selectedWithPopupZ).toBeGreaterThan(linkedOutgoingZ)
+    expect(selectedWithPopupZ).toBeGreaterThan(linkedIncomingZ)
+    expect(selectedWithPopupZ).toBeGreaterThan(selectedEdgeZ)
+    // Linked (2600) and selected (2700) edge labels sit below HOVERED_NODE_Z (2800).
+    expect(selectedWithPopupZ).toBeGreaterThan(2700)
+  })
+
   it('elevates hovered components and collapsed containers above selected nodes, and hovered expanded containers above active containers but below selected nodes', () => {
     const activeContainerZ = computeNodeZIndex(
       { type: 'container', zIndex: 0, data: { collapsed: false } },

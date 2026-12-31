@@ -17,6 +17,15 @@ import {
 } from './connectionRouting'
 
 const rect = (cx: number, cy: number, hw = 10, hh = 10): RouteRect => ({ cx, cy, hw, hh })
+const isOnBorder = (r: RouteRect, p: RoutePoint, tol = 1e-4): boolean => {
+  const left = r.cx - r.hw
+  const right = r.cx + r.hw
+  const top = r.cy - r.hh
+  const bottom = r.cy + r.hh
+  const onHorizontal = (Math.abs(p.y - top) <= tol || Math.abs(p.y - bottom) <= tol) && p.x >= left - tol && p.x <= right + tol
+  const onVertical = (Math.abs(p.x - left) <= tol || Math.abs(p.x - right) <= tol) && p.y >= top - tol && p.y <= bottom + tol
+  return onHorizontal || onVertical
+}
 const properlyIntersects = (
   [a, b]: readonly [RoutePoint, RoutePoint],
   [c, d]: readonly [RoutePoint, RoutePoint],
@@ -99,6 +108,67 @@ describe('connection attachment routing', () => {
     )
     const leftAttachments = [routes.get('outgoing')!.points[0], routes.get('incoming')!.points[1]]
     expect(Math.abs(leftAttachments[0].y - leftAttachments[1].y)).toBe(28)
+  })
+
+  it('keeps crowded bidirectional attachments strictly on component borders even near corners', () => {
+    // Wide component where the center-to-center line exits on the right face near the bottom-right corner,
+    // while the 14px bidirectional offset shifts one direction onto the bottom face.
+    const rects = new Map<string, RouteRect>([
+      ['odms', rect(0, 0, 97.5, 30)],
+      ['vwms', rect(400, 115, 97.5, 30)],
+      ['peer-a', rect(400, 95, 97.5, 30)],
+      ['peer-b', rect(400, 105, 97.5, 30)],
+      ['peer-c', rect(400, 120, 97.5, 30)],
+      ['peer-d', rect(350, 140, 97.5, 30)],
+      ['peer-e', rect(400, 0, 97.5, 30)],
+      ['peer-f', rect(400, -100, 97.5, 30)],
+    ])
+    const edges = [
+      { id: 'odms-to-vwms', source: 'odms', target: 'vwms', hasReverse: true },
+      { id: 'vwms-to-odms', source: 'vwms', target: 'odms', hasReverse: true },
+      { id: 'odms-to-a', source: 'odms', target: 'peer-a' },
+      { id: 'odms-to-b', source: 'odms', target: 'peer-b' },
+      { id: 'odms-to-c', source: 'odms', target: 'peer-c' },
+      { id: 'odms-to-d', source: 'odms', target: 'peer-d' },
+      { id: 'odms-to-e', source: 'odms', target: 'peer-e' },
+      { id: 'odms-to-f', source: 'odms', target: 'peer-f' },
+    ]
+    const routes = routeConnections(edges, rects, { separateCrowdedConnections: true })
+    for (const edge of edges) {
+      const route = routes.get(edge.id)!
+      const sr = rects.get(edge.source)!
+      const tr = rects.get(edge.target)!
+      expect(isOnBorder(sr, route.points[0])).toBe(true)
+      expect(isOnBorder(tr, route.points[1])).toBe(true)
+    }
+    const forward = routes.get('odms-to-vwms')!
+    expect(forward.sourceFace).toBe('bottom')
+    expect(forward.points[0].y).toBeCloseTo(30, 6)
+  })
+
+  it('clamps crowded same-face bidirectional attachments within the face border', () => {
+    const rects = new Map<string, RouteRect>([
+      ['a', rect(0, 0, 97.5, 30)],
+      ['b', rect(400, -100, 97.5, 30)],
+      ['c1', rect(400, -90, 97.5, 30)],
+      ['c2', rect(400, -95, 97.5, 30)],
+      ['c3', rect(400, -105, 97.5, 30)],
+      ['c4', rect(400, -110, 97.5, 30)],
+    ])
+    const edges = [
+      { id: 'a-to-b', source: 'a', target: 'b', hasReverse: true },
+      { id: 'b-to-a', source: 'b', target: 'a', hasReverse: true },
+      { id: 'a-to-c1', source: 'a', target: 'c1' },
+      { id: 'a-to-c2', source: 'a', target: 'c2' },
+      { id: 'a-to-c3', source: 'a', target: 'c3' },
+      { id: 'a-to-c4', source: 'a', target: 'c4' },
+    ]
+    const routes = routeConnections(edges, rects, { separateCrowdedConnections: true })
+    for (const edge of edges) {
+      const route = routes.get(edge.id)!
+      expect(isOnBorder(rects.get(edge.source)!, route.points[0])).toBe(true)
+      expect(isOnBorder(rects.get(edge.target)!, route.points[1])).toBe(true)
+    }
   })
 
   it('distributes an overfull cluster across the usable face without adding points', () => {
@@ -335,8 +405,14 @@ describe('routing fixture layout matrix', () => {
     let checked = 0
     for (const { id: layout } of LAYOUTS) {
       const boxes = await computeLayout(graph.nodes, graph.edges, layout)
-      const routes = routeConnections(graph.edges, absoluteRects(graph.nodes, boxes))
+      const rects = absoluteRects(graph.nodes, boxes)
+      const routes = routeConnections(graph.edges, rects)
       expect(routes.size).toBe(graph.edges.length)
+      for (const edge of graph.edges) {
+        const route = routes.get(edge.id)!
+        expect(isOnBorder(rects.get(edge.source)!, route.points[0])).toBe(true)
+        expect(isOnBorder(rects.get(edge.target)!, route.points[1])).toBe(true)
+      }
       for (const style of ['straight', 'sinusoid'] as const) {
         for (const route of routes.values()) {
           const path = routePath(route, style)

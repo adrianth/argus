@@ -88,10 +88,12 @@ function faceOf(rect: RouteRect, p: RoutePoint): RouteFace {
   return dy >= 0 ? 'bottom' : 'top'
 }
 
-function endpointSlotKey(edge: RoutableConnection, end: 'source' | 'target'): string {
-  if (!edge.hasReverse) return `edge:${edge.id}:${end}`
-  const pairKey = edge.source < edge.target ? `${edge.source}\0${edge.target}` : `${edge.target}\0${edge.source}`
-  return `pair:${pairKey}`
+function initialEndpoints(edge: RoutableConnection, sr: RouteRect, tr: RouteRect): [RoutePoint, RoutePoint] {
+  if (edge.hasReverse) return bidirectionalEndpoints(sr, tr)
+  return [
+    borderPoint(sr, { x: tr.cx, y: tr.cy }),
+    borderPoint(tr, { x: sr.cx, y: sr.cy }),
+  ]
 }
 
 function fanAttachments(
@@ -115,8 +117,7 @@ function fanAttachments(
     if (!sr || !tr) continue
     const sc = { x: sr.cx, y: sr.cy }
     const tc = { x: tr.cx, y: tr.cy }
-    const source = borderPoint(sr, tc)
-    const target = borderPoint(tr, sc)
+    const [source, target] = initialEndpoints(edge, sr, tr)
     const sourceFace = faceOf(sr, source)
     const targetFace = faceOf(tr, target)
     out.set(edge.id, { source, target, sourceFace, targetFace })
@@ -132,7 +133,7 @@ function fanAttachments(
         point,
         other,
         face,
-        slotKey: endpointSlotKey(edge, end),
+        slotKey: `edge:${edge.id}:${end}`,
       })
     }
   }
@@ -144,26 +145,17 @@ function fanAttachments(
     const rect = rects.get(nodeId)
     if (!rect) continue
     const horizontal = isHorizontalFace(list[0].face)
-    const slotGroups = new Map<string, Endpoint[]>()
-    for (const item of list) addToGroup(slotGroups, item.slotKey, item)
-    const slots = [...slotGroups.entries()].map(([slotKey, members]) => ({
-      slotKey,
-      members,
-      point: members[0].point,
-      other: members[0].other,
-    }))
-    if (slots.length < 2) continue
-    slots.sort((a, b) => {
+    list.sort((a, b) => {
       const natural = (horizontal ? a.point.x - b.point.x : a.point.y - b.point.y)
       if (Math.abs(natural) > EPS) return natural
       const geometric = horizontal ? a.other.x - b.other.x : a.other.y - b.other.y
       return Math.abs(geometric) > EPS ? geometric : a.slotKey.localeCompare(b.slotKey)
     })
     const [lo, hi] = faceBounds(rect, list[0].face)
-    const natural = slots.map((item) => faceCoordinate(item.point, list[0].face))
-    for (let start = 0; start < slots.length;) {
+    const natural = list.map((item) => faceCoordinate(item.point, list[0].face))
+    for (let start = 0; start < list.length;) {
       let end = start + 1
-      while (end < slots.length && natural[end] - natural[end - 1] < ROUTE_CLEARANCE - EPS) end++
+      while (end < list.length && natural[end] - natural[end - 1] < ROUTE_CLEARANCE - EPS) end++
       if (end - start > 1) {
         const count = end - start
         const span = (count - 1) * ROUTE_CLEARANCE
@@ -175,11 +167,10 @@ function fanAttachments(
             : span <= hi - lo
               ? first + (i - start) * ROUTE_CLEARANCE
               : lo + ((hi - lo) * (i - start)) / (count - 1)
-          for (const item of slots[i].members) {
-            const pair = out.get(item.edgeId)
-            if (!pair) continue
-            pair[item.end] = withFaceCoordinate(item.point, item.face, value)
-          }
+          const item = list[i]
+          const pair = out.get(item.edgeId)
+          if (!pair) continue
+          pair[item.end] = withFaceCoordinate(item.point, item.face, value)
         }
       }
       start = end
@@ -206,7 +197,7 @@ function harmonizeAttachmentOffsets(
     const rect = rects.get(nodeId)!
     const other = rects.get(otherId)!
     const natural = borderPoint(rect, { x: other.cx, y: other.cy })
-    return { pair, edge, nodeId, face, point, natural, rect, slotKey: endpointSlotKey(edge, end), end }
+    return { pair, edge, nodeId, face, point, natural, rect, slotKey: `edge:${edge.id}:${end}`, end }
   }
   const allEndpoints = edges.flatMap((edge) => [
     { edge, end: 'source' as const },
@@ -369,6 +360,7 @@ function orderOutgoingAttachments(
 ) {
   const groups = new Map<string, RoutableConnection[]>()
   for (const edge of edges) {
+    if (edge.hasReverse) continue
     const pair = attachments.get(edge.id)
     if (!pair) continue
     const key = `${edge.source}\0${pair.sourceFace}`
@@ -591,17 +583,16 @@ function bidirectionalEndpoints(source: RouteRect, target: RouteRect): [RoutePoi
   const dy = (target.cy - source.cy) / len
   const px = -dy * 14
   const py = dx * 14
-  const exit = (rect: RouteRect, ux: number, uy: number) => {
+  const exit = (rect: RouteRect, ux: number, uy: number): RoutePoint => {
+    const ox = clamp(px, -rect.hw, rect.hw)
+    const oy = clamp(py, -rect.hh, rect.hh)
     const axis = (offset: number, direction: number, half: number) =>
-      direction === 0 ? Infinity : ((direction > 0 ? half : -half) - offset) / direction
-    return Math.min(axis(px, ux, rect.hw), axis(py, uy, rect.hh))
+      Math.abs(direction) < EPS ? Infinity : ((direction > 0 ? half : -half) - offset) / direction
+    const t = Math.min(axis(ox, ux, rect.hw), axis(oy, uy, rect.hh))
+    if (!Number.isFinite(t)) return { x: rect.cx + ox, y: rect.cy + oy }
+    return { x: rect.cx + ox + ux * t, y: rect.cy + oy + uy * t }
   }
-  const sourceExit = exit(source, dx, dy)
-  const targetExit = exit(target, -dx, -dy)
-  return [
-    { x: source.cx + px + dx * sourceExit, y: source.cy + py + dy * sourceExit },
-    { x: target.cx + px - dx * targetExit, y: target.cy + py - dy * targetExit },
-  ]
+  return [exit(source, dx, dy), exit(target, -dx, -dy)]
 }
 
 /**
@@ -624,19 +615,8 @@ export function routeConnections(
   for (const edge of edges) {
     const pair = attachments.get(edge.id)
     if (!pair) continue
-    let source = pair.source
-    let target = pair.target
-    if (edge.hasReverse) {
-      const sourceRect = rects.get(edge.source)!
-      const targetRect = rects.get(edge.target)!
-      const naturalSource = borderPoint(sourceRect, { x: targetRect.cx, y: targetRect.cy })
-      const naturalTarget = borderPoint(targetRect, { x: sourceRect.cx, y: sourceRect.cy })
-      const [oldSource, oldTarget] = bidirectionalEndpoints(sourceRect, targetRect)
-      source = add(oldSource, sub(pair.source, naturalSource))
-      target = add(oldTarget, sub(pair.target, naturalTarget))
-    }
     result.set(edge.id, {
-      points: [source, target],
+      points: [pair.source, pair.target],
       sourceFace: pair.sourceFace,
       targetFace: pair.targetFace,
     })

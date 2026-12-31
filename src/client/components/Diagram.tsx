@@ -1799,6 +1799,7 @@ export function computeNodeZIndex(
     isActiveContainer,
     connected,
     hovered = false,
+    showingDetails = false,
     inHoveredContainer = false,
     depth = 0,
   }: {
@@ -1807,6 +1808,7 @@ export function computeNodeZIndex(
     isActiveContainer: boolean
     connected: boolean
     hovered?: boolean
+    showingDetails?: boolean
     inHoveredContainer?: boolean
     depth?: number
   },
@@ -1823,9 +1825,10 @@ export function computeNodeZIndex(
     if (inActiveContainer) return NESTED_CONTAINER_Z + Math.max(0, depth - 1)
     return node.zIndex
   }
-  // Keep a selected component and its outline below its attached connections, even while hovered.
-  if (selected) return SELECTED_NODE_Z
-  if (hovered) return HOVERED_NODE_Z
+  // Keep a selected component and its outline below its attached connections while hovered,
+  // unless its description pop-up is visible and must sit above connections and labels.
+  if (selected && !showingDetails) return SELECTED_NODE_Z
+  if (hovered || showingDetails) return HOVERED_NODE_Z
   if (inActiveContainer) return ACTIVE_CONTAINER_NODE_Z
   if (connected) return CONNECTED_NODE_Z
   if (inHoveredContainer) return HOVERED_CONTAINER_NODE_Z
@@ -3290,15 +3293,6 @@ export function Diagram({
       const selected = selectedIds.has(nodeEntityId(n))
       const holdsSelection = containersHoldingSelection.has(n.id)
       const hovered = resolvedHoveredNodeId === n.id || hoveredExpandedContainerId === n.id
-      const zIndex = computeNodeZIndex(n, {
-        selected: selected || holdsSelection,
-        inActiveContainer: inActiveContainer(n.id),
-        isActiveContainer: activeContainers.has(n.id),
-        connected: connectedNodeIds.has(n.id),
-        hovered,
-        inHoveredContainer: inHoveredContainer(n.id),
-        depth: depthOf(n.id),
-      })
       const showDescription =
         n.type === 'component' &&
         shouldShowComponentDescription({
@@ -3306,6 +3300,16 @@ export function Diagram({
           hoveredNode,
           description: (n.data as ComponentData).description,
         })
+      const zIndex = computeNodeZIndex(n, {
+        selected: selected || holdsSelection,
+        inActiveContainer: inActiveContainer(n.id),
+        isActiveContainer: activeContainers.has(n.id),
+        connected: connectedNodeIds.has(n.id),
+        hovered,
+        showingDetails: showDescription,
+        inHoveredContainer: inHoveredContainer(n.id),
+        depth: depthOf(n.id),
+      })
       const data =
         n.type === 'component'
           ? (n.data as ComponentData).showLifecycleBadges !== showLifecycleBadges ||
