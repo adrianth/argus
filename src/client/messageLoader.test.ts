@@ -240,6 +240,64 @@ components:
     expect(resolved.diagnostics[1].message).toContain('missing-perspective')
   })
 
+  it('clamps document.defaults.perspective and overrides to flow.perspectives[0]', () => {
+    const restricted = parseArchitecture(`
+schemaVersion: "2.0"
+document:
+  id: d
+  name: D
+  defaults:
+    perspective: runtime
+    flow: checkout
+perspectives:
+  - id: logical
+    name: Logical
+    default: true
+  - id: runtime
+    name: Runtime
+components:
+  - id: a
+    name: A
+  - id: b
+    name: B
+connections:
+  - id: ab
+    from: a
+    to: b
+flows:
+  - id: checkout
+    name: Checkout
+    perspectives: [logical]
+    steps:
+      - connection: ab
+  - id: empty-restricted
+    name: Empty
+    perspectives: []
+    steps:
+      - connection: ab
+`).architecture!
+
+    expect(resolveLoadDefaults(restricted)).toEqual({
+      layout: undefined,
+      perspectiveId: 'logical',
+      flowId: 'checkout',
+      diagnostics: [],
+    })
+
+    const overridden = resolveLoadDefaults(restricted, { perspective: 'runtime', flow: 'checkout' })
+    expect(overridden.perspectiveId).toBe('logical')
+    expect(overridden.diagnostics).toHaveLength(1)
+    expect(overridden.diagnostics[0].severity).toBe('warning')
+    expect(overridden.diagnostics[0].message).toContain('is not allowed by flow "checkout"')
+
+    expect(resolveLoadDefaults(restricted, { perspective: 'runtime', flow: 'empty-restricted' })).toEqual({
+      layout: undefined,
+      perspectiveId: 'runtime',
+      flowId: 'empty-restricted',
+      diagnostics: [],
+    })
+  })
+
   it('handles null architecture without crashing or emitting unknown-ID warnings', () => {
     expect(resolveLoadDefaults(null, { layout: 'grid+grid', perspective: 'runtime', flow: 'checkout' })).toEqual({
       layout: 'grid+grid',

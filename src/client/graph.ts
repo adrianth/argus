@@ -380,12 +380,16 @@ export function resolveNavigationTarget(
     collapsed,
     viewArch,
     hasActiveFlow = false,
+    allowedPerspectives,
+    restorePerspectiveId,
     zoomToReadable = false,
   }: {
     perspectiveId: string
     collapsed: ReadonlySet<string>
     viewArch?: Architecture
     hasActiveFlow?: boolean
+    allowedPerspectives?: readonly string[]
+    restorePerspectiveId?: string
     zoomToReadable?: boolean
   },
 ): NavigationPlan {
@@ -401,9 +405,18 @@ export function resolveNavigationTarget(
     nextPerspectiveId = pId
     return true
   }
+  if (exitFlow && restorePerspectiveId !== undefined) {
+    setTargetPerspective(restorePerspectiveId)
+  }
+  const allowedSet = !exitFlow && allowedPerspectives?.length ? new Set(allowedPerspectives) : undefined
+  const isAllowedPerspective = (pId: string) => !allowedSet || pId === '' || allowedSet.has(pId)
+  const candidatePerspectives = allowedSet
+    ? Object.values(targetArch.perspectives).filter((p) => allowedSet.has(p.id))
+    : Object.values(targetArch.perspectives)
+
   const switchPerspectiveForGroup = (groupId?: string): boolean => {
     const g = groupId ? targetArch.groups[groupId] : undefined
-    return g ? setTargetPerspective(g.perspectiveId) : false
+    return g && isAllowedPerspective(g.perspectiveId) ? setTargetPerspective(g.perspectiveId) : false
   }
 
   const expandSet = new Set<string>()
@@ -420,13 +433,14 @@ export function resolveNavigationTarget(
   const groupsForComponent = (componentId: string) => groupsForComponentIn(targetArch, componentId, targetPerspective)
 
   const findPerspectiveForComponent = (componentId: string): string => {
-    const perspectives = Object.values(targetArch.perspectives)
-    const grouped = perspectives.find(
+    const grouped = candidatePerspectives.find(
       (p) => isComponentVisibleIn(targetArch, componentId, p.id) && groupsForComponentIn(targetArch, componentId, p.id).length > 0,
     )
     if (grouped) return grouped.id
-    const visible = perspectives.find((p) => isComponentVisibleIn(targetArch, componentId, p.id))
-    return visible ? visible.id : ''
+    const visible = candidatePerspectives.find((p) => isComponentVisibleIn(targetArch, componentId, p.id))
+    if (visible) return visible.id
+    if (isComponentVisibleIn(targetArch, componentId, '')) return ''
+    return targetPerspective
   }
 
   let ids = [id]
@@ -439,7 +453,7 @@ export function resolveNavigationTarget(
         !switchPerspectiveForGroup(conn.from) &&
         !switchPerspectiveForGroup(conn.to)
       ) {
-        const match = Object.values(targetArch.perspectives).find((p) => isConnectionVisibleIn(targetArch, conn, p.id))
+        const match = candidatePerspectives.find((p) => isConnectionVisibleIn(targetArch, conn, p.id))
         if (match) setTargetPerspective(match.id)
         else if (isConnectionVisibleIn(targetArch, conn, '')) setTargetPerspective('')
       }
@@ -447,7 +461,7 @@ export function resolveNavigationTarget(
     const resolveEndpoint = (x: string, scopeGroup?: string): string => {
       if (x in targetArch.groups) {
         if (zoomToReadable) {
-          queueAncestors(x, false)
+          if (targetArch.groups[x].perspectiveId === targetPerspective) queueAncestors(x, false)
           return x
         }
         return highestCollapsedGroup(targetArch.groups, x, isCollapsed) ?? x
@@ -469,7 +483,9 @@ export function resolveNavigationTarget(
     ids = [...new Set(resolved)]
   } else if (targetArch.groups[id]) {
     switchPerspectiveForGroup(id)
-    queueAncestors(id, false)
+    if (targetArch.groups[id].perspectiveId === targetPerspective) {
+      queueAncestors(id, false)
+    }
   } else {
     if (!isComponentVisibleIn(targetArch, id, targetPerspective)) {
       setTargetPerspective(findPerspectiveForComponent(id))

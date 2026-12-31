@@ -449,14 +449,52 @@ flows:
     expect(architecture!.document?.defaults).toEqual({
       perspective: 'deployment',
       flow: 'main-flow',
-      focus: ['svc'],
+      focus: ['svc', 'core'],
     })
     expect(diagnostics.every((d) => d.severity === 'warning')).toBe(true)
     expect(diagnostics.some((d) => /restricted to perspectives \[logical\]/.test(d.message))).toBe(true)
+    expect(diagnostics.some((d) => /focus "unused-comp" is not part of the default flow "main-flow"/.test(d.message))).toBe(true)
+    // Because defaults.flow restricts perspectives to [logical], focus is validated against the effective logical perspective.
+    expect(diagnostics.some((d) => /focus group "core" belongs to perspective "logical"/.test(d.message))).toBe(false)
+    expect(diagnostics.some((d) => /focus component "logical-only" is hidden/.test(d.message))).toBe(false)
+    expect(diagnostics.some((d) => /focus component "ungrouped" is ungrouped and hidden/.test(d.message))).toBe(false)
+  })
+
+  it('warns on focus targets hidden in the default perspective when flow does not override it', () => {
+    const { diagnostics } = parseArchitecture(`schemaVersion: "2.0"
+document:
+  id: d
+  name: D
+  defaults:
+    perspective: deployment
+    focus: [core, logical-only, ungrouped]
+components:
+  - id: svc
+    name: Service
+  - id: logical-only
+    name: Logical Only
+    perspectives: [logical]
+  - id: ungrouped
+    name: Ungrouped
+perspectives:
+  - id: logical
+    name: Logical
+    default: true
+    groups:
+      - id: core
+        name: Core
+        members: [svc, logical-only]
+  - id: deployment
+    name: Deployment
+    includeUngrouped: false
+    groups:
+      - id: prod
+        name: Prod
+        members: [svc]
+`)
     expect(diagnostics.some((d) => /focus group "core" belongs to perspective "logical"/.test(d.message))).toBe(true)
     expect(diagnostics.some((d) => /focus component "logical-only" is hidden/.test(d.message))).toBe(true)
     expect(diagnostics.some((d) => /focus component "ungrouped" is ungrouped and hidden/.test(d.message))).toBe(true)
-    expect(diagnostics.some((d) => /focus "unused-comp" is not part of the default flow "main-flow"/.test(d.message))).toBe(true)
   })
 
   it('parses document.defaults.toolbar and warns on invalid types or unknown keys', () => {

@@ -444,6 +444,119 @@ flows:
     expect(groupEndpointConn.perspectiveId).toBe('ops')
     expect(groupEndpointConn.ids).toEqual(['prod', 'other'])
   })
+
+  it('restricts auto-switching to allowedPerspectives (or Ungrouped) while staying in flow view', () => {
+    const viewArch = parseArchitecture(`schemaVersion: "2.0"
+document: { id: d, name: D }
+components:
+  - { id: ops-only, name: Ops Only, perspectives: [ops] }
+  - { id: other, name: Other }
+perspectives:
+  - id: logical
+    name: Logical
+    default: true
+    groups:
+      - { id: core, name: Core, members: [other] }
+  - id: ops
+    name: Ops
+    groups:
+      - { id: prod, name: Prod, members: [ops-only, other] }
+connections:
+  - { id: group-endpoint-conn, from: prod, to: other }
+  - { id: ops-only-conn, from: ops-only, to: other }
+`).architecture!
+
+    // Group endpoint in disallowed perspective cannot switch to ops or Ungrouped; stays on logical.
+    const blockedGroupConn = resolveNavigationTarget(navArch, 'group-endpoint-conn', {
+      perspectiveId: 'logical',
+      collapsed: new Set(),
+      viewArch,
+      hasActiveFlow: true,
+      allowedPerspectives: ['logical'],
+    })
+    expect(blockedGroupConn.exitFlow).toBe(false)
+    expect(blockedGroupConn.perspectiveId).toBeUndefined()
+
+    // Connection between components hidden in logical falls back to Ungrouped (allowed inside flow view).
+    const ungroupedConn = resolveNavigationTarget(navArch, 'ops-only-conn', {
+      perspectiveId: 'logical',
+      collapsed: new Set(),
+      viewArch,
+      hasActiveFlow: true,
+      allowedPerspectives: ['logical'],
+    })
+    expect(ungroupedConn.exitFlow).toBe(false)
+    expect(ungroupedConn.perspectiveId).toBe('')
+
+    // Clicking a disallowed group directly stays on logical and does not queue its ancestors.
+    const blockedGroup = resolveNavigationTarget(navArch, 'prod', {
+      perspectiveId: 'logical',
+      collapsed: new Set(['prod']),
+      viewArch,
+      hasActiveFlow: true,
+      allowedPerspectives: ['logical'],
+    })
+    expect(blockedGroup.perspectiveId).toBeUndefined()
+    expect(blockedGroup.expandGroups).toEqual([])
+  })
+
+  it('restores restorePerspectiveId on search exit unless the searched target needs another perspective', () => {
+    const viewArch = parseArchitecture(`schemaVersion: "2.0"
+document: { id: d, name: D }
+components:
+  - { id: a, name: A }
+perspectives:
+  - id: logical
+    name: Logical
+    default: true
+    groups:
+      - { id: core, name: Core, members: [a] }
+  - id: ops
+    name: Ops
+    groups:
+      - { id: prod, name: Prod, members: [a] }
+connections: []
+`).architecture!
+
+    // Target ('db') is visible in restorePerspectiveId ('logical'), so it restores 'logical'.
+    const restored = resolveNavigationTarget(navArch, 'db', {
+      perspectiveId: 'ops',
+      collapsed: new Set(),
+      viewArch,
+      hasActiveFlow: true,
+      allowedPerspectives: ['ops'],
+      restorePerspectiveId: 'logical',
+      zoomToReadable: true,
+    })
+    expect(restored.exitFlow).toBe(true)
+    expect(restored.perspectiveId).toBe('logical')
+
+    // Target ('ops-only') is hidden in restorePerspectiveId ('logical'), so the target's perspective ('ops') wins.
+    const overridden = resolveNavigationTarget(navArch, 'ops-only', {
+      perspectiveId: 'ops',
+      collapsed: new Set(),
+      viewArch,
+      hasActiveFlow: true,
+      allowedPerspectives: ['ops'],
+      restorePerspectiveId: 'logical',
+      zoomToReadable: true,
+    })
+    expect(overridden.exitFlow).toBe(true)
+    expect(overridden.perspectiveId).toBe('ops')
+
+    // Starting on 'logical' and restoring 'deployment'-style perspective not showing 'ops-only' switches to 'ops'.
+    const targetWins = resolveNavigationTarget(navArch, 'ops-only', {
+      perspectiveId: 'logical',
+      collapsed: new Set(),
+      viewArch,
+      hasActiveFlow: true,
+      allowedPerspectives: ['logical'],
+      restorePerspectiveId: 'logical',
+      zoomToReadable: true,
+    })
+    expect(targetWins.exitFlow).toBe(true)
+    expect(targetWins.perspectiveId).toBe('ops')
+  })
 })
 
 describe('resolveFocusNodeIds', () => {

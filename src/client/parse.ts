@@ -23,6 +23,7 @@ import type {
 } from './model'
 import {
   CONFIDENCES,
+  clampPerspectiveForFlow,
   INTERACTIONS,
   LAYOUT_KINDS,
   LIFECYCLES,
@@ -1011,11 +1012,7 @@ function resolveDocumentDefaults(arch: Architecture, raw: unknown, add: Add) {
 
   const basePerspectiveId =
     Object.values(arch.perspectives).find((p) => p.default)?.id ?? Object.keys(arch.perspectives)[0]
-  const effectivePerspectiveId =
-    defaults.perspective ??
-    (defaultFlow?.perspectives?.length && (!basePerspectiveId || !defaultFlow.perspectives.includes(basePerspectiveId))
-      ? defaultFlow.perspectives[0]
-      : basePerspectiveId)
+  const effectivePerspectiveId = clampPerspectiveForFlow(defaults.perspective ?? basePerspectiveId, defaultFlow)
   const effectivePerspective = effectivePerspectiveId ? arch.perspectives[effectivePerspectiveId] : undefined
 
   let flowEntities: Set<string> | undefined

@@ -91,11 +91,65 @@ flows:
     })
 
     expect(pruned.perspectiveId).toBeUndefined()
+    expect(pruned.preFlowPerspectiveId).toBeUndefined()
     expect(pruned.flowId).toBe('')
     expect(pruned.stepIndex).toBe(0)
     expect([...pruned.collapsed]).toEqual([])
     expect(pruned.selection).toBeNull()
     expect([...pruned.multiSelection]).toEqual([])
+  })
+
+  it('clamps disallowed perspectives for restricted flows on hot reload while preserving Ungrouped', () => {
+    const restrictedArch = parseArchitecture(`schemaVersion: "2.0"
+document:
+  id: d
+  name: D
+perspectives:
+  - id: logical
+    name: Logical
+    default: true
+  - id: ops
+    name: Ops
+components:
+  - id: c1
+    name: C1
+  - id: c2
+    name: C2
+connections:
+  - id: conn1
+    from: c1
+    to: c2
+flows:
+  - id: f1
+    name: Main Flow
+    perspectives: [logical]
+    steps:
+      - connection: conn1
+`).architecture!
+
+    const clamped = reconcileHotReloadViewState(restrictedArch, {
+      perspectiveId: 'ops',
+      preFlowPerspectiveId: 'ops',
+      flowId: 'f1',
+      stepIndex: 0,
+      collapsed: new Set(),
+      selection: null,
+      multiSelection: new Set(),
+    })
+    expect(clamped.perspectiveId).toBe('logical')
+    expect(clamped.preFlowPerspectiveId).toBe('ops')
+
+    const ungrouped = reconcileHotReloadViewState(restrictedArch, {
+      perspectiveId: '',
+      preFlowPerspectiveId: 'removed-perspective',
+      flowId: 'f1',
+      stepIndex: 0,
+      collapsed: new Set(),
+      selection: null,
+      multiSelection: new Set(),
+    })
+    expect(ungrouped.perspectiveId).toBe('')
+    expect(ungrouped.preFlowPerspectiveId).toBeUndefined()
   })
 })
 

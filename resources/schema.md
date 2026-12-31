@@ -59,7 +59,7 @@ Recommended section order: `schemaVersion`, `document`, `components`, `perspecti
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `layout` | `string` | No | Initial layout algorithm. See [Layout](#layout). Applied to the initial view (flow layout if `defaults.flow` is set, otherwise regular layout) and overwrites saved `localStorage` layout on YAML load. |
-| `perspective` | `string` | No | Defined perspective ID to open initially. Overrides `perspectives[*].default: true` and `flows[*].perspectives[0]`. |
+| `perspective` | `string` | No | Defined perspective ID to open initially. Overrides `perspectives[*].default: true`. If `defaults.flow` restricts `perspectives` and excludes this ID, Argus warns and opens `flows[*].perspectives[0]`. |
 | `flow` | `string` | No | Defined flow ID to activate initially (without selecting step 0). |
 | `focus` | `string[]` | No | Component and/or group IDs to frame in the viewport on initial load (using readable zoom and padding, without opening the sidebar). Multi-instance components expand to all visible placements; hidden IDs are skipped, falling back to fit-all if none are visible. |
 | `toolbar` | `object` | No | Toolbar visibility, auto-hide, and per-item overrides. Overrides runtime `argus:configure` (`window.postMessage`) settings. |
@@ -188,7 +188,7 @@ Directed relationships from caller/producer (`from`) to callee/consumer (`to`).
 | `id` | `string` | Yes | — | Unique within `flows`. |
 | `name` | `string` | No | `id` | Human-readable flow title. |
 | `description` | `string` | No | — | End-to-end summary of the flow. |
-| `perspectives` | `string[]` | No | — | Restricts or hints which perspectives apply to this flow. |
+| `perspectives` | `string[]` | No | — | Restricts which perspectives are selectable in flow view (in top-level `perspectives` order); Ungrouped stays available. Omitted or empty means unrestricted. |
 | `confidence` | `string` | No | — | See [Confidence](#confidence). |
 | `lifecycle` | `string` | No | — | See [Lifecycle](#lifecycle). |
 | `sources` | `string[]` | No | `[]` | Source IDs. |

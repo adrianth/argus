@@ -225,3 +225,27 @@ export function defaultPerspectiveId(arch: Architecture): string | undefined {
   const list = Object.values(arch.perspectives)
   return list.find((p) => p.default)?.id ?? list[0]?.id
 }
+
+/**
+ * Returns the perspective IDs allowed for `flow`, or `undefined` when the flow does not restrict perspectives
+ * (omitted, empty, or containing only invalid IDs dropped during parsing).
+ */
+export function flowAllowedPerspectiveIds(flow: Flow | undefined): string[] | undefined {
+  return flow?.perspectives?.length ? flow.perspectives : undefined
+}
+
+/**
+ * Clamps a perspective ID to the perspectives allowed by `flow`.
+ * When `allowUngrouped` is true, `""` (Ungrouped) is preserved; otherwise only IDs in `flow.perspectives` are kept.
+ */
+export function clampPerspectiveForFlow(
+  perspectiveId: string | undefined,
+  flow: Flow | undefined,
+  options: { allowUngrouped?: boolean } = {},
+): string | undefined {
+  const allowed = flowAllowedPerspectiveIds(flow)
+  if (!allowed) return perspectiveId
+  if (options.allowUngrouped && perspectiveId === '') return ''
+  if (perspectiveId && allowed.includes(perspectiveId)) return perspectiveId
+  return allowed[0]
+}

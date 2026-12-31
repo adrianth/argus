@@ -558,14 +558,13 @@ def validate_file(path: Path) -> Diagnostics:
                     )
 
             base_pid = next((pid for pid, p in perspectives.items() if p["default"]), next(iter(perspectives), None))
-            if def_persp:
-                eff_pid = def_persp
-            elif default_flow_obj and default_flow_obj.get("perspectives") and (
-                not base_pid or base_pid not in default_flow_obj["perspectives"]
+            candidate_pid = def_persp or base_pid
+            if default_flow_obj and default_flow_obj.get("perspectives") and (
+                not candidate_pid or candidate_pid not in default_flow_obj["perspectives"]
             ):
                 eff_pid = default_flow_obj["perspectives"][0]
             else:
-                eff_pid = base_pid
+                eff_pid = candidate_pid
             eff_persp = perspectives.get(eff_pid) if eff_pid else None
 
             flow_entities: set[str] | None = None

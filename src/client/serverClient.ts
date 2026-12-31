@@ -1,4 +1,4 @@
-import type { Architecture } from './model'
+import { clampPerspectiveForFlow, defaultPerspectiveId, type Architecture } from './model'
 import type { Selection } from './context'
 import type { ExtensionSnapshot } from './extensions'
 import { URL_QUERY_PARAM } from './urlLoader'
@@ -138,6 +138,7 @@ export async function fetchExtensionSnapshot(
 
 export interface HotReloadViewState {
   perspectiveId: string | undefined
+  preFlowPerspectiveId?: string | undefined
   flowId: string
   stepIndex: number
   collapsed: ReadonlySet<string>
@@ -170,6 +171,18 @@ export function reconcileHotReloadViewState(
     flowId = prev.flowId
     const maxStep = Math.max(0, nextArch.flows[flowId].steps.length - 1)
     stepIndex = Math.min(Math.max(0, prev.stepIndex), maxStep)
+    const candidatePerspective = perspectiveId === undefined ? defaultPerspectiveId(nextArch) : perspectiveId
+    const clamped = clampPerspectiveForFlow(candidatePerspective, nextArch.flows[flowId], { allowUngrouped: true })
+    if (clamped !== candidatePerspective) {
+      perspectiveId = clamped
+    }
+  }
+
+  let preFlowPerspectiveId: string | undefined
+  if (flowId && prev.preFlowPerspectiveId !== undefined) {
+    if (prev.preFlowPerspectiveId === '' || nextArch.perspectives[prev.preFlowPerspectiveId]) {
+      preFlowPerspectiveId = prev.preFlowPerspectiveId
+    }
   }
 
   const collapsed = new Set<string>()
@@ -194,5 +207,5 @@ export function reconcileHotReloadViewState(
     if (nextArch.components[id] || nextArch.groups[id]) multiSelection.add(id)
   }
 
-  return { perspectiveId, flowId, stepIndex, collapsed, selection, multiSelection }
+  return { perspectiveId, preFlowPerspectiveId, flowId, stepIndex, collapsed, selection, multiSelection }
 }

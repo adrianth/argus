@@ -2,7 +2,15 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from 'react-dom'
 import { ReactFlowProvider } from '@xyflow/react'
 import { parseArchitecture, type ParseResult } from './parse'
-import { defaultPerspectiveId, displayName, type Architecture, type Diagnostic, type Flow } from './model'
+import {
+  clampPerspectiveForFlow,
+  defaultPerspectiveId,
+  displayName,
+  flowAllowedPerspectiveIds,
+  type Architecture,
+  type Diagnostic,
+  type Flow,
+} from './model'
 import { collapsibleGroupIds, filterByFlow, resolveFocusNodeIds, resolveNavigationTarget } from './graph'
 import {
   INNER_LAYOUT_HINT,
@@ -132,8 +140,12 @@ const embeddedDefaults = computeInitialDefaults(embeddedArch)
 const embeddedFlowId =
   embedded?.view.flow !== undefined ? embedded.view.flow : embeddedDefaults.flowId
 const embeddedFlow = embeddedFlowId && embeddedArch ? embeddedArch.flows[embeddedFlowId] : undefined
-const embeddedPerspectiveId =
+const embeddedRawPerspectiveId =
   embedded?.view.perspective !== undefined ? embedded.view.perspective : embeddedDefaults.perspectiveId
+const embeddedPerspectiveId =
+  embedded?.view.perspective !== undefined
+    ? clampPerspectiveForFlow(embeddedRawPerspectiveId, embeddedFlow, { allowUngrouped: true })
+    : embeddedDefaults.perspectiveId
 const embeddedCollapsed = new Set(embedded?.view.collapsed ?? [])
 const embeddedFocusIds =
   embedded && embeddedArch?.document?.defaults?.focus?.length
@@ -160,6 +172,7 @@ export default function App() {
     ),
   )
   const [perspectiveId, setPerspectiveId] = useState<string | undefined>(() => (embedded ? embeddedPerspectiveId : undefined))
+  const [preFlowPerspectiveId, setPreFlowPerspectiveId] = useState<string | undefined>(undefined)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => embeddedCollapsed)
   const [selection, setSelection] = useState<Selection | null>(null)
   const [multiSelection, setMultiSelection] = useState<ReadonlySet<string>>(EMPTY_SET)
@@ -238,19 +251,29 @@ export default function App() {
   const toolbarInLayout = showToolbar && !toolbarAutoHide
   const toolbarRevealed = !toolbarAutoHide || toolbarHovered || toolbarControlFocused || isDownloadOpen || isLayoutOpen
 
+  const activeFlow = arch && flowId ? arch.flows[flowId] : undefined
   const perspectives = useMemo(() => Object.values(arch?.perspectives ?? {}), [arch])
+  const dropdownPerspectives = useMemo(() => {
+    const allowed = flowAllowedPerspectiveIds(activeFlow)
+    if (!allowed) return perspectives
+    const allowedSet = new Set(allowed)
+    return perspectives.filter((p) => allowedSet.has(p.id))
+  }, [perspectives, activeFlow])
   const effectivePerspectiveId = useMemo(() => {
     if (!arch) return ''
-    if (perspectiveId === '') return ''
-    if (perspectiveId && arch.perspectives[perspectiveId]) return perspectiveId
-    return defaultPerspectiveId(arch) ?? ''
-  }, [arch, perspectiveId])
+    const base =
+      perspectiveId === ''
+        ? ''
+        : perspectiveId && arch.perspectives[perspectiveId]
+          ? perspectiveId
+          : defaultPerspectiveId(arch) ?? ''
+    return clampPerspectiveForFlow(base, activeFlow, { allowUngrouped: true }) ?? ''
+  }, [arch, perspectiveId, activeFlow])
 
   const flows = useMemo(
     () => Object.values(arch?.flows ?? {}).sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id)),
     [arch],
   )
-  const activeFlow = arch && flowId ? arch.flows[flowId] : undefined
   const viewArch = useMemo(() => (arch && activeFlow ? filterByFlow(arch, activeFlow) : arch), [arch, activeFlow])
   const layout = activeFlow ? flowLayout : regularLayout
   // The sidebar and canvas reflect the active view; a selection outside it is kept until a view shows it again.
@@ -291,6 +314,7 @@ export default function App() {
     setHistory({ items: [], index: -1 })
     commandHistoryRef.current = clearHistory(commandHistoryRef.current)
     setPerspectiveId(init.perspectiveId)
+    setPreFlowPerspectiveId(undefined)
     setCollapsed(new Set())
     setFlowId(init.flowId)
     setStepIndex(0)
@@ -313,6 +337,7 @@ export default function App() {
 
   const viewStateRef = useRef({
     perspectiveId,
+    preFlowPerspectiveId,
     flowId,
     stepIndex,
     collapsed,
@@ -322,6 +347,7 @@ export default function App() {
   })
   viewStateRef.current = {
     perspectiveId,
+    preFlowPerspectiveId,
     flowId,
     stepIndex,
     collapsed,
@@ -339,6 +365,7 @@ export default function App() {
       setLoaded({ fileName, yaml, result: parsed })
       setLiveError(null)
       setPerspectiveId(reconciled.perspectiveId)
+      setPreFlowPerspectiveId(reconciled.preFlowPerspectiveId)
       setFlowId(reconciled.flowId)
       setStepIndex(reconciled.stepIndex)
       setCollapsed(reconciled.collapsed)
@@ -492,6 +519,13 @@ export default function App() {
     [select, activeFlow, viewArch, effectivePerspectiveId],
   )
 
+  const getRestorePerspectiveId = useCallback((): string => {
+    if (!arch) return ''
+    if (preFlowPerspectiveId === '') return ''
+    if (preFlowPerspectiveId && arch.perspectives[preFlowPerspectiveId]) return preFlowPerspectiveId
+    return defaultPerspectiveId(arch) ?? ''
+  }, [arch, preFlowPerspectiveId])
+
   // Selects an entity from anywhere in the UI, revealing it if it is hidden in a collapsed group, and clears multi-selection.
   const navigate = useCallback(
     (
@@ -501,19 +535,34 @@ export default function App() {
         onlyIfHidden = false,
         zoomToReadable = false,
         fit = false,
-      }: { record?: boolean; onlyIfHidden?: boolean; zoomToReadable?: boolean; fit?: boolean } = {},
+        flowOverride,
+        perspectiveOverride,
+      }: {
+        record?: boolean
+        onlyIfHidden?: boolean
+        zoomToReadable?: boolean
+        fit?: boolean
+        flowOverride?: Flow
+        perspectiveOverride?: string
+      } = {},
     ) => {
       if (!arch) return
+      const navFlow = flowOverride ?? activeFlow
+      const navViewArch = flowOverride ? filterByFlow(arch, flowOverride) : viewArch
+      const navPerspective = perspectiveOverride ?? effectivePerspectiveId
       const plan = resolveNavigationTarget(arch, id, {
-        perspectiveId: effectivePerspectiveId,
+        perspectiveId: navPerspective,
         collapsed,
-        viewArch: viewArch ?? undefined,
-        hasActiveFlow: !!activeFlow,
+        viewArch: navViewArch ?? undefined,
+        hasActiveFlow: !!navFlow,
+        allowedPerspectives: navFlow?.perspectives,
+        restorePerspectiveId: getRestorePerspectiveId(),
         zoomToReadable,
       })
       if (plan.exitFlow) {
         setFlowId('')
         setStepIndex(0)
+        setPreFlowPerspectiveId(undefined)
       }
       if (plan.perspectiveId !== undefined) {
         setPerspectiveId(plan.perspectiveId)
@@ -530,7 +579,7 @@ export default function App() {
       setMultiSelection(EMPTY_SET)
       setFocus((f) => ({ ids: plan.ids, nonce: (f?.nonce ?? 0) + 1, onlyIfHidden, zoomToReadable, fit }))
     },
-    [arch, viewArch, activeFlow, collapsed, effectivePerspectiveId, select],
+    [arch, viewArch, activeFlow, collapsed, effectivePerspectiveId, getRestorePerspectiveId, select],
   )
 
   const step = useCallback(
@@ -550,23 +599,37 @@ export default function App() {
     [history, navigate],
   )
   const goToStep = useCallback(
-    (index: number, f: Flow | undefined = activeFlow) => {
+    (index: number, f: Flow | undefined = activeFlow, perspectiveOverride?: string) => {
       const st = f?.steps[index]
       if (!st) return
       setStepIndex(index)
-      navigate(st.connection, { onlyIfHidden: true })
+      navigate(st.connection, { onlyIfHidden: true, flowOverride: f, perspectiveOverride })
     },
     [activeFlow, navigate],
   )
+  const exitFlowView = useCallback(() => {
+    setFlowId('')
+    setStepIndex(0)
+    setPerspectiveId(getRestorePerspectiveId())
+    setPreFlowPerspectiveId(undefined)
+  }, [getRestorePerspectiveId])
   const chooseFlow = (id: string) => {
+    if (!id) {
+      exitFlowView()
+      return
+    }
     setFlowId(id)
     setStepIndex(0)
-    if (id && arch) {
+    if (arch) {
       const f = arch.flows[id]
-      if (f?.perspectives?.length && !f.perspectives.includes(effectivePerspectiveId)) {
-        setPerspectiveId(f.perspectives[0])
+      if (!activeFlow) {
+        setPreFlowPerspectiveId(effectivePerspectiveId)
       }
-      goToStep(0, f)
+      const nextPerspective = clampPerspectiveForFlow(effectivePerspectiveId, f) ?? effectivePerspectiveId
+      if (nextPerspective !== effectivePerspectiveId) {
+        setPerspectiveId(nextPerspective)
+      }
+      goToStep(0, f, nextPerspective)
     }
   }
 
@@ -586,12 +649,11 @@ export default function App() {
       if (e.key !== 'Escape') return
       const el = e.target as HTMLElement | null
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
-      setFlowId('')
-      setStepIndex(0)
+      exitFlowView()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activeFlow])
+  }, [activeFlow, exitFlowView])
 
   // View/layout switches discard canvas-scoped geometry commands while preserving future document-level edits.
   useEffect(() => {
@@ -1340,7 +1402,7 @@ export default function App() {
                       value={effectivePerspectiveId}
                       onChange={(e) => setPerspectiveId(e.target.value)}
                     >
-                      {perspectives.map((p) => (
+                      {dropdownPerspectives.map((p) => (
                         <option key={p.id} value={p.id}>
                           {displayName(p)}
                         </option>

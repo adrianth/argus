@@ -1,7 +1,9 @@
 import {
   LAYOUT_KINDS,
   TOOLBAR_ITEM_KEYS,
+  clampPerspectiveForFlow,
   defaultPerspectiveId,
+  flowAllowedPerspectiveIds,
   normalizeLayoutKind,
   type Architecture,
   type Diagnostic,
@@ -173,11 +175,21 @@ export function resolveLoadDefaults(
       })
     }
   }
-  if (perspectiveId === undefined) {
-    if (docDefaults?.perspective && arch?.perspectives[docDefaults.perspective]) {
-      perspectiveId = docDefaults.perspective
-    } else if (flow?.perspectives?.length && !flow.perspectives.includes(basePerspective)) {
-      perspectiveId = flow.perspectives[0]
+  if (perspectiveId === undefined && docDefaults?.perspective && arch?.perspectives[docDefaults.perspective]) {
+    perspectiveId = docDefaults.perspective
+  }
+  const allowed = flowAllowedPerspectiveIds(flow)
+  if (allowed) {
+    const candidate = perspectiveId ?? basePerspective
+    const clamped = clampPerspectiveForFlow(candidate, flow)
+    if (clamped !== candidate) {
+      if (overrides?.perspective && perspectiveId === overrides.perspective) {
+        diagnostics.push({
+          severity: 'warning',
+          message: `argus:load-yaml defaults.perspective "${overrides.perspective}" is not allowed by flow "${flow!.id}" (${allowed.join(', ')}).`,
+        })
+      }
+      perspectiveId = clamped
     }
   }
 
