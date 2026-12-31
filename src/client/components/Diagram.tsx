@@ -491,10 +491,11 @@ export interface FullscreenViewportStore {
 }
 
 const FULLSCREEN_SETTLE_MS = 1000
+const OUTER_SIZE_EPSILON_PX = 0.5
 
 /**
- * Re-centers the viewport across a fullscreen transition, including delayed or multi-step resizes
- * (e.g. an embedded iframe reflowing back to a narrower parent layout), until the size settles or the user moves.
+ * Preserves the viewport across both explicit transitions (fullscreen, toolbar toggle — including delayed or
+ * multi-step iframe reflows until the size settles) and continuous outer-container resizes, until the user moves.
  */
 export function createFullscreenRecenterController({
   viewportStore,
@@ -503,6 +504,8 @@ export function createFullscreenRecenterController({
   settleMs = FULLSCREEN_SETTLE_MS,
   minZoom = MIN_ZOOM,
   maxZoom = MAX_ZOOM,
+  getResizeContext,
+  getOuterSize,
 }: {
   viewportStore: FullscreenViewportStore
   getViewport: () => Viewport
@@ -510,6 +513,11 @@ export function createFullscreenRecenterController({
   settleMs?: number
   minZoom?: number
   maxZoom?: number
+  getResizeContext?: () => {
+    fitBounds?: { x: number; y: number; width: number; height: number }
+    shouldPreserve?: boolean
+  } | null
+  getOuterSize?: () => { width: number; height: number } | null
 }) {
   let activeCenter: { x: number; y: number } | null = null
   let activeScaleFrom: { width?: number; height: number; zoom: number } | null = null
@@ -518,6 +526,34 @@ export function createFullscreenRecenterController({
   let unsubscribe: (() => void) | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let applying = false
+  let passiveSession = false
+  let lastOuterSize: { width: number; height: number } | null = getOuterSize ? getOuterSize() : null
+
+  const syncOuterSize = () => {
+    if (!getOuterSize) return
+    const next = getOuterSize()
+    if (next && next.width > 0 && next.height > 0) {
+      lastOuterSize = { width: next.width, height: next.height }
+    }
+  }
+
+  const checkOuterSizeChanged = (): boolean => {
+    if (!getOuterSize) return true
+    const next = getOuterSize()
+    if (!next || next.width <= 0 || next.height <= 0) return false
+    const prev = lastOuterSize
+    if (!prev || prev.width <= 0 || prev.height <= 0) {
+      lastOuterSize = { width: next.width, height: next.height }
+      return false
+    }
+    const changed =
+      Math.abs(next.width - prev.width) > OUTER_SIZE_EPSILON_PX ||
+      Math.abs(next.height - prev.height) > OUTER_SIZE_EPSILON_PX
+    if (changed) {
+      lastOuterSize = { width: next.width, height: next.height }
+    }
+    return changed
+  }
 
   const computeZoom = (size: { width: number; height: number }, currentZoom: number) => {
     if (!activeScaleFrom || activeScaleFrom.height <= 0) return currentZoom
@@ -538,8 +574,22 @@ export function createFullscreenRecenterController({
       const scaled = viewportKeepingCenter(center, size, computeZoom(size, current.zoom))
       if (activeFitBounds && activeFitBounds.width > 0 && activeFitBounds.height > 0) {
         const fitted = viewportFittingBounds(activeFitBounds, size, { minZoom })
-        // When the full diagram would still have unused space around it at the scaled zoom, snap to fit view.
-        next = scaled.zoom <= fitted.zoom + 1e-6 ? fitted : scaled
+        const baselineWasFit =
+          activeScaleFrom !== null &&
+          activeScaleFrom.width !== undefined &&
+          activeScaleFrom.width > 0 &&
+          activeScaleFrom.height > 0 &&
+          activeScaleFrom.zoom <=
+            viewportFittingBounds(
+              activeFitBounds,
+              { width: activeScaleFrom.width, height: activeScaleFrom.height },
+              { minZoom },
+            ).zoom +
+              1e-6
+        // When the full diagram would still have unused space around it at the scaled zoom
+        // (or was already fitted at the baseline size, preventing enlargement past FIT_VIEW_MAX_ZOOM),
+        // snap to fit view.
+        next = scaled.zoom <= fitted.zoom + 1e-6 || (baselineWasFit && fitted.zoom < scaled.zoom) ? fitted : scaled
       } else {
         next = scaled
       }
@@ -559,19 +609,68 @@ export function createFullscreenRecenterController({
     }
   }
 
-  const cancel = () => {
+  const clearSession = () => {
     activeCenter = null
     activeScaleFrom = null
     activeRestore = null
     activeFitBounds = null
-    if (unsubscribe) {
-      unsubscribe()
-      unsubscribe = null
-    }
+    passiveSession = false
     if (timer !== null) {
       clearTimeout(timer)
       timer = null
     }
+    syncOuterSize()
+  }
+
+  const handleSizeChange = (
+    state: { width: number; height: number },
+    prevState: { width: number; height: number },
+  ) => {
+    if (state.width === prevState.width && state.height === prevState.height) return
+    const outerChanged = checkOuterSizeChanged()
+    if (!activeCenter || passiveSession) {
+      if (!outerChanged) {
+        if (passiveSession) clearSession()
+        return
+      }
+    }
+    if (!activeCenter) {
+      if (!getResizeContext) return
+      if (state.width <= 0 || state.height <= 0 || prevState.width <= 0 || prevState.height <= 0) return
+      const ctx = getResizeContext()
+      if (!ctx || ctx.shouldPreserve === false) return
+      const current = getViewport()
+      activeCenter = viewportCenterInFlow(current, prevState)
+      activeScaleFrom = { width: prevState.width, height: prevState.height, zoom: current.zoom }
+      activeRestore = { size: { width: prevState.width, height: prevState.height }, viewport: current }
+      activeFitBounds = ctx.fitBounds ?? null
+      passiveSession = true
+    }
+    apply(activeCenter, state)
+    if (passiveSession) {
+      if (timer !== null) clearTimeout(timer)
+      timer = setTimeout(clearSession, settleMs)
+    }
+  }
+
+  const cancel = () => {
+    clearSession()
+    if (!getResizeContext && unsubscribe) {
+      unsubscribe()
+      unsubscribe = null
+    }
+  }
+
+  const dispose = () => {
+    clearSession()
+    if (unsubscribe) {
+      unsubscribe()
+      unsubscribe = null
+    }
+  }
+
+  if (getResizeContext) {
+    unsubscribe = viewportStore.subscribe(handleSizeChange)
   }
 
   const onFullscreenChange = (
@@ -589,18 +688,16 @@ export function createFullscreenRecenterController({
     activeRestore = options?.restore ?? null
     activeFitBounds = options?.fitBounds ?? null
     apply(center, viewportStore.getState())
-    unsubscribe = viewportStore.subscribe((state, prevState) => {
-      if (!activeCenter) return
-      if (state.width !== prevState.width || state.height !== prevState.height) {
-        apply(activeCenter, state)
-      }
-    })
+    if (!unsubscribe) {
+      unsubscribe = viewportStore.subscribe(handleSizeChange)
+    }
     timer = setTimeout(cancel, settleMs)
   }
 
   return {
     onFullscreenChange,
     cancel,
+    dispose,
     isApplying: () => applying,
   }
 }
@@ -936,25 +1033,20 @@ interface Props {
 
 const CONNECTED_NODE_Z = 2400
 const SELECTED_NODE_Z = 2500
-// Components inside an active container sit just below the selected component, so the selected component's
-// hover pop-up and outline are never covered by its siblings in the same container.
-const ACTIVE_CONTAINER_NODE_Z = SELECTED_NODE_Z - 1
+// Components inside an active container sit above connected nodes and dimmed outside connections,
+// while remaining below connections over a selected container and below a selected component's outline/pop-up.
+const ACTIVE_CONTAINER_NODE_Z = 2450
 const SELECTED_CONTAINER_Z = 1200
 const NESTED_CONTAINER_Z = SELECTED_CONTAINER_Z + 1
-// Hovered expanded groups sit above default elements, unrelated edge labels (1100), active/selected containers (1200),
-// and over-container edges (1300), while remaining below connected/selected components (2400/2500).
-const HOVERED_CONTAINER_Z = 1400
-const HOVERED_CONTAINER_NODE_Z = 1450
-const OVER_HOVERED_CONTAINER_EDGE_Z = 1460
-// Dimmed connections that do not touch the hovered group stay visible above it (and its nested groups) but below its components.
-const OUTSIDE_HOVERED_CONTAINER_EDGE_Z = HOVERED_CONTAINER_NODE_Z - 1
+// Dimmed connections that do not touch a selected group stay visible above it (and its nested groups) but below its components.
+const OUTSIDE_HOVERED_CONTAINER_EDGE_Z = 1449
 const EDGE_Z = 20
 // Connections touching a selected component are drawn above it; an explicitly selected connection is above those.
 const LINKED_EDGE_Z = SELECTED_NODE_Z + 1
 const LINKED_INCOMING_EDGE_Z = LINKED_EDGE_Z + 1
 const SELECTED_EDGE_Z = LINKED_INCOMING_EDGE_Z + 1
-// Connections touching a selected container or its descendants; drawn above the selected container and below its child components.
-const OVER_CONTAINER_EDGE_Z = 1300
+// Connections touching a selected container or its descendants; drawn above its child components and below a selected component.
+const OVER_CONTAINER_EDGE_Z = 2460
 // Hovered components, collapsed groups, and connections sit above all non-hovered elements.
 const HOVERED_NODE_Z = 2800
 const HOVERED_EDGE_Z = 2800
@@ -1716,18 +1808,6 @@ export function isEdgeDimmedBySelection(
   return dimUnrelatedEdges && !edgeSelected && !selectedNodeIds.has(edge.source) && !selectedNodeIds.has(edge.target)
 }
 
-/** Resolves the active hovered expanded group ID, returning null in flow view or when the target is not an expanded group. */
-export function resolveHoveredExpandedContainerId(options: {
-  hoveredContainerId: string | null
-  nodes: readonly { id: string; type?: string; data?: { collapsed?: boolean } | object }[]
-  inFlowView: boolean
-}): string | null {
-  if (options.inFlowView || !options.hoveredContainerId) return null
-  const node = options.nodes.find((n) => n.id === options.hoveredContainerId)
-  if (!node || node.type !== 'container' || (node.data && 'collapsed' in node.data && node.data.collapsed)) return null
-  return node.id
-}
-
 /** Resolves the active hovered leaf node (component or collapsed group) ID, returning null when the target is missing or an expanded group. */
 export function resolveHoveredNodeId(options: {
   hoveredNodeId: string | null
@@ -1794,7 +1874,7 @@ export function isPointInNodeRect(
   )
 }
 
-/** Computes the render z-index for a node so connected nodes and hovered group contents remain visible above active or hovered containers. */
+/** Computes the render z-index for a node so connected nodes remain visible above active containers. */
 export function computeNodeZIndex(
   node: { type?: string; zIndex?: number; data?: { collapsed?: boolean } | object },
   {
@@ -1804,7 +1884,6 @@ export function computeNodeZIndex(
     connected,
     hovered = false,
     showingDetails = false,
-    inHoveredContainer = false,
     depth = 0,
   }: {
     selected: boolean
@@ -1813,7 +1892,6 @@ export function computeNodeZIndex(
     connected: boolean
     hovered?: boolean
     showingDetails?: boolean
-    inHoveredContainer?: boolean
     depth?: number
   },
 ): number | undefined {
@@ -1823,9 +1901,7 @@ export function computeNodeZIndex(
     if (selected && collapsed) return SELECTED_NODE_Z
     if (inActiveContainer && collapsed) return ACTIVE_CONTAINER_NODE_Z
     if (connected && collapsed) return CONNECTED_NODE_Z
-    if (inHoveredContainer && collapsed) return HOVERED_CONTAINER_NODE_Z
     if (isActiveContainer) return inActiveContainer ? NESTED_CONTAINER_Z + Math.max(0, depth - 1) : SELECTED_CONTAINER_Z
-    if (hovered || inHoveredContainer) return (inActiveContainer ? NESTED_CONTAINER_Z : HOVERED_CONTAINER_Z) + depth
     if (inActiveContainer) return NESTED_CONTAINER_Z + Math.max(0, depth - 1)
     return node.zIndex
   }
@@ -1835,7 +1911,6 @@ export function computeNodeZIndex(
   if (hovered || showingDetails) return HOVERED_NODE_Z
   if (inActiveContainer) return ACTIVE_CONTAINER_NODE_Z
   if (connected) return CONNECTED_NODE_Z
-  if (inHoveredContainer) return HOVERED_CONTAINER_NODE_Z
   return node.zIndex
 }
 
@@ -1845,21 +1920,18 @@ export function computeEdgeZIndex({
   selected,
   linkDirection,
   overContainer,
-  overHoveredContainer = false,
   outsideHoveredContainer = false,
 }: {
   hovered?: boolean
   selected: boolean
   linkDirection?: EdgeLinkDirection
   overContainer: boolean
-  overHoveredContainer?: boolean
   outsideHoveredContainer?: boolean
 }): number {
   if (hovered) return HOVERED_EDGE_Z
   if (selected) return SELECTED_EDGE_Z
   if (linkDirection === 'incoming') return LINKED_INCOMING_EDGE_Z
   if (linkDirection === 'outgoing') return LINKED_EDGE_Z
-  if (overHoveredContainer) return OVER_HOVERED_CONTAINER_EDGE_Z
   if (outsideHoveredContainer) return OUTSIDE_HOVERED_CONTAINER_EDGE_Z
   if (overContainer) return OVER_CONTAINER_EDGE_Z
   return EDGE_Z
@@ -2359,6 +2431,7 @@ export function Diagram({
     dragActiveRef.current = false
     dragBeforeRef.current = null
     dragFitRef.current?.cancel()
+    fullscreenRecenterRef.current?.cancel()
     fitShiftedDuringDragRef.current.clear()
     // End d3-drag immediately (e.g. during macOS three-finger-drag release delay) so a delayed OS mouseup cannot re-apply the drag.
     // Dispatch on a DOM Node (not window) so XYDrag's `domNode.contains(event.target)` succeeds as the event bubbles to window.
@@ -2562,29 +2635,31 @@ export function Diagram({
       const size =
         vs.width > 0 && vs.height > 0 ? vs : diagramRef.current?.getBoundingClientRect()
       const maxZoom = selectionFitMaxZoom(targetIds?.length ?? 0, size?.width ?? Number.POSITIVE_INFINITY)
-      if (targetIds && bounds && size && size.width > 0 && size.height > 0) {
+      if (bounds && size && size.width > 0 && size.height > 0) {
         const viewportSize = { width: size.width, height: size.height }
         const desired = viewportFittingBounds(bounds, viewportSize, { maxZoom })
-        const diagramBounds = captureDiagramBounds()
-        const next = diagramBounds
-          ? constrainViewportToDiagram(
-              desired,
-              diagramBounds,
-              viewportSize,
-              SELECTION_FIT_BOUNDARY_PADDING_PX,
-            )
-          : desired
-        void setViewport(next, { duration })
+        if (targetIds) {
+          const diagramBounds = captureDiagramBounds()
+          const next = diagramBounds
+            ? constrainViewportToDiagram(
+                desired,
+                diagramBounds,
+                viewportSize,
+                SELECTION_FIT_BOUNDARY_PADDING_PX,
+              )
+            : desired
+          void setViewport(next, { duration })
+          return
+        }
+        // Use viewportFittingBounds directly so initial fit matches resize/fullscreen recentering
+        // (React Flow's fitView floors numeric pixel padding).
+        void setViewport(desired, { duration })
         return
       }
-      const padding =
-        bounds && size && size.width > 0 && size.height > 0
-          ? fitPaddingPxForBounds(bounds, { width: size.width, height: size.height }, { maxZoom })
-          : FIT_PADDING_MIN_PX
       void fitView({
         ...(targetIds ? { nodes: targetIds.map((id) => ({ id })) } : {}),
         duration,
-        padding,
+        padding: FIT_PADDING_MIN_PX,
         maxZoom,
       })
     },
@@ -2660,6 +2735,7 @@ export function Diagram({
     dragActiveRef.current = false
     dragBeforeRef.current = null
     dragFitRef.current?.cancel()
+    fullscreenRecenterRef.current?.cancel()
     fitShiftedDuringDragRef.current.clear()
     const isRerun =
       !!prev &&
@@ -2952,20 +3028,23 @@ export function Diagram({
     return active
   }, [nodes, selectedIds, containersHoldingSelection])
 
+  // Expanded groups that are directly selected (used to dim unrelated connections and lift connections touching their descendants).
+  const selectedExpandedContainerIds = useMemo(() => {
+    const selected = new Set<string>()
+    for (const n of nodes) {
+      if (n.type !== 'container') continue
+      if (n.data && 'collapsed' in n.data && n.data.collapsed) continue
+      if (selectedIds.has(nodeEntityId(n))) selected.add(n.id)
+    }
+    return selected
+  }, [nodes, selectedIds])
+
   const connectedNodeIds = useMemo(
     () => getConnectedNodeIds(edges, selectedNodeIds, selection),
     [edges, selectedNodeIds, selection],
   )
 
   const [hoveredNode, setHoveredNode] = useState<HoveredNodeState | null>(null)
-  const [hoveredContainerId, setHoveredContainerId] = useState<string | null>(null)
-  const hoveredContainerIdRef = useRef<string | null>(null)
-  hoveredContainerIdRef.current = hoveredContainerId
-  const setActiveHoveredContainer = useCallback((id: string | null) => {
-    if (hoveredContainerIdRef.current === id) return
-    hoveredContainerIdRef.current = id
-    setHoveredContainerId(id)
-  }, [])
   const lastPointerTypeRef = useRef<string | null>(isCoarseNoHoverDevice() ? 'touch' : null)
   const [touchInputActive, setTouchInputActive] = useState<boolean>(() => isCoarseNoHoverDevice())
   const renderEdgesRef = useRef<FlowEdge[]>([])
@@ -2976,7 +3055,6 @@ export function Diagram({
   if (!longPressRef.current) {
     longPressRef.current = createLongPressController({
       onTrigger: (target) => {
-        setActiveHoveredContainer(null)
         if (target.kind === 'node') {
           setHoveredEdge(null)
           setHoveredNode({ id: target.id, showDetails: true })
@@ -3027,7 +3105,6 @@ export function Diagram({
         // Dismiss any previously open pop-up on the next touch anywhere in the page.
         setHoveredNode(null)
         setHoveredEdge(null)
-        setActiveHoveredContainer(null)
       }
     }
     const onWindowPointerEnd = (ev: PointerEvent) => {
@@ -3049,7 +3126,7 @@ export function Diagram({
       longPressRef.current?.dispose()
       clickSuppressCleanupRef.current?.()
     }
-  }, [setActiveHoveredContainer])
+  }, [])
   useEffect(() => {
     const el = diagramRef.current
     if (!el) return
@@ -3158,39 +3235,6 @@ export function Diagram({
       el.removeEventListener('selectstart', onSelectStart, true)
     }
   }, [])
-  const isPointInContainer = useCallback(
-    (id: string, point: { x: number; y: number }) => {
-      const node = getInternalNode(id)
-      if (!node) return false
-      const pos = node.internals.positionAbsolute
-      const width = node.measured?.width ?? node.width ?? 0
-      const height = node.measured?.height ?? node.height ?? 0
-      return isPointInNodeRect(point, { x: pos.x, y: pos.y, width, height })
-    },
-    [getInternalNode],
-  )
-  const findEnclosingExpandedContainer = useCallback(
-    (startId: string, point: { x: number; y: number }) => {
-      const byId = new Map(nodesRef.current.map((n) => [n.id, n]))
-      for (let pid = byId.get(startId)?.parentId; pid; pid = byId.get(pid)?.parentId) {
-        const parent = byId.get(pid)
-        if (parent?.type === 'container' && !(parent.data as ContainerData).collapsed && isPointInContainer(pid, point)) {
-          return pid
-        }
-      }
-      return null
-    },
-    [isPointInContainer],
-  )
-  const reconcileContainerHoverOnMove = useCallback(
-    (point: { x: number; y: number }) => {
-      const activeId = hoveredContainerIdRef.current
-      if (activeId && !isPointInContainer(activeId, point)) {
-        setActiveHoveredContainer(findEnclosingExpandedContainer(activeId, point))
-      }
-    },
-    [isPointInContainer, findEnclosingExpandedContainer, setActiveHoveredContainer],
-  )
   const [hoveredEdge, setHoveredEdge] = useState<HoveredEdgeState | null>(null)
   const hoveredNodeId = hoveredNode?.id ?? null
   const hoveredNodeShowDetails = hoveredNode?.showDetails ?? false
@@ -3268,15 +3312,6 @@ export function Diagram({
     [handleEdgeHover],
   )
 
-  const hoveredExpandedContainerId = useMemo(
-    () =>
-      resolveHoveredExpandedContainerId({
-        hoveredContainerId,
-        nodes,
-        inFlowView: !!flow,
-      }),
-    [nodes, hoveredContainerId, flow],
-  )
   const resolvedHoveredNodeId = useMemo(
     () =>
       resolveHoveredNodeId({
@@ -3287,25 +3322,16 @@ export function Diagram({
   )
 
   useEffect(() => {
-    if (hoveredContainerId && !hoveredExpandedContainerId) setActiveHoveredContainer(null)
-  }, [hoveredContainerId, hoveredExpandedContainerId, setActiveHoveredContainer])
-
-  useEffect(() => {
     if (hoveredNodeId && !resolvedHoveredNodeId) setHoveredNode(null)
   }, [hoveredNodeId, resolvedHoveredNodeId])
 
-  // Selected components, and components inside a selected or hovered container, are drawn above connection labels.
+  // Selected components, and components inside a selected container, are drawn above connection labels.
   // Nodes connected to a selected node or connection sit above active containers and unrelated connections so endpoints are never covered.
-  // An active or hovered container sits above connections that do not touch it or its descendants, and below those that do.
+  // An active container sits above connections that do not touch it or its descendants, and below those that do.
   const renderNodes = useMemo(() => {
     const parents = new Map(nodes.map((n) => [n.id, n.parentId]))
     const inActiveContainer = (id: string) => {
       for (let p = parents.get(id); p; p = parents.get(p)) if (activeContainers.has(p)) return true
-      return false
-    }
-    const inHoveredContainer = (id: string) => {
-      if (!hoveredExpandedContainerId) return false
-      for (let p = parents.get(id); p; p = parents.get(p)) if (p === hoveredExpandedContainerId) return true
       return false
     }
     const depthOf = (id: string) => {
@@ -3316,7 +3342,7 @@ export function Diagram({
     return nodes.map((n) => {
       const selected = selectedIds.has(nodeEntityId(n))
       const holdsSelection = containersHoldingSelection.has(n.id)
-      const hovered = resolvedHoveredNodeId === n.id || hoveredExpandedContainerId === n.id
+      const hovered = resolvedHoveredNodeId === n.id
       const showDescription =
         n.type === 'component' &&
         shouldShowComponentDescription({
@@ -3331,7 +3357,6 @@ export function Diagram({
         connected: connectedNodeIds.has(n.id),
         hovered,
         showingDetails: showDescription,
-        inHoveredContainer: inHoveredContainer(n.id),
         depth: depthOf(n.id),
       })
       const data =
@@ -3346,7 +3371,7 @@ export function Diagram({
             : n.data
       return !!n.selected === selected && n.zIndex === zIndex && data === n.data ? n : { ...n, selected, zIndex, data }
     })
-  }, [nodes, selectedIds, containersHoldingSelection, activeContainers, connectedNodeIds, hoveredNode, resolvedHoveredNodeId, hoveredExpandedContainerId, showLifecycleBadges, showConfidenceBadges])
+  }, [nodes, selectedIds, containersHoldingSelection, activeContainers, connectedNodeIds, hoveredNode, resolvedHoveredNodeId, showLifecycleBadges, showConfidenceBadges])
   const routingNodeRects = useMemo(() => {
     const byId = new Map(nodes.map((n) => [n.id, n]))
     const absPos = new Map<string, { x: number; y: number }>()
@@ -3457,26 +3482,30 @@ export function Diagram({
       for (let p: string | undefined = id; p; p = parents.get(p)) if (activeContainers.has(p)) return true
       return false
     }
-    // True when the node is the hovered expanded container, or sits inside it.
-    const inHoveredContainer = (id: string) => {
-      if (!hoveredExpandedContainerId) return false
-      for (let p: string | undefined = id; p; p = parents.get(p)) if (p === hoveredExpandedContainerId) return true
+    // True when the node is a directly selected expanded container, or sits inside one.
+    const inSelectedContainer = (id: string) => {
+      if (selectedExpandedContainerIds.size === 0) return false
+      for (let p: string | undefined = id; p; p = parents.get(p)) if (selectedExpandedContainerIds.has(p)) return true
       return false
     }
+    const containerFilterActive = selectedExpandedContainerIds.size > 0
     return edges.map((e) => {
       const selected = isEdgeSelected(e, selection)
       const attached = selectedNodeIds.has(e.source) || selectedNodeIds.has(e.target)
       // Outgoing connections use blue, incoming use teal; an explicitly selected connection uses --accent with a thicker stroke.
       const linkDirection = edgeLinkDirection(e, selectedNodeIds, selected)
-      const over = inActiveContainer(e.source) || inActiveContainer(e.target)
-      const overHovered = inHoveredContainer(e.source) || inHoveredContainer(e.target)
+      const overActive = inActiveContainer(e.source) || inActiveContainer(e.target)
+      const overSelected = inSelectedContainer(e.source) || inSelectedContainer(e.target)
       const outsideHovered = isEdgeDimmedByContainerHover({
-        containerHovered: !!hoveredExpandedContainerId,
-        overHoveredContainer: overHovered,
+        containerHovered: containerFilterActive,
+        overHoveredContainer: overSelected,
         edgeSelected: selected,
         linkDirection,
       })
-      const dimmed = outsideHovered || isEdgeDimmedBySelection(e, selectedNodeIds, dimUnrelatedEdges, selected)
+      const dimmed =
+        outsideHovered ||
+        (!overSelected && isEdgeDimmedBySelection(e, selectedNodeIds, dimUnrelatedEdges, selected))
+      const over = overSelected || (overActive && !dimmed)
       const labelT = edgeLabelOffsets.get(e.id)
       const route = connectionRoutes.get(e.id)
       const reverseRoute = reverseRoutes.get(e.id)
@@ -3510,17 +3539,17 @@ export function Diagram({
         flow && selected && stepIndex !== undefined && e.data?.stepItems?.some((x) => x.n === stepIndex + 1)
           ? stepIndex + 1
           : undefined
-      const zIndex = computeEdgeZIndex({ hovered, selected, linkDirection, overContainer: over, overHoveredContainer: overHovered, outsideHoveredContainer: outsideHovered })
-      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && !!e.data?.overHoveredContainer === overHovered && !!e.data?.outsideHoveredContainer === outsideHovered && !!e.data?.hovered === hovered && !!e.data?.hoverDetails === hoverDetails && e.data?.hoverPoint === hoverPoint && e.data?.activeStep === activeStep && e.data?.connectorStyle === connectorStyle && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && (e.data?.animationsEnabled ?? true) === enableAnimations && e.data?.labelT === labelT && e.data?.route === route && e.data?.reverseRoute === reverseRoute && m?.color === color && m.width === size && m.height === size) return e
+      const zIndex = computeEdgeZIndex({ hovered, selected, linkDirection, overContainer: over, outsideHoveredContainer: outsideHovered })
+      if (e.zIndex === zIndex && !!e.selected === selected && !!e.data?.attached === attached && !!e.data?.dimmed === dimmed && e.data?.linkDirection === linkDirection && !!e.data?.overContainer === over && !!e.data?.outsideHoveredContainer === outsideHovered && !!e.data?.hovered === hovered && !!e.data?.hoverDetails === hoverDetails && e.data?.hoverPoint === hoverPoint && e.data?.activeStep === activeStep && e.data?.connectorStyle === connectorStyle && !!e.data?.showLifecycleBadges === showLifecycleBadges && !!e.data?.showConfidenceBadges === showConfidenceBadges && (e.data?.animationsEnabled ?? true) === enableAnimations && e.data?.labelT === labelT && e.data?.route === route && e.data?.reverseRoute === reverseRoute && m?.color === color && m.width === size && m.height === size) return e
       return {
         ...e,
         selected,
         zIndex,
-        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, overHoveredContainer: overHovered, outsideHoveredContainer: outsideHovered, hovered, hoverDetails, hoverPoint, activeStep, connectorStyle, showLifecycleBadges, showConfidenceBadges, animationsEnabled: enableAnimations, labelT, route, reverseRoute },
+        data: { ...e.data!, attached, dimmed, linkDirection, overContainer: over, outsideHoveredContainer: outsideHovered, hovered, hoverDetails, hoverPoint, activeStep, connectorStyle, showLifecycleBadges, showConfidenceBadges, animationsEnabled: enableAnimations, labelT, route, reverseRoute },
         markerEnd: { type: MarkerType.ArrowClosed, width: size, height: size, color },
       }
     })
-  }, [edges, nodes, edgeLabelOffsets, connectionRoutes, reverseRoutes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, hoveredExpandedContainerId, hoveredEdge, optionNavActive, flow, stepIndex, connectorStyle, showLifecycleBadges, showConfidenceBadges, enableAnimations, getInternalNode, getViewport, store])
+  }, [edges, nodes, edgeLabelOffsets, connectionRoutes, reverseRoutes, selection, selectedNodeIds, dimUnrelatedEdges, activeContainers, selectedExpandedContainerIds, hoveredEdge, optionNavActive, flow, stepIndex, connectorStyle, showLifecycleBadges, showConfidenceBadges, enableAnimations, getInternalNode, getViewport, store])
   renderEdgesRef.current = renderEdges
 
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(() => !!getFullscreenElement(document))
@@ -3588,6 +3617,18 @@ export function Diagram({
       viewportStore: store.viewportStore,
       getViewport,
       setViewport,
+      getResizeContext: () => {
+        if (layoutPending.current || fitAllNext.current || dragActiveRef.current) return null
+        return { fitBounds: captureDiagramBounds() }
+      },
+      getOuterSize: () => {
+        const parent = diagramRef.current?.parentElement
+        if (parent) {
+          const rect = parent.getBoundingClientRect()
+          return { width: rect.width, height: rect.height }
+        }
+        return { width: window.innerWidth, height: window.innerHeight }
+      },
     })
     fullscreenRecenterRef.current = controller
     const onChange = () => {
@@ -3601,10 +3642,10 @@ export function Diagram({
     return () => {
       document.removeEventListener('fullscreenchange', onChange)
       document.removeEventListener('webkitfullscreenchange', onChange)
-      controller.cancel()
+      controller.dispose()
       fullscreenRecenterRef.current = null
     }
-  }, [beginFullscreenTransition, getViewport, setViewport, store])
+  }, [beginFullscreenTransition, captureDiagramBounds, getViewport, setViewport, store])
   useEffect(() => {
     if (!isPseudoFullscreen) {
       delete document.documentElement.dataset.diagramFullscreen
@@ -3855,13 +3896,8 @@ export function Diagram({
             curr && !curr.showDetails && !curr.suppressDetails ? { ...curr, showDetails: true } : curr,
           )
         }
-        const hasContainerHover = !flow && hoveredContainerIdRef.current !== null
-        if (!hoveredEdge && !hasContainerHover) return
-        const clientPoint = { x: ev.clientX, y: ev.clientY }
-        if (hasContainerHover) {
-          reconcileContainerHoverOnMove(screenToFlowPosition(clientPoint))
-        }
         if (!hoveredEdge) return
+        const clientPoint = { x: ev.clientX, y: ev.clientY }
         const point = hoveredEdge.showDetails ? hoveredEdge.point : screenToFlowPosition(clientPoint)
         setHoveredEdge((curr) =>
           curr ? advanceEdgeHoverOnMove(curr, { clientPoint, point, shiftKey: ev.shiftKey }) : curr,
@@ -3871,7 +3907,6 @@ export function Diagram({
         if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
         pointerClientRef.current = null
         setOptionCursorPos(null)
-        setActiveHoveredContainer(null)
         setHoveredNode(null)
       }}
     >
@@ -3890,6 +3925,7 @@ export function Diagram({
         onNodeDragStart={(_, node, draggedNodes) => {
           longPressRef.current?.cancel()
           dragFitRef.current?.cancel()
+          fullscreenRecenterRef.current?.cancel()
           fitShiftedDuringDragRef.current.clear()
           dragActiveRef.current = true
           dragBeforeRef.current = captureNodeGeometry(nodesRef.current)
@@ -3912,11 +3948,8 @@ export function Diagram({
         onNodeDoubleClick={(_, n) => n.type === 'container' && fitContainer(n.id)}
         onNodeMouseEnter={(ev, n) => {
           if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
-          if (n.type === 'container' && !(n.data as ContainerData).collapsed) {
-            if (!flow) setActiveHoveredContainer(n.id)
-          } else {
-            setHoveredNode((curr) => enterNodeHover(curr, n.id, ev.shiftKey, isNodeBadgeTarget(ev.target)))
-          }
+          if (n.type === 'container' && !(n.data as ContainerData).collapsed) return
+          setHoveredNode((curr) => enterNodeHover(curr, n.id, ev.shiftKey, isNodeBadgeTarget(ev.target)))
         }}
         onNodeMouseMove={(ev, n) => {
           if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
@@ -3924,16 +3957,8 @@ export function Diagram({
           const overBadge = isNodeBadgeTarget(ev.target)
           setHoveredNode((curr) => advanceNodeHoverOnMove(curr, n.id, ev.shiftKey, overBadge))
         }}
-        onNodeMouseLeave={(ev, n) => {
+        onNodeMouseLeave={(_, n) => {
           if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
-          if (n.type === 'container' && !(n.data as ContainerData).collapsed) {
-            if (!flow) {
-              const point = screenToFlowPosition({ x: ev.clientX, y: ev.clientY })
-              if (!isPointInContainer(n.id, point) && hoveredContainerIdRef.current === n.id) {
-                setActiveHoveredContainer(findEnclosingExpandedContainer(n.id, point))
-              }
-            }
-          }
           setHoveredNode((curr) => (curr?.id === n.id ? null : curr))
         }}
         onEdgeMouseEnter={(ev, e) => {

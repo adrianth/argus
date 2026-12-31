@@ -69,9 +69,7 @@ export interface FloatingEdgeData extends EdgeLabelSpec, Record<string, unknown>
   linkDirection?: EdgeLinkDirection
   /** True when the edge touches a selected container or one of its descendants; its label is drawn above that container. */
   overContainer?: boolean
-  /** True when the edge touches a hovered expanded container or one of its descendants; its label is drawn above that container. */
-  overHoveredContainer?: boolean
-  /** True when an expanded container is hovered and the edge does not touch it; the edge is dimmed and drawn above that container. */
+  /** True when expanded group(s) are selected and the edge does not touch them; the edge is dimmed and drawn above those containers. */
   outsideHoveredContainer?: boolean
   /** True when the pointer is hovering over the connection line. */
   hovered?: boolean
@@ -1276,7 +1274,7 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
             <div
               key={hoverCopy ? 'hover-copy' : 'label'}
               data-edge-id={id}
-              className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}${data.overHoveredContainer ? ' over-hovered-container' : ''}${data.outsideHoveredContainer ? ' outside-hovered-container' : ''}${data.hovered ? ' hovered' : ''}${showInfo ? ' hover-details' : ''}${hoverCopy ? ' hover-relocated' : ''}${data.dimmed ? ' dimmed' : ''}`}
+              className={`edge-labels nodrag nopan${selected ? ' selected' : ''}${data.linkDirection ? ' linked' : ''}${data.overContainer ? ' over-container' : ''}${data.outsideHoveredContainer ? ' outside-hovered-container' : ''}${data.hovered ? ' hovered' : ''}${showInfo ? ' hover-details' : ''}${hoverCopy ? ' hover-relocated' : ''}${data.dimmed ? ' dimmed' : ''}`}
               style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
               onMouseEnter={(ev) => {
                 if (!data.dimmed) {

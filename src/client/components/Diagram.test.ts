@@ -68,7 +68,6 @@ import {
   requestNativeFullscreen,
   resolveEdgeHoverPoint,
   resolveEdgeHoverState,
-  resolveHoveredExpandedContainerId,
   resolveHoveredNodeId,
   resolveOptionEdgeTargetNodeId,
   reuseUnchangedRerunNode,
@@ -490,6 +489,195 @@ describe('full screen viewport centering', () => {
       expect(viewport.zoom).toBeCloseTo(1.5 * 1.8, 6)
       expect(viewportCenterInFlow(viewport, size).x).toBeCloseTo(detailCenter.x, 6)
       expect(viewportCenterInFlow(viewport, size).y).toBeCloseTo(detailCenter.y, 6)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves fitted and zoomed views across continuous canvas resizes from smaller to bigger monitors', () => {
+    vi.useFakeTimers()
+    try {
+      let size = { width: 0, height: 0 }
+      const diagramBounds = { x: 0, y: 0, width: 2000, height: 1200 }
+      let viewport = { x: 0, y: 0, zoom: 1 }
+      let resizeContext: {
+        fitBounds?: { x: number; y: number; width: number; height: number }
+        shouldPreserve?: boolean
+      } | null = { fitBounds: diagramBounds }
+      const listeners = new Set<(s: typeof size, prev: typeof size) => void>()
+      const viewportStore: FullscreenViewportStore = {
+        getState: () => size,
+        subscribe: (fn) => {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        },
+      }
+      const resizeTo = (next: typeof size) => {
+        const prev = size
+        size = next
+        listeners.forEach((fn) => fn(size, prev))
+      }
+
+      const controller = createFullscreenRecenterController({
+        viewportStore,
+        getViewport: () => viewport,
+        setViewport: (next) => {
+          viewport = next
+        },
+        getResizeContext: () => resizeContext,
+        settleMs: 1000,
+      })
+
+      // Initial 0x0 -> WxH mount resize is ignored.
+      resizeTo({ width: 1280, height: 720 })
+      expect(viewport).toEqual({ x: 0, y: 0, zoom: 1 })
+
+      // Diagram is fitted on the smaller monitor.
+      viewport = viewportFittingBounds(diagramBounds, size)
+      const smallFit = { ...viewport }
+
+      // Moving to a bigger monitor keeps the diagram fitted and centered.
+      resizeTo({ width: 2560, height: 1440 })
+      const bigFit = viewportFittingBounds(diagramBounds, size)
+      expect(viewport.zoom).toBeCloseTo(bigFit.zoom, 6)
+      expect(viewport.x).toBeCloseTo(bigFit.x, 6)
+      expect(viewport.y).toBeCloseTo(bigFit.y, 6)
+
+      // Returning to the smaller size within the settle window restores the exact original viewport.
+      resizeTo({ width: 1280, height: 720 })
+      expect(viewport).toEqual(smallFit)
+
+      // Moving to an extra-large monitor stays capped at FIT_VIEW_MAX_ZOOM because the baseline was fitted.
+      resizeTo({ width: 3840, height: 2160 })
+      const hugeFit = viewportFittingBounds(diagramBounds, size)
+      expect(hugeFit.zoom).toBe(FIT_VIEW_MAX_ZOOM)
+      expect(viewport.zoom).toBeCloseTo(hugeFit.zoom, 6)
+      expect(viewport.x).toBeCloseTo(hugeFit.x, 6)
+      expect(viewport.y).toBeCloseTo(hugeFit.y, 6)
+
+      // After settleMs, the passive session resets so future resizes capture the latest viewport/bounds.
+      vi.advanceTimersByTime(1000)
+
+      // When zoomed in on a detail, resizing to a larger monitor scales proportionally around the same center.
+      resizeTo({ width: 1280, height: 720 })
+      viewport = { x: -400, y: -250, zoom: 1.5 }
+      const detailCenter = viewportCenterInFlow(viewport, size)
+      // Explicit cancel clears any session while keeping the resize listener alive.
+      controller.cancel()
+      resizeTo({ width: 1920, height: 1080 })
+      expect(viewport.zoom).toBeCloseTo(1.5 * 1.5, 6)
+      expect(viewportCenterInFlow(viewport, size).x).toBeCloseTo(detailCenter.x, 6)
+      expect(viewportCenterInFlow(viewport, size).y).toBeCloseTo(detailCenter.y, 6)
+
+      // Resizing is ignored when getResizeContext opts out (e.g. pending layout or active drag).
+      vi.advanceTimersByTime(1000)
+      const optedOutViewport = { ...viewport }
+      resizeContext = null
+      resizeTo({ width: 1400, height: 900 })
+      expect(viewport).toEqual(optedOutViewport)
+      resizeContext = { fitBounds: diagramBounds, shouldPreserve: false }
+      resizeTo({ width: 1600, height: 1000 })
+      expect(viewport).toEqual(optedOutViewport)
+
+      // dispose() stops listening to further resizes.
+      resizeContext = { fitBounds: diagramBounds }
+      controller.dispose()
+      resizeTo({ width: 2000, height: 1200 })
+      expect(viewport).toEqual(optedOutViewport)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ignores canvas resizes when the outer container size is unchanged (e.g. sidebar show/hide or drag-resize)', () => {
+    vi.useFakeTimers()
+    try {
+      let outerSize = { width: 1280, height: 720 }
+      let canvasSize = { width: 1280, height: 720 }
+      const diagramBounds = { x: 0, y: 0, width: 2000, height: 1200 }
+      let viewport = viewportFittingBounds(diagramBounds, canvasSize)
+      const listeners = new Set<(s: typeof canvasSize, prev: typeof canvasSize) => void>()
+      const viewportStore: FullscreenViewportStore = {
+        getState: () => canvasSize,
+        subscribe: (fn) => {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        },
+      }
+      const resizeCanvasTo = (next: typeof canvasSize) => {
+        const prev = canvasSize
+        canvasSize = next
+        listeners.forEach((fn) => fn(canvasSize, prev))
+      }
+
+      const controller = createFullscreenRecenterController({
+        viewportStore,
+        getViewport: () => viewport,
+        setViewport: (next) => {
+          viewport = next
+        },
+        getResizeContext: () => ({ fitBounds: diagramBounds }),
+        getOuterSize: () => outerSize,
+        settleMs: 1000,
+      })
+
+      // Sidebar opens / hides / drag-resizes: canvas width changes while outer container stays 1280x720.
+      const initialViewport = { ...viewport }
+      resizeCanvasTo({ width: 900, height: 720 })
+      expect(viewport).toEqual(initialViewport)
+      resizeCanvasTo({ width: 820, height: 720 })
+      expect(viewport).toEqual(initialViewport)
+      resizeCanvasTo({ width: 1280, height: 720 })
+      expect(viewport).toEqual(initialViewport)
+
+      // Subpixel jitter on outer container (<= 0.5px) is also ignored.
+      outerSize = { width: 1280.4, height: 719.7 }
+      resizeCanvasTo({ width: 900, height: 720 })
+      expect(viewport).toEqual(initialViewport)
+
+      // Outer container grows (e.g. window resize or Diagnostics collapse) with sidebar still open:
+      // viewport is preserved by scaling around the current center.
+      const centerBeforeOuterResize = viewportCenterInFlow(viewport, canvasSize)
+      outerSize = { width: 1920, height: 1080 }
+      resizeCanvasTo({ width: 1540, height: 1080 })
+      const expectedScale = Math.min(1540 / 900, 1080 / 720)
+      expect(viewport.zoom).toBeCloseTo(initialViewport.zoom * expectedScale, 6)
+      expect(viewportCenterInFlow(viewport, canvasSize).x).toBeCloseTo(centerBeforeOuterResize.x, 6)
+      expect(viewportCenterInFlow(viewport, canvasSize).y).toBeCloseTo(centerBeforeOuterResize.y, 6)
+
+      // Sidebar toggle during the active 1s passive settle window does NOT apply the previous session.
+      const afterOuterResize = { ...viewport }
+      resizeCanvasTo({ width: 1920, height: 1080 })
+      expect(viewport).toEqual(afterOuterResize)
+
+      // Fitted diagram stays fitted when the outer container grows.
+      viewport = viewportFittingBounds(diagramBounds, canvasSize)
+      outerSize = { width: 2560, height: 1440 }
+      resizeCanvasTo({ width: 2180, height: 1440 })
+      const expectedFit = viewportFittingBounds(diagramBounds, canvasSize)
+      expect(viewport.zoom).toBeCloseTo(expectedFit.zoom, 6)
+      expect(viewport.x).toBeCloseTo(expectedFit.x, 6)
+      expect(viewport.y).toBeCloseTo(expectedFit.y, 6)
+      vi.advanceTimersByTime(1000)
+
+      // Explicit fullscreen transition still runs even if outerSize did not change beforehand.
+      const center = viewportCenterInFlow(viewport, canvasSize)
+      controller.onFullscreenChange(center, {
+        scaleFrom: { width: canvasSize.width, height: canvasSize.height, zoom: viewport.zoom },
+        fitBounds: diagramBounds,
+      })
+      outerSize = { width: 2560, height: 1440 }
+      resizeCanvasTo({ width: 2560, height: 1440 })
+      const fsFit = viewportFittingBounds(diagramBounds, canvasSize)
+      expect(viewport.zoom).toBeCloseTo(fsFit.zoom, 6)
+
+      // After explicit transition finishes, a sidebar open at the new outer size (2560x1440) is ignored.
+      vi.advanceTimersByTime(1000)
+      const afterFs = { ...viewport }
+      resizeCanvasTo({ width: 2180, height: 1440 })
+      expect(viewport).toEqual(afterFs)
+
+      controller.dispose()
     } finally {
       vi.useRealTimers()
     }
@@ -937,41 +1125,6 @@ describe('getSelectedNodeState and isEdgeDimmedBySelection', () => {
   })
 })
 
-describe('resolveHoveredExpandedContainerId', () => {
-  const nodes = [
-    { id: 'group-expanded', type: 'container', data: { collapsed: false } },
-    { id: 'group-collapsed', type: 'container', data: { collapsed: true } },
-    { id: 'comp-a', type: 'component', data: {} },
-  ]
-
-  it('returns the hovered expanded group ID in normal view', () => {
-    expect(
-      resolveHoveredExpandedContainerId({ hoveredContainerId: 'group-expanded', nodes, inFlowView: false }),
-    ).toBe('group-expanded')
-  })
-
-  it('returns null in flow view even when an expanded group is hovered', () => {
-    expect(
-      resolveHoveredExpandedContainerId({ hoveredContainerId: 'group-expanded', nodes, inFlowView: true }),
-    ).toBeNull()
-  })
-
-  it('returns null for collapsed groups, components, missing IDs, or null', () => {
-    expect(
-      resolveHoveredExpandedContainerId({ hoveredContainerId: 'group-collapsed', nodes, inFlowView: false }),
-    ).toBeNull()
-    expect(
-      resolveHoveredExpandedContainerId({ hoveredContainerId: 'comp-a', nodes, inFlowView: false }),
-    ).toBeNull()
-    expect(
-      resolveHoveredExpandedContainerId({ hoveredContainerId: 'missing', nodes, inFlowView: false }),
-    ).toBeNull()
-    expect(
-      resolveHoveredExpandedContainerId({ hoveredContainerId: null, nodes, inFlowView: false }),
-    ).toBeNull()
-  })
-})
-
 describe('resolveHoveredNodeId', () => {
   const nodes = [
     { id: 'group-expanded', type: 'container', data: { collapsed: false } },
@@ -1137,14 +1290,10 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(selectedWithPopupZ).toBeGreaterThan(2700)
   })
 
-  it('elevates hovered components and collapsed containers above selected nodes, and hovered expanded containers above active containers but below selected nodes', () => {
+  it('elevates hovered components and collapsed containers above selected nodes without elevating expanded containers', () => {
     const activeContainerZ = computeNodeZIndex(
       { type: 'container', zIndex: 0, data: { collapsed: false } },
       { selected: false, inActiveContainer: false, isActiveContainer: true, connected: false },
-    )!
-    const nestedActiveContainerZ = computeNodeZIndex(
-      { type: 'container', zIndex: 0, data: { collapsed: false } },
-      { selected: false, inActiveContainer: true, isActiveContainer: true, connected: false },
     )!
     const selectedNodeZ = computeNodeZIndex(
       { type: 'component', zIndex: 10 },
@@ -1166,22 +1315,6 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
       { type: 'container', zIndex: 0, data: { collapsed: false } },
       { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true, depth: 0 },
     )!
-    const nestedInHoveredContainerZ = computeNodeZIndex(
-      { type: 'container', zIndex: 0, data: { collapsed: false } },
-      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, inHoveredContainer: true, depth: 1 },
-    )!
-    const componentInHoveredContainerZ = computeNodeZIndex(
-      { type: 'component', zIndex: 10 },
-      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, inHoveredContainer: true },
-    )!
-    const connectedCollapsedInHoveredContainerZ = computeNodeZIndex(
-      { type: 'container', zIndex: 0, data: { collapsed: true } },
-      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: true, inHoveredContainer: true, depth: 1 },
-    )!
-    const hoveredInsideActiveContainerZ = computeNodeZIndex(
-      { type: 'container', zIndex: 0, data: { collapsed: false } },
-      { selected: false, inActiveContainer: true, isActiveContainer: false, connected: false, hovered: true, depth: 1 },
-    )!
 
     expect(hoveredComponentZ).toBeGreaterThan(selectedNodeZ)
     expect(selectedHoveredComponentZ).toBe(selectedNodeZ)
@@ -1189,35 +1322,17 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
       selectedHoveredComponentZ,
     )
     expect(hoveredCollapsedContainerZ).toBe(hoveredComponentZ)
-    expect(hoveredExpandedContainerZ).toBeGreaterThan(activeContainerZ)
-    expect(hoveredExpandedContainerZ).toBeGreaterThan(nestedActiveContainerZ)
-    expect(nestedInHoveredContainerZ).toBeGreaterThan(hoveredExpandedContainerZ)
-    expect(componentInHoveredContainerZ).toBeGreaterThan(nestedInHoveredContainerZ)
-    expect(componentInHoveredContainerZ).toBeGreaterThan(activeContainerZ)
-    expect(componentInHoveredContainerZ).toBeLessThan(selectedNodeZ)
-    expect(connectedCollapsedInHoveredContainerZ).toBeGreaterThan(nestedInHoveredContainerZ)
-    expect(hoveredInsideActiveContainerZ).toBeGreaterThan(activeContainerZ)
-    expect(hoveredInsideActiveContainerZ).toBeGreaterThan(nestedActiveContainerZ)
-    expect(hoveredInsideActiveContainerZ).toBeLessThan(selectedNodeZ)
+    expect(hoveredExpandedContainerZ).toBe(0)
+    expect(activeContainerZ).toBeGreaterThan(hoveredExpandedContainerZ)
   })
 
-  it('elevates hovered connections above selected and linked connections, and connections over hovered containers above active containers and their edges', () => {
+  it('elevates hovered connections above selected and linked connections, and connections over active containers above default connections', () => {
     const defaultZ = computeEdgeZIndex({ selected: false, overContainer: false })
     const overContainerZ = computeEdgeZIndex({ selected: false, overContainer: true })
-    const overHoveredContainerZ = computeEdgeZIndex({ selected: false, overContainer: false, overHoveredContainer: true })
-    const overBothContainersZ = computeEdgeZIndex({ selected: false, overContainer: true, overHoveredContainer: true })
     const linkedZ = computeEdgeZIndex({ selected: false, linkDirection: 'outgoing', overContainer: false })
     const incomingLinkedZ = computeEdgeZIndex({ selected: false, linkDirection: 'incoming', overContainer: false })
     const selectedZ = computeEdgeZIndex({ selected: true, overContainer: false })
     const hoveredZ = computeEdgeZIndex({ hovered: true, selected: false, overContainer: false })
-    const hoveredExpandedContainerZ = computeNodeZIndex(
-      { type: 'container', zIndex: 0, data: { collapsed: false } },
-      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true, depth: 0 },
-    )!
-    const componentInHoveredContainerZ = computeNodeZIndex(
-      { type: 'component', zIndex: 10 },
-      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, inHoveredContainer: true },
-    )!
     const hoveredComponentZ = computeNodeZIndex(
       { type: 'component', zIndex: 10 },
       { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true },
@@ -1226,40 +1341,36 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
     expect(hoveredZ).toBeGreaterThan(selectedZ)
     expect(selectedZ).toBeGreaterThan(incomingLinkedZ)
     expect(incomingLinkedZ).toBeGreaterThan(linkedZ)
-    expect(linkedZ).toBeGreaterThan(overHoveredContainerZ)
-    expect(overBothContainersZ).toBe(overHoveredContainerZ)
-    expect(overHoveredContainerZ).toBeGreaterThan(componentInHoveredContainerZ)
-    expect(componentInHoveredContainerZ).toBeGreaterThan(hoveredExpandedContainerZ)
-    expect(hoveredExpandedContainerZ).toBeGreaterThan(overContainerZ)
+    expect(linkedZ).toBeGreaterThan(overContainerZ)
     expect(overContainerZ).toBeGreaterThan(defaultZ)
     expect(hoveredComponentZ).toBeGreaterThan(selectedZ)
   })
 
-  it('draws dimmed connections outside a hovered container above it and its nested groups but below its components', () => {
+  it('draws dimmed connections outside a selected container above it and its nested groups but below its components', () => {
     const outsideZ = computeEdgeZIndex({ selected: false, overContainer: false, outsideHoveredContainer: true })
     const outsideActiveZ = computeEdgeZIndex({ selected: false, overContainer: true, outsideHoveredContainer: true })
-    const overHoveredZ = computeEdgeZIndex({ selected: false, overContainer: false, overHoveredContainer: true })
-    const hoveredContainerZ = computeNodeZIndex(
+    const overContainerZ = computeEdgeZIndex({ selected: false, overContainer: true })
+    const activeContainerZ = computeNodeZIndex(
       { type: 'container', zIndex: 0, data: { collapsed: false } },
-      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, hovered: true, depth: 1 },
+      { selected: false, inActiveContainer: false, isActiveContainer: true, connected: false, depth: 0 },
     )!
     const nestedContainerZ = computeNodeZIndex(
       { type: 'container', zIndex: 0, data: { collapsed: false } },
-      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, inHoveredContainer: true, depth: 3 },
+      { selected: false, inActiveContainer: true, isActiveContainer: false, connected: false, depth: 3 },
     )!
-    const componentInHoveredContainerZ = computeNodeZIndex(
+    const componentInActiveContainerZ = computeNodeZIndex(
       { type: 'component', zIndex: 10 },
-      { selected: false, inActiveContainer: false, isActiveContainer: false, connected: false, inHoveredContainer: true },
+      { selected: false, inActiveContainer: true, isActiveContainer: false, connected: false },
     )!
 
     expect(outsideActiveZ).toBe(outsideZ)
-    expect(outsideZ).toBeGreaterThan(hoveredContainerZ)
+    expect(outsideZ).toBeGreaterThan(activeContainerZ)
     expect(outsideZ).toBeGreaterThan(nestedContainerZ)
-    expect(outsideZ).toBeLessThan(componentInHoveredContainerZ)
-    expect(outsideZ).toBeLessThan(overHoveredZ)
+    expect(outsideZ).toBeLessThan(componentInActiveContainerZ)
+    expect(outsideZ).toBeLessThan(overContainerZ)
   })
 
-  it('keeps child components of a selected container above connections over that container while stacking nested containers by depth', () => {
+  it('draws connections over a selected container above its child components while keeping dimmed outside connections below them', () => {
     const parentContainerZ = computeNodeZIndex(
       { type: 'container', zIndex: 0, data: { collapsed: false } },
       { selected: false, inActiveContainer: false, isActiveContainer: true, connected: false, depth: 0 },
@@ -1280,13 +1391,21 @@ describe('getConnectedNodeIds and computeNodeZIndex', () => {
       { type: 'container', zIndex: 0, data: { collapsed: true } },
       { selected: false, inActiveContainer: true, isActiveContainer: false, connected: false, depth: 2 },
     )!
+    const selectedComponentZ = computeNodeZIndex(
+      { type: 'component', zIndex: 10 },
+      { selected: true, inActiveContainer: true, isActiveContainer: false, connected: false, depth: 2 },
+    )!
     const overContainerEdgeZ = computeEdgeZIndex({ selected: false, overContainer: true })
+    const outsideContainerEdgeZ = computeEdgeZIndex({ selected: false, overContainer: false, outsideHoveredContainer: true })
 
     expect(selectedChildContainerZ).toBeGreaterThan(parentContainerZ)
     expect(grandchildContainerZ).toBeGreaterThan(selectedChildContainerZ)
-    expect(overContainerEdgeZ).toBeGreaterThan(grandchildContainerZ)
-    expect(componentInSelectedChildZ).toBeGreaterThan(overContainerEdgeZ)
-    expect(collapsedInSelectedChildZ).toBeGreaterThan(overContainerEdgeZ)
+    expect(outsideContainerEdgeZ).toBeGreaterThan(grandchildContainerZ)
+    expect(componentInSelectedChildZ).toBeGreaterThan(outsideContainerEdgeZ)
+    expect(collapsedInSelectedChildZ).toBeGreaterThan(outsideContainerEdgeZ)
+    expect(overContainerEdgeZ).toBeGreaterThan(componentInSelectedChildZ)
+    expect(overContainerEdgeZ).toBeGreaterThan(collapsedInSelectedChildZ)
+    expect(overContainerEdgeZ).toBeLessThan(selectedComponentZ)
   })
 
   it('checks whether a flow-space point lies inside a container rect', () => {

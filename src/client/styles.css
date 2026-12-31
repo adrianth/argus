@@ -1296,10 +1296,7 @@ background-size: 14px 14px;
   -webkit-touch-callout: none;
 }
 .edge-labels.over-container {
-  z-index: 1300;
-}
-.edge-labels.over-hovered-container {
-  z-index: 1460;
+  z-index: 2460;
 }
 .edge-labels.outside-hovered-container {
   z-index: 1449;
