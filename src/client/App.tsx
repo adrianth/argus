@@ -547,6 +547,12 @@ export default function App() {
       } = {},
     ) => {
       if (!arch) return
+      if (id in arch.artifacts || id in arch.sources) {
+        if (record) select({ type: 'entity', id })
+        else setSelection({ type: 'entity', id })
+        setMultiSelection(EMPTY_SET)
+        return
+      }
       const navFlow = flowOverride ?? activeFlow
       const navViewArch = flowOverride ? filterByFlow(arch, flowOverride) : viewArch
       const navPerspective = perspectiveOverride ?? effectivePerspectiveId

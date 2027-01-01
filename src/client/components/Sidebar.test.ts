@@ -810,3 +810,82 @@ describe('loadMermaid lazy loader', () => {
     }
   })
 })
+
+describe('Sidebar artifact and source views', () => {
+  it('renders a selected artifact with chips, description, content, attached-to links, and metadata', () => {
+    const arch = makeArch()
+    arch.artifacts['art-openapi'] = {
+      id: 'art-openapi',
+      title: 'Orders OpenAPI',
+      type: 'openapi',
+      format: 'yaml',
+      description: 'Public REST contract for orders.',
+      content: 'openapi: 3.1.0\ninfo:\n  title: Orders',
+      metadata: { owner: 'orders-team' },
+    }
+    arch.components.api.artifacts = ['art-openapi']
+    arch.flows['checkout-flow'] = {
+      id: 'checkout-flow',
+      name: 'Checkout Flow',
+      steps: [],
+      sources: [],
+      artifacts: ['art-openapi'],
+    }
+    const html = renderToStaticMarkup(
+      createElement(Sidebar, {
+        arch,
+        selection: { type: 'entity', id: 'art-openapi' },
+        onNavigate: () => {},
+        onPickFlow: () => {},
+        canBack: false,
+        canForward: false,
+        onBack: () => {},
+        onForward: () => {},
+      }),
+    )
+
+    expect(html).toContain('Orders OpenAPI')
+    expect(html).toContain('<span class="kind kind-artifact">art</span>')
+    expect(html).toContain('openapi')
+    expect(html).toContain('yaml')
+    expect(html).toContain('Public REST contract for orders.')
+    expect(html).toContain('openapi: 3.1.0')
+    expect(html).toContain('Attached to (2)')
+    expect(html).toContain('API Service')
+    expect(html).toContain('Checkout Flow')
+    expect(html).toContain('orders-team')
+  })
+
+  it('renders a selected source with type chip, uri, description, attached-to links, and metadata', () => {
+    const arch = makeArch()
+    arch.sources['src-rfc'] = {
+      id: 'src-rfc',
+      title: 'Orders RFC',
+      type: 'confluence',
+      uri: 'https://example.com/rfc',
+      description: 'Architecture decision record for orders.',
+      metadata: { reviewed: true },
+    }
+    arch.groups.core.sources = ['src-rfc']
+    const html = renderToStaticMarkup(
+      createElement(Sidebar, {
+        arch,
+        selection: { type: 'entity', id: 'src-rfc' },
+        onNavigate: () => {},
+        canBack: false,
+        canForward: false,
+        onBack: () => {},
+        onForward: () => {},
+      }),
+    )
+
+    expect(html).toContain('Orders RFC')
+    expect(html).toContain('<span class="kind kind-source">src</span>')
+    expect(html).toContain('confluence')
+    expect(html).toContain('https://example.com/rfc')
+    expect(html).toContain('Architecture decision record for orders.')
+    expect(html).toContain('Attached to (1)')
+    expect(html).toContain('Core')
+    expect(html).toContain('reviewed')
+  })
+})

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Architecture } from '../model'
-import { isSearchFocusShortcut, parseSearchTerms, searchEntities } from './Search'
+import { isSearchFocusShortcut, makeSearchSnippet, parseSearchTerms, searchEntities } from './Search'
 
 function makeArch(): Architecture {
   return {
@@ -119,7 +119,7 @@ describe('searchEntities', () => {
     ])
   })
 
-  it('places name matches ahead of alias and ID matches across kinds', () => {
+  it('treats alias matches as name matches ahead of ID matches across kinds', () => {
     const arch = makeArch()
     arch.components['alias-only'] = {
       id: 'alias-only',
@@ -143,15 +143,17 @@ describe('searchEntities', () => {
       artifacts: [],
       repoUrl: [],
     }
-    // Flow 'checkout-flow' has 'Checkout' in its name; components only match in alias or ID.
+    // Component 'alias-only' matches 'checkout' in its alias (treated as name match, rank 0)
+    // and therefore ranks ahead of flow 'checkout-flow' (rank 0, lower kind order)
+    // and component 'checkout-id-only' (ID-only, rank 2).
     expect(searchEntities(arch, 'checkout').map((h) => h.id)).toEqual([
-      'checkout-flow',
       'alias-only',
+      'checkout-flow',
       'checkout-id-only',
     ])
   })
 
-  it('ranks full name matches ahead of partial name matches and alias/ID-only matches', () => {
+  it('ranks full name/alias matches ahead of partial name/alias + ID matches and ID-only matches', () => {
     const arch = makeArch()
     arch.components['all-in-name'] = {
       id: 'svc-1',
@@ -164,7 +166,18 @@ describe('searchEntities', () => {
       artifacts: [],
       repoUrl: [],
     }
-    arch.components['id-and-alias-only'] = {
+    arch.components['name-and-id'] = {
+      id: 'oms-adapter',
+      name: 'Orders Adapter',
+      type: 'service',
+      container: 'core',
+      technology: [],
+      aliases: [],
+      sources: [],
+      artifacts: [],
+      repoUrl: [],
+    }
+    arch.components['id-only'] = {
       id: 'orders-oms-legacy',
       name: 'Legacy Adapter',
       type: 'service',
@@ -175,12 +188,13 @@ describe('searchEntities', () => {
       artifacts: [],
       repoUrl: [],
     }
-    // 'all-in-name' has both 'orders' and 'oms' in name;
-    // 'orders-svc' has 'orders' in name and 'oms' in alias;
-    // 'id-and-alias-only' has both only in ID.
+    // 'orders-svc' (name 'Orders' + alias 'OMS') and 'svc-1' (both in name) are rank 0;
+    // 'oms-adapter' (name 'Orders' + ID 'oms') is rank 1;
+    // 'orders-oms-legacy' (both only in ID) is rank 2.
     expect(searchEntities(arch, 'orders oms').map((h) => h.id)).toEqual([
-      'svc-1',
       'orders-svc',
+      'svc-1',
+      'oms-adapter',
       'orders-oms-legacy',
     ])
   })
@@ -280,6 +294,217 @@ describe('searchEntities', () => {
       'a-db',
       'b-queue',
     ])
+  })
+
+  it('orders all kinds as component, connection, flow, artifact, group, then source', () => {
+    const arch = makeArch()
+    arch.groups['grp-alpha'] = {
+      id: 'grp-alpha',
+      name: 'Alpha Group',
+      perspectiveId: 'logical',
+      technology: [],
+      members: [],
+      children: [],
+      sources: [],
+      artifacts: [],
+    }
+    arch.connections['conn-alpha'] = {
+      id: 'conn-alpha',
+      name: 'Alpha Connection',
+      from: 'orders-svc',
+      to: 'link-db',
+      sources: [],
+      artifacts: [],
+    }
+    arch.flows['flow-alpha'] = {
+      id: 'flow-alpha',
+      name: 'Alpha Flow',
+      steps: [],
+      sources: [],
+      artifacts: [],
+    }
+    arch.artifacts['art-alpha'] = {
+      id: 'art-alpha',
+      title: 'Alpha Artifact',
+    }
+    arch.sources['src-alpha'] = {
+      id: 'src-alpha',
+      title: 'Alpha Source',
+    }
+    arch.components['cmp-alpha'] = {
+      id: 'cmp-alpha',
+      name: 'Alpha Component',
+      type: 'service',
+      container: 'core',
+      technology: [],
+      aliases: [],
+      sources: [],
+      artifacts: [],
+      repoUrl: [],
+    }
+    expect(searchEntities(arch, 'alpha').map((h) => h.id)).toEqual([
+      'cmp-alpha',
+      'conn-alpha',
+      'flow-alpha',
+      'art-alpha',
+      'grp-alpha',
+      'src-alpha',
+    ])
+  })
+
+  it('searches descriptions at lower priority than name, alias, and ID, and includes a snippet', () => {
+    const arch = makeArch()
+    arch.components['cmp-desc'] = {
+      id: 'cmp-desc',
+      name: 'Catalog Service',
+      description: 'Publishes idempotent webhook retries for downstream consumers.',
+      type: 'service',
+      container: 'core',
+      technology: [],
+      aliases: [],
+      sources: [],
+      artifacts: [],
+      repoUrl: [],
+    }
+    arch.components['cmp-id'] = {
+      id: 'webhook-dispatcher',
+      name: 'Event Relay',
+      type: 'service',
+      container: 'core',
+      technology: [],
+      aliases: [],
+      sources: [],
+      artifacts: [],
+      repoUrl: [],
+    }
+    arch.components['cmp-name'] = {
+      id: 'cmp-name',
+      name: 'Webhook API',
+      type: 'service',
+      container: 'core',
+      technology: [],
+      aliases: [],
+      sources: [],
+      artifacts: [],
+      repoUrl: [],
+    }
+    const hits = searchEntities(arch, 'webhook')
+    expect(hits.map((h) => h.id)).toEqual(['cmp-name', 'webhook-dispatcher', 'cmp-desc'])
+    expect(hits[0].snippet).toBeUndefined()
+    expect(hits[1].snippet).toBeUndefined()
+    expect(hits[2].snippet).toEqual({
+      field: 'description',
+      text: 'Publishes idempotent webhook retries for downstream consumers.',
+    })
+  })
+
+  it('searches flow step names and descriptions as part of the parent flow at description rank', () => {
+    const arch = makeArch()
+    arch.flows['checkout-flow'].steps = [
+      { connection: 'orders-to-links', name: 'Reserve Inventory', description: 'Checks warehouse stock levels.' },
+    ]
+    const byStepName = searchEntities(arch, 'reserve')
+    expect(byStepName.map((h) => h.id)).toEqual(['checkout-flow'])
+    expect(byStepName[0].snippet).toEqual({
+      field: 'step',
+      text: 'Reserve Inventory: Checks warehouse stock levels.',
+    })
+
+    const byStepDesc = searchEntities(arch, 'warehouse')
+    expect(byStepDesc.map((h) => h.id)).toEqual(['checkout-flow'])
+    expect(byStepDesc[0].snippet).toEqual({
+      field: 'step',
+      text: 'Reserve Inventory: Checks warehouse stock levels.',
+    })
+
+    // Step match (rank 3) ranks behind a component ID match (rank 2).
+    arch.components['warehouse-id'] = {
+      id: 'warehouse-id',
+      name: 'Stock Adapter',
+      type: 'service',
+      container: 'core',
+      technology: [],
+      aliases: [],
+      sources: [],
+      artifacts: [],
+      repoUrl: [],
+    }
+    expect(searchEntities(arch, 'warehouse').map((h) => h.id)).toEqual(['warehouse-id', 'checkout-flow'])
+  })
+
+  it('searches artifacts by title, id, description, and content in priority order, ignoring uri/type/format/metadata', () => {
+    const arch = makeArch()
+    arch.artifacts['art-title'] = { id: 'art-title', title: 'Ledger Spec', content: 'unrelated' }
+    arch.artifacts['ledger-id'] = { id: 'ledger-id', title: 'Accounting Doc' }
+    arch.artifacts['art-desc'] = { id: 'art-desc', title: 'Finance Notes', description: 'Covers ledger reconciliation rules.' }
+    arch.artifacts['art-content'] = {
+      id: 'art-content',
+      title: 'Sequence Diagram',
+      content: 'sequenceDiagram\n  API->>Ledger: postEntry',
+    }
+    arch.artifacts['art-ignored'] = {
+      id: 'art-ignored',
+      title: 'Other Doc',
+      uri: 'https://example.com/ledger',
+      type: 'ledger-spec',
+      format: 'ledger',
+      metadata: { domain: 'ledger' },
+    }
+    const hits = searchEntities(arch, 'ledger')
+    expect(hits.map((h) => h.id)).toEqual(['art-title', 'ledger-id', 'art-desc', 'art-content'])
+    expect(hits[0].snippet).toBeUndefined()
+    expect(hits[1].snippet).toBeUndefined()
+    expect(hits[2].snippet).toEqual({ field: 'description', text: 'Covers ledger reconciliation rules.' })
+    expect(hits[3].snippet).toEqual({ field: 'content', text: 'sequenceDiagram API->>Ledger: postEntry' })
+  })
+
+  it('ranks artifact title matches ahead of component description matches', () => {
+    const arch = makeArch()
+    arch.components['cmp-desc'] = {
+      id: 'cmp-desc',
+      name: 'Core Service',
+      description: 'Uses reconciliation rules overnight.',
+      type: 'service',
+      container: 'core',
+      technology: [],
+      aliases: [],
+      sources: [],
+      artifacts: [],
+      repoUrl: [],
+    }
+    arch.artifacts['art-title'] = { id: 'art-title', title: 'Reconciliation Spec' }
+    expect(searchEntities(arch, 'reconciliation').map((h) => h.id)).toEqual(['art-title', 'cmp-desc'])
+  })
+
+  it('searches sources by title, id, and description, ignoring uri/type/metadata', () => {
+    const arch = makeArch()
+    arch.sources['src-title'] = { id: 'src-title', title: 'Payments RFC' }
+    arch.sources['payments-rfc-id'] = { id: 'payments-rfc-id', title: 'Design Doc' }
+    arch.sources['src-desc'] = { id: 'src-desc', title: 'Wiki Page', description: 'Explains payments retry policy.' }
+    arch.sources['src-ignored'] = {
+      id: 'src-ignored',
+      title: 'Other Source',
+      uri: 'https://example.com/payments',
+      type: 'payments-doc',
+      metadata: { owner: 'payments' },
+    }
+    const hits = searchEntities(arch, 'payments')
+    expect(hits.map((h) => h.id)).toEqual(['src-title', 'payments-rfc-id', 'src-desc'])
+    expect(hits[2].snippet).toEqual({ field: 'description', text: 'Explains payments retry policy.' })
+  })
+})
+
+describe('makeSearchSnippet', () => {
+  it('collapses whitespace and returns short text intact', () => {
+    expect(makeSearchSnippet('  hello\n   world  ', ['world'])).toBe('hello world')
+  })
+
+  it('centers long text around the first matching term with ellipses', () => {
+    const text = `${'a'.repeat(80)} needle ${'b'.repeat(80)}`
+    const snippet = makeSearchSnippet(text, ['needle'], 40)
+    expect(snippet).toContain('needle')
+    expect(snippet.startsWith('…')).toBe(true)
+    expect(snippet.endsWith('…')).toBe(true)
   })
 })
 

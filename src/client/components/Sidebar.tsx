@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type Sy
 import type { Architecture, Described, Flow } from '../model'
 import { displayName, kindOf } from '../model'
 import type { Selection } from '../context'
-import { ArtifactViewer, UriLine } from './ArtifactViewer'
+import { ArtifactViewer, getArtifactChips, UriLine } from './ArtifactViewer'
+import { KIND_LABEL } from './Search'
 import { TypeIcon, UiIcon, typeClass } from '../icons'
 import {
   observationsForTarget,
@@ -329,13 +330,14 @@ export function Sidebar({
   onHide,
 }: Props) {
   const nameOf = (id: string) =>
-    displayName(arch.components[id] ?? arch.groups[id] ?? arch.connections[id] ?? { id })
-
-const KIND_LABEL: Record<string, string> = {
-  component: 'comp',
-  group: 'grp',
-  connection: 'conn',
-}
+    displayName(
+      arch.components[id] ??
+        arch.groups[id] ??
+        arch.connections[id] ??
+        arch.artifacts[id] ??
+        arch.sources[id] ??
+        arch.flows[id] ?? { id },
+    )
 
   const link = (id: string, suffix?: ReactNode) => {
     const kind = kindOf(arch, id)
@@ -441,13 +443,41 @@ const KIND_LABEL: Record<string, string> = {
     </>
   )
 
-  const metadata = (e: Described) =>
+  const metadata = (e: { metadata?: Record<string, unknown> }) =>
     e.metadata && Object.keys(e.metadata).length > 0 ? (
       <section>
         <h3>Metadata</h3>
         <pre className="code">{JSON.stringify(e.metadata, null, 2)}</pre>
       </section>
     ) : null
+
+  const attachedToSection = (field: 'artifacts' | 'sources', targetId: string) => {
+    const components = Object.values(arch.components).filter((c) => c[field].includes(targetId))
+    const connections = Object.values(arch.connections).filter((c) => c[field].includes(targetId))
+    const groups = Object.values(arch.groups).filter((g) => g[field].includes(targetId))
+    const flows = Object.values(arch.flows).filter((f) => f[field].includes(targetId))
+    const total = components.length + connections.length + groups.length + flows.length
+    if (total === 0) return null
+    return (
+      <section>
+        <h3>Attached to ({total})</h3>
+        {components.map((c) => link(c.id))}
+        {connections.map((c) => link(c.id))}
+        {flows.map((f) => (
+          <button
+            key={f.id}
+            className="entity-link"
+            onClick={() => onPickFlow?.(f.id)}
+            disabled={!onPickFlow}
+          >
+            <span className="kind kind-flow">flow</span>
+            {displayName(f)}
+          </button>
+        ))}
+        {groups.map((g) => link(g.id))}
+      </section>
+    )
+  }
 
   const connectionLists = (
     outgoing: { id: string; to?: string }[],
@@ -743,6 +773,47 @@ const KIND_LABEL: Record<string, string> = {
         {references(c)}
         {metadata(c)}
         <MoreDetails id={c.id} />
+      </>
+    )
+  } else if (arch.artifacts[selection.id]) {
+    const a = arch.artifacts[selection.id]
+    const chips = getArtifactChips(a)
+    title = displayName(a)
+    subtitle = (
+      <span className="subtitle-type">
+        <span className="kind kind-artifact">{KIND_LABEL.artifact}</span>{' '}
+        {chips.length > 0 ? <Chips items={chips} /> : 'artifact'}
+      </span>
+    )
+    body = (
+      <>
+        {a.description && <p className="description">{a.description}</p>}
+        <section>
+          <ArtifactViewer artifact={a} />
+        </section>
+        {attachedToSection('artifacts', a.id)}
+        {metadata(a)}
+        <MoreDetails id={a.id} />
+      </>
+    )
+  } else if (arch.sources[selection.id]) {
+    const s = arch.sources[selection.id]
+    title = displayName(s)
+    subtitle = (
+      <span className="subtitle-type">
+        <span className="kind kind-source">{KIND_LABEL.source}</span>{' '}
+        {s.type ? <span className="chip">{s.type}</span> : 'source'}
+      </span>
+    )
+    body = (
+      <>
+        {s.description && <p className="description">{s.description}</p>}
+        <section>
+          {s.uri ? <UriLine uri={s.uri} /> : <div className="note">No location provided.</div>}
+        </section>
+        {attachedToSection('sources', s.id)}
+        {metadata(s)}
+        <MoreDetails id={s.id} />
       </>
     )
   } else {

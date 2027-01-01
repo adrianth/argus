@@ -569,6 +569,22 @@ background-size: 14px 14px;
   color: var(--muted);
   font-size: 12px;
 }
+.search-results button .search-snippet {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-results button .search-snippet-field {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-right: 6px;
+  opacity: 0.8;
+}
 
 /* Nodes */
 .node {
@@ -884,6 +900,26 @@ background-size: 14px 14px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: color-mix(in srgb, var(--muted) 80%, var(--container-border));
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.chevron:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--container-border) 12%, transparent);
+  border-color: color-mix(in srgb, var(--container-border) 28%, transparent);
+  color: var(--text);
+}
+.chevron:active:not(:disabled) {
+  background: color-mix(in srgb, var(--container-border) 20%, transparent);
+}
+.chevron:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .container-header .node-title {
   line-height: 24px;
@@ -1243,6 +1279,7 @@ background-size: 14px 14px;
 /* Selected components sit at 2500. Connections of a selected component are lifted above it (2501+), as are their labels (2600+). A selected container sits at 1200: above connection lines (20) and labels (1100) that do not touch it, below connections that do (1300+). Hovered components and connections sit at 2800 (labels at 2801). */
 .react-flow__edge-path {
   stroke: var(--edge);
+  opacity: 0.85;
 }
 .react-flow__edge-path.edge-hovered {
   stroke: var(--text);
@@ -1865,6 +1902,12 @@ body.is-resizing-sidebar {
 }
 .kind-flow {
   background: #f59e0b;
+}
+.kind-artifact {
+  background: #0ea5e9;
+}
+.kind-source {
+  background: #64748b;
 }
 .ref {
   margin-bottom: 10px;

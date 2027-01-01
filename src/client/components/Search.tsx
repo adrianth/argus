@@ -6,19 +6,27 @@ import { displayName } from '../model'
 import { TypeIcon, UiIcon, typeClass } from '../icons'
 import { computePopoverPosition } from '../toolbarFit'
 
+export interface SearchSnippet {
+  field: 'description' | 'step' | 'content'
+  text: string
+}
+
 export interface SearchHit {
   id: string
-  kind: 'group' | 'component' | 'connection' | 'flow'
+  kind: 'group' | 'component' | 'connection' | 'flow' | 'artifact' | 'source'
   label: string
   aliases: string[]
   type?: string
+  snippet?: SearchSnippet
 }
 
 const KIND_ORDER: Record<SearchHit['kind'], number> = {
   component: 0,
   connection: 1,
   flow: 2,
-  group: 3,
+  artifact: 3,
+  group: 4,
+  source: 5,
 }
 
 const COMPONENT_TYPE_ORDER: Record<string, number> = {
@@ -45,10 +53,41 @@ const COMPONENT_TYPE_ORDER: Record<string, number> = {
 const componentTypeRank = (type?: string): number =>
   type !== undefined && type in COMPONENT_TYPE_ORDER ? COMPONENT_TYPE_ORDER[type] : Number.MAX_SAFE_INTEGER
 
-const KIND_LABEL: Record<string, string> = {
+export const KIND_LABEL: Record<string, string> = {
   component: 'comp',
   group: 'grp',
   connection: 'conn',
+  artifact: 'art',
+  source: 'src',
+}
+
+const SNIPPET_MAX_LEN = 120
+
+/** Builds a compact single-line snippet centered around the first matching search term. */
+export function makeSearchSnippet(text: string, terms: string[], maxLen = SNIPPET_MAX_LEN): string {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (clean.length <= maxLen) return clean
+  const lower = clean.toLowerCase()
+  let matchPos = -1
+  let matchLen = 0
+  for (const term of terms) {
+    const idx = lower.indexOf(term)
+    if (idx >= 0 && (matchPos < 0 || idx < matchPos)) {
+      matchPos = idx
+      matchLen = term.length
+    }
+  }
+  if (matchPos < 0) return `${clean.slice(0, maxLen - 1).trimEnd()}…`
+  const center = matchPos + Math.floor(matchLen / 2)
+  let start = Math.max(0, center - Math.floor(maxLen / 2))
+  let end = start + maxLen
+  if (end > clean.length) {
+    end = clean.length
+    start = Math.max(0, end - maxLen)
+  }
+  const prefix = start > 0 ? '…' : ''
+  const suffix = end < clean.length ? '…' : ''
+  return `${prefix}${clean.slice(start, end).trim()}${suffix}`
 }
 
 /**
@@ -69,39 +108,120 @@ export function parseSearchTerms(query: string): string[] {
 export function searchEntities(arch: Architecture, query: string): SearchHit[] {
   const terms = parseSearchTerms(query)
   if (terms.length === 0) return []
-  const all: Array<{ hit: SearchHit; name: string }> = [
+  type Candidate = {
+    hit: SearchHit
+    name: string
+    description?: string
+    content?: string
+    steps?: Array<{ name?: string; description?: string }>
+  }
+  const all: Candidate[] = [
     ...Object.values(arch.groups).map((e) => ({
       hit: { id: e.id, kind: 'group' as const, label: displayName(e), aliases: [], type: e.type },
       name: e.name ?? '',
+      description: e.description,
     })),
     ...Object.values(arch.components).map((e) => ({
       hit: { id: e.id, kind: 'component' as const, label: displayName(e), aliases: e.aliases, type: e.type },
       name: e.name ?? '',
+      description: e.description,
     })),
     ...Object.values(arch.connections).map((e) => ({
       hit: { id: e.id, kind: 'connection' as const, label: displayName(e), aliases: [] },
       name: e.name ?? '',
+      description: e.description,
     })),
     ...Object.values(arch.flows).map((f) => ({
       hit: { id: f.id, kind: 'flow' as const, label: f.name || f.id, aliases: [] },
       name: f.name ?? '',
+      description: f.description,
+      steps: f.steps,
+    })),
+    ...Object.values(arch.artifacts).map((a) => ({
+      hit: { id: a.id, kind: 'artifact' as const, label: displayName(a), aliases: [], type: a.type },
+      name: a.title ?? '',
+      description: a.description,
+      content: a.content,
+    })),
+    ...Object.values(arch.sources).map((s) => ({
+      hit: { id: s.id, kind: 'source' as const, label: displayName(s), aliases: [], type: s.type },
+      name: s.title ?? '',
+      description: s.description,
     })),
   ]
   return all
-    .flatMap(({ hit, name }) => {
+    .flatMap(({ hit, name, description, content, steps }) => {
       const nameLower = name.toLowerCase()
-      const fields = [nameLower, hit.id.toLowerCase(), ...hit.aliases.map((a) => a.toLowerCase())]
-      if (!terms.every((t) => fields.some((f) => f.includes(t)))) return []
-      // Rank name matches ahead of alias/ID-only matches:
-      // 0 = all terms in name, 1 = some terms in name, 2 = only in aliases or ID.
-      const rank = terms.every((t) => nameLower.includes(t))
+      const aliasLowers = hit.aliases.map((a) => a.toLowerCase())
+      const primaryFields = [nameLower, ...aliasLowers]
+      const tier0to2Fields = [...primaryFields, hit.id.toLowerCase()]
+      const descLower = (description ?? '').toLowerCase()
+      const stepEntries = (steps ?? []).map((s) => {
+        const text =
+          s.name && s.description ? `${s.name}: ${s.description}` : (s.name || s.description || '')
+        return {
+          text,
+          nameLower: (s.name ?? '').toLowerCase(),
+          descLower: (s.description ?? '').toLowerCase(),
+        }
+      })
+      const tier3Fields = [descLower, ...stepEntries.flatMap((s) => [s.nameLower, s.descLower])]
+      const contentLower = (content ?? '').toLowerCase()
+      const allFields = [...tier0to2Fields, ...tier3Fields, contentLower]
+      if (!terms.every((t) => allFields.some((f) => f.includes(t)))) return []
+      // Rank priority:
+      // 0 = all terms in name/title or aliases
+      // 1 = some terms in name/title or aliases, rest in ID
+      // 2 = only in ID
+      // 3 = requires description (or flow steps)
+      // 4 = requires artifact content
+      const allInTier0to2 = terms.every((t) => tier0to2Fields.some((f) => f.includes(t)))
+      const allInTier0to3 =
+        allInTier0to2 ||
+        terms.every(
+          (t) =>
+            tier0to2Fields.some((f) => f.includes(t)) || tier3Fields.some((f) => f.includes(t)),
+        )
+      const inPrimary = (t: string) => primaryFields.some((f) => f.includes(t))
+      const rank = terms.every(inPrimary)
         ? 0
-        : terms.some((t) => nameLower.includes(t))
+        : allInTier0to2 && terms.some(inPrimary)
           ? 1
-          : 2
-      const pos = nameLower.indexOf(terms[0])
-      const firstTermNamePos = pos >= 0 ? pos : Number.POSITIVE_INFINITY
-      return [{ hit, rank, firstTermNamePos }]
+          : allInTier0to2
+            ? 2
+            : allInTier0to3
+              ? 3
+              : 4
+
+      let snippet: SearchSnippet | undefined
+      if (rank === 3) {
+        const missing = terms.filter((t) => !tier0to2Fields.some((f) => f.includes(t)))
+        const needle = missing.length > 0 ? missing : terms
+        if (description && needle.some((t) => descLower.includes(t))) {
+          snippet = { field: 'description', text: makeSearchSnippet(description, needle) }
+        } else {
+          const matchedStep = stepEntries.find((s) =>
+            needle.some((t) => s.nameLower.includes(t) || s.descLower.includes(t)),
+          )
+          if (matchedStep && matchedStep.text) {
+            snippet = { field: 'step', text: makeSearchSnippet(matchedStep.text, needle) }
+          }
+        }
+      } else if (rank === 4 && content) {
+        const missing = terms.filter(
+          (t) =>
+            !tier0to2Fields.some((f) => f.includes(t)) &&
+            !tier3Fields.some((f) => f.includes(t)),
+        )
+        const needle = missing.length > 0 ? missing : terms
+        snippet = { field: 'content', text: makeSearchSnippet(content, needle) }
+      }
+
+      const positions = primaryFields
+        .map((f) => f.indexOf(terms[0]))
+        .filter((pos) => pos >= 0)
+      const firstTermNamePos = positions.length > 0 ? Math.min(...positions) : Number.POSITIVE_INFINITY
+      return [{ hit: snippet ? { ...hit, snippet } : hit, rank, firstTermNamePos }]
     })
     .sort(
       (a, b) =>
@@ -138,22 +258,8 @@ export function Search({
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [selectedIndex, setSelectedIndex] = useState(0)
-  const [shrunk, setShrunk] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
-
-  useEffect(() => {
-    const el = inputRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const update = () => {
-      const next = el.getBoundingClientRect().width < 229.5
-      setShrunk((prev) => (prev === next ? prev : next))
-    }
-    update()
-    const ro = new ResizeObserver(update)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -217,8 +323,8 @@ export function Search({
         <input
           ref={inputRef}
           type="search"
-          placeholder={shrunk ? 'Search' : 'Search by name, ID, or alias…'}
-          title="Search by name, alias or ID"
+          placeholder="Search"
+          title="Search"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value)
@@ -268,6 +374,12 @@ export function Search({
                   <span>{h.label}</span>
                   <span className="search-sep" aria-hidden="true">·</span>
                   <code>{h.id}</code>
+                  {h.snippet && (
+                    <span className="search-snippet">
+                      <span className="search-snippet-field">{h.snippet.field}</span>
+                      {h.snippet.text}
+                    </span>
+                  )}
                 </button>
               </li>
             ))}
