@@ -1100,11 +1100,7 @@ export function endpointSummary(node: { type?: string; data?: Record<string, unk
   if (!node?.data) return null
   if (node.type === 'container') {
     const data = node.data as ContainerData
-    const typeLabel =
-      data.collapsed && data.memberCount > 0
-        ? `group · ${data.memberCount} ${data.memberCount === 1 ? 'member' : 'members'}`
-        : 'group'
-    return { kind: 'container', name: data.label, typeLabel }
+    return { kind: 'container', name: data.label }
   }
   const data = node.data as ComponentData
   return { kind: 'component', name: data.label, componentType: data.type }
@@ -1163,9 +1159,8 @@ export interface EdgeLabelPlacement {
 }
 
 /**
- * Returns where to draw the edge label: at its default position, plus a copy on the path point nearest
- * the hover pointer (carrying the info box) when hovering the line away from the label. The original is
- * dropped when the copy would overlap it.
+ * Returns where to draw the edge label: at its default position, plus the hover info pop-up on the
+ * path point nearest the hover pointer when hovering the line away from the label.
  */
 export function edgeLabelPlacements(
   sr: Rect,
@@ -1185,9 +1180,7 @@ export function edgeLabelPlacements(
   const [cx, cy] = nearestEdgePathPoint(sr, tr, sx, sy, tx, ty, data.connectorStyle, hoverPoint, data.route)
   const copy: EdgeLabelPlacement = { x: cx, y: cy, hoverCopy: true, showInfo: true }
   if (!hasVisibleEdgeLabel(data)) return [copy]
-  const { width, height } = estimateEdgeLabelSize(data, data.showLifecycleBadges, data.showConfidenceBadges)
-  const overlapsOriginal = boxOverlapArea(lx, ly, width / 2, height / 2, cx, cy, width / 2, height / 2) > 0
-  return overlapsOriginal ? [copy] : [{ x: lx, y: ly, hoverCopy: false, showInfo: false }, copy]
+  return [{ x: lx, y: ly, hoverCopy: false, showInfo: false }, copy]
 }
 
 /** Computes which sections should appear in a connection's hover info pop-up. */
@@ -1195,13 +1188,14 @@ export function resolveEdgeHoverInfoVisibility(options: {
   inFlowView?: boolean
   hasEndpoints: boolean
   hasDescriptions: boolean
+  hasNameFallback?: boolean
 }): { showEndpoints: boolean; showDescriptions: boolean; showPopup: boolean } {
   const showEndpoints = !options.inFlowView && options.hasEndpoints
   const showDescriptions = options.hasDescriptions
   return {
     showEndpoints,
     showDescriptions,
-    showPopup: showEndpoints || showDescriptions,
+    showPopup: showEndpoints || showDescriptions || !!options.hasNameFallback,
   }
 }
 
@@ -1237,10 +1231,12 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
   const placements = edgeLabelPlacements(sr, tr, sx, sy, tx, ty, data)
   const srcInfo = data.hoverDetails && !data.inFlowView ? endpointSummary(s) : null
   const tgtInfo = data.hoverDetails && !data.inFlowView ? endpointSummary(t) : null
+  const hasNameFallback = !!(data.label || (data.stepItems && data.stepItems.length > 0))
   const hoverInfoVisibility = resolveEdgeHoverInfoVisibility({
     inFlowView: data.inFlowView,
     hasEndpoints: !!(srcInfo || tgtInfo),
     hasDescriptions: !!(data.hoverDescriptions && data.hoverDescriptions.length > 0),
+    hasNameFallback,
   })
   const linkClass = data.linkDirection ? `edge-${data.linkDirection}` : undefined
   const dotClass = selected ? 'edge-selected' : linkClass
@@ -1286,7 +1282,7 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
               }}
               onMouseLeave={() => onEdgeLabelHover(id, false)}
             >
-              {showLabel &&
+              {showLabel && !hoverCopy &&
                 (items ?? [{ n: data.step, name: data.label, lifecycle: data.lifecycle, confidence: data.confidence }]).map((i) => {
                   const labelSelected = isEdgeLabelSelected(selected, data.activeStep, i.n)
                   return (
@@ -1315,7 +1311,10 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
                     </div>
                   )
                 })}
-              {showInfo && hoverInfoVisibility.showPopup && (
+              {showInfo &&
+                (hoverInfoVisibility.showEndpoints ||
+                  hoverInfoVisibility.showDescriptions ||
+                  (hoverCopy && hasNameFallback)) && (
                 <div className="edge-hover-info">
                   {hoverInfoVisibility.showEndpoints &&
                     [srcInfo, tgtInfo].map(
@@ -1337,10 +1336,17 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
                           </div>
                         ),
                     )}
-                  {hoverInfoVisibility.showDescriptions && data.hoverDescriptions && (
+                  {hoverInfoVisibility.showDescriptions && data.hoverDescriptions ? (
                     <div className="edge-hover-description">
                       {data.hoverDescriptions.length === 1 ? (
-                        data.hoverDescriptions[0].description
+                        <div className="edge-hover-description-item">
+                          {(data.hoverDescriptions[0].name || data.label) && (
+                            <div className="edge-hover-description-title">
+                              {data.hoverDescriptions[0].name || data.label}
+                            </div>
+                          )}
+                          <div className="edge-hover-description-text">{data.hoverDescriptions[0].description}</div>
+                        </div>
                       ) : (
                         <div className="edge-hover-description-list">
                           {data.hoverDescriptions.map((item, idx) => (
@@ -1354,6 +1360,25 @@ export function FloatingEdge({ id, source, target, data, selected, markerEnd }: 
                         </div>
                       )}
                     </div>
+                  ) : (
+                    hoverCopy &&
+                    hasNameFallback && (
+                      <div className="edge-hover-description">
+                        {data.stepItems && data.stepItems.length > 1 ? (
+                          <div className="edge-hover-description-list">
+                            {data.stepItems.map((item) => (
+                              <div key={item.n} className="edge-hover-description-item">
+                                <div className="edge-hover-description-title">
+                                  {item.name ? `${item.n}. ${item.name}` : `${item.n}.`}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="edge-hover-description-title">{data.label}</div>
+                        )}
+                      </div>
+                    )
                   )}
                 </div>
               )}

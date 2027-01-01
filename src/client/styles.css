@@ -15,7 +15,7 @@
   --accent-fg: #ffffff;
   --danger: #d9534f;
   --edge: #7b8494;
-  --edge-outgoing: var(--accent);
+  --edge-outgoing: #1d4ed8;
   --edge-incoming: #0d9488;
   --edge-label-bg: color-mix(in srgb, var(--panel) 75%, transparent);
   --edge-label-border: var(--border);
@@ -46,7 +46,7 @@
   --accent-fg: #0e1117;
   --danger: #f87171;
   --edge: #8a96aa;
-  --edge-outgoing: var(--accent);
+  --edge-outgoing: #60a5fa;
   --edge-incoming: #2dd4bf;
   --edge-label-bg: color-mix(in srgb, #1a212e 92%, transparent);
   --edge-label-border: #3a465b;
@@ -79,7 +79,7 @@
     --accent-fg: #0e1117;
     --danger: #f87171;
     --edge: #8a96aa;
-    --edge-outgoing: var(--accent);
+    --edge-outgoing: #60a5fa;
     --edge-incoming: #2dd4bf;
     --edge-label-bg: color-mix(in srgb, #1a212e 92%, transparent);
     --edge-label-border: #3a465b;
@@ -1316,6 +1316,9 @@ background-size: 14px 14px;
   .edge-flow-dot {
     display: none;
   }
+  .edge-label {
+    transition: none;
+  }
 }
 .edge-labels {
   position: absolute;
@@ -1353,6 +1356,11 @@ background-size: 14px 14px;
 }
 .edge-labels.hovered .edge-label {
   background: var(--node-bg);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16);
+  transform: scale(1.06);
+}
+.edge-labels.hovered .edge-label:not(.selected):not(.edge-outgoing):not(.edge-incoming) {
+  border-color: var(--text);
 }
 .edge-labels.hover-relocated .edge-label {
   pointer-events: none;
@@ -1380,6 +1388,7 @@ background-size: 14px 14px;
   line-height: 1.25;
   white-space: normal;
   overflow-wrap: anywhere;
+  transition: transform 0.12s ease;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;

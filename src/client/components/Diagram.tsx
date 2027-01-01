@@ -3511,7 +3511,10 @@ export function Diagram({
       const labelT = edgeLabelOffsets.get(e.id)
       const route = connectionRoutes.get(e.id)
       const reverseRoute = reverseRoutes.get(e.id)
-      const hasDetails = !optionNavActive && (!flow || (e.data?.hoverDescriptions?.length ?? 0) > 0)
+      const hasDescriptions = (e.data?.hoverDescriptions?.length ?? 0) > 0
+      const hasNameFallback = !!(e.data?.label || (e.data?.stepItems && e.data.stepItems.length > 0))
+      const hasDetails =
+        !optionNavActive && (!flow || hasDescriptions || (hoveredEdge?.origin === 'line' && hasNameFallback))
       const { hovered, hoverDetails } = resolveEdgeHoverState({
         edgeId: e.id,
         dimmed,
@@ -3528,7 +3531,7 @@ export function Diagram({
         isPointInEdgeLabelBox(
           rectOf(sNode),
           rectOf(tNode),
-          { ...e.data, connectorStyle, showLifecycleBadges, showConfidenceBadges, labelT },
+          { ...e.data, connectorStyle, showLifecycleBadges, showConfidenceBadges, labelT, route, reverseRoute },
           hoveredEdge.point,
         )
       )

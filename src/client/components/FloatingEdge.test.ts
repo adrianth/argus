@@ -351,7 +351,7 @@ describe('hover label positioning and endpoint summary', () => {
     ])
   })
 
-  it('drops the original label when the hover copy would overlap it', () => {
+  it('keeps the original label at its default position even when hovering near it', () => {
     const sr: Rect = { cx: 0, cy: 0, hw: 50, hh: 25 }
     const tr: Rect = { cx: 300, cy: 0, hw: 50, hh: 25 }
     const [sx, sy, tx, ty] = edgeEndpoints(sr, tr, false)
@@ -364,6 +364,7 @@ describe('hover label positioning and endpoint summary', () => {
       hoverPoint: { x, y: 12 },
     })
     expect(edgeLabelPlacements(sr, tr, sx, sy, tx, ty, at(mid + width - 1))).toEqual([
+      { x: mid, y: (sy + ty) / 2, hoverCopy: false, showInfo: false },
       { x: mid + width - 1, y: 0, hoverCopy: true, showInfo: true },
     ])
     expect(edgeLabelPlacements(sr, tr, sx, sy, tx, ty, at(mid + width + 1))).toHaveLength(2)
@@ -438,14 +439,12 @@ describe('hover label positioning and endpoint summary', () => {
     ).toEqual({
       kind: 'container',
       name: 'Payments',
-      typeLabel: 'group · 3 members',
     })
     expect(
       endpointSummary({ type: 'container', data: { label: 'Core', collapsed: false, memberCount: 2 } }),
     ).toEqual({
       kind: 'container',
       name: 'Core',
-      typeLabel: 'group',
     })
   })
 })
@@ -1054,7 +1053,7 @@ describe('resolveEdgeHoverInfoVisibility', () => {
     ).toEqual({ showEndpoints: true, showDescriptions: false, showPopup: true })
   })
 
-  it('shows only step descriptions in flow view and hides the pop-up when there is no description', () => {
+  it('shows only step descriptions in flow view and falls back to name when available', () => {
     expect(
       resolveEdgeHoverInfoVisibility({ inFlowView: true, hasEndpoints: true, hasDescriptions: true }),
     ).toEqual({ showEndpoints: false, showDescriptions: true, showPopup: true })
@@ -1062,6 +1061,15 @@ describe('resolveEdgeHoverInfoVisibility', () => {
     expect(
       resolveEdgeHoverInfoVisibility({ inFlowView: true, hasEndpoints: true, hasDescriptions: false }),
     ).toEqual({ showEndpoints: false, showDescriptions: false, showPopup: false })
+
+    expect(
+      resolveEdgeHoverInfoVisibility({
+        inFlowView: true,
+        hasEndpoints: true,
+        hasDescriptions: false,
+        hasNameFallback: true,
+      }),
+    ).toEqual({ showEndpoints: false, showDescriptions: false, showPopup: true })
   })
 })
 
