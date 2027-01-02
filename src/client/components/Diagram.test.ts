@@ -20,13 +20,16 @@ import {
   countSelectedComponents,
   createDragContainerFitController,
   createFullscreenRecenterController,
+  createHoverDetailsTimer,
   createLayoutCache,
   createLongPressController,
+  createViewportMotionGuard,
   diagramShortcutAction,
   DiagramDocInfo,
   DiagramOverlaysMenuPanel,
   DiagramTopRightControls,
   DRAG_FIT_DEBOUNCE_MS,
+  HOVER_DETAILS_DELAY_MS,
   edgeArrowSize,
   edgeHoverDescriptions,
   edgeLinkDirection,
@@ -2285,11 +2288,88 @@ describe('edgeHoverDescriptions', () => {
 })
 
 describe('touch hover suppression and long press controller', () => {
-  it('suppresses synthesized mouse hover only when the last pointer type is touch', () => {
+  it('suppresses synthesized mouse hover when the last pointer type is touch or the viewport is moving', () => {
     expect(shouldSuppressMouseHover('touch')).toBe(true)
     expect(shouldSuppressMouseHover('mouse')).toBe(false)
     expect(shouldSuppressMouseHover('pen')).toBe(false)
     expect(shouldSuppressMouseHover(null)).toBe(false)
+    expect(shouldSuppressMouseHover('mouse', true)).toBe(true)
+    expect(shouldSuppressMouseHover(null, true)).toBe(true)
+    expect(shouldSuppressMouseHover('mouse', false)).toBe(false)
+  })
+
+  it('keeps viewport motion active across repeated inertia ticks and clears hover once on start', () => {
+    vi.useFakeTimers()
+    try {
+      const onMotionStart = vi.fn()
+      const guard = createViewportMotionGuard({ settleMs: 150, onMotionStart })
+
+      expect(guard.isMoving()).toBe(false)
+
+      guard.markMoving()
+      expect(guard.isMoving()).toBe(true)
+      expect(onMotionStart).toHaveBeenCalledTimes(1)
+
+      // Subsequent inertia ticks extend the settle window without re-firing onMotionStart.
+      vi.advanceTimersByTime(100)
+      guard.markMoving()
+      expect(guard.isMoving()).toBe(true)
+      expect(onMotionStart).toHaveBeenCalledTimes(1)
+
+      vi.advanceTimersByTime(149)
+      expect(guard.isMoving()).toBe(true)
+
+      vi.advanceTimersByTime(1)
+      expect(guard.isMoving()).toBe(false)
+
+      // Starting a new zoom/pan gesture fires onMotionStart again and dispose cancels pending timers.
+      guard.markMoving()
+      expect(onMotionStart).toHaveBeenCalledTimes(2)
+      guard.dispose()
+      expect(guard.isMoving()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('triggers hover details only after the mouse stops moving for 1.5 seconds', () => {
+    vi.useFakeTimers()
+    try {
+      expect(HOVER_DETAILS_DELAY_MS).toBe(1500)
+      const onReady = vi.fn()
+      const timer = createHoverDetailsTimer()
+
+      timer.schedule(onReady)
+      expect(timer.isPending()).toBe(true)
+
+      // Repeated mouse movement keeps pushing out the 1.5s dwell deadline.
+      vi.advanceTimersByTime(1000)
+      timer.reset()
+      vi.advanceTimersByTime(1000)
+      expect(onReady).not.toHaveBeenCalled()
+
+      timer.reset()
+      vi.advanceTimersByTime(1499)
+      expect(onReady).not.toHaveBeenCalled()
+
+      // Once the mouse stays still for the full 1.5s, the pop-up fires once.
+      vi.advanceTimersByTime(1)
+      expect(onReady).toHaveBeenCalledTimes(1)
+      expect(timer.isPending()).toBe(false)
+
+      // Resetting after completion or cancellation is a no-op.
+      timer.reset()
+      vi.advanceTimersByTime(2000)
+      expect(onReady).toHaveBeenCalledTimes(1)
+
+      timer.schedule(onReady)
+      timer.cancel()
+      timer.reset()
+      vi.advanceTimersByTime(2000)
+      expect(onReady).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('checks pointer movement against the long-press threshold', () => {

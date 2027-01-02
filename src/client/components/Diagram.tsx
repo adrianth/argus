@@ -1051,7 +1051,7 @@ const OVER_CONTAINER_EDGE_Z = 2460
 // Hovered components, collapsed groups, and connections sit above all non-hovered elements.
 const HOVERED_NODE_Z = 2800
 const HOVERED_EDGE_Z = 2800
-const HOVER_DETAILS_DELAY_MS = 1000
+export const HOVER_DETAILS_DELAY_MS = 1500
 export const LONG_PRESS_DELAY_MS = 500
 export const LONG_PRESS_MOVE_THRESHOLD_PX = 8
 export const TOUCH_DRAG_THRESHOLD_PX = 8
@@ -1077,8 +1077,106 @@ export function isCoarseNoHoverDevice(): boolean {
   )
 }
 
-export function shouldSuppressMouseHover(lastPointerType: string | null): boolean {
-  return lastPointerType === 'touch'
+const VIEWPORT_MOTION_SETTLE_MS = 150
+
+export function shouldSuppressMouseHover(lastPointerType: string | null, viewportMoving = false): boolean {
+  return lastPointerType === 'touch' || viewportMoving
+}
+
+/**
+ * Suppresses pointer hover transitions while the viewport is actively zooming or panning
+ * (including wheel/pinch inertia) so elements sweeping under a stationary cursor do not
+ * trigger repeated React re-renders mid-animation.
+ */
+export function createViewportMotionGuard({
+  settleMs = VIEWPORT_MOTION_SETTLE_MS,
+  onMotionStart,
+}: {
+  settleMs?: number
+  onMotionStart?: () => void
+} = {}) {
+  let moving = false
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+
+  const markMoving = () => {
+    const wasMoving = moving
+    moving = true
+    clearTimer()
+    timer = setTimeout(() => {
+      timer = null
+      moving = false
+    }, settleMs)
+    if (!wasMoving) onMotionStart?.()
+  }
+
+  const cancel = () => {
+    clearTimer()
+    moving = false
+  }
+
+  return {
+    markMoving,
+    isMoving: () => moving,
+    cancel,
+    dispose: cancel,
+  }
+}
+
+/**
+ * Schedules a hover details pop-up after the pointer stays still for `delayMs`.
+ * Calling `reset()` on mouse movement restarts the countdown without triggering React state updates.
+ */
+export function createHoverDetailsTimer({
+  delayMs = HOVER_DETAILS_DELAY_MS,
+}: {
+  delayMs?: number
+} = {}) {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let pendingCallback: (() => void) | null = null
+
+  const cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+    pendingCallback = null
+  }
+
+  const startTimer = () => {
+    timer = setTimeout(() => {
+      const cb = pendingCallback
+      timer = null
+      pendingCallback = null
+      cb?.()
+    }, delayMs)
+  }
+
+  const schedule = (onReady: () => void) => {
+    cancel()
+    pendingCallback = onReady
+    startTimer()
+  }
+
+  const reset = () => {
+    if (!pendingCallback) return
+    if (timer !== null) clearTimeout(timer)
+    startTimer()
+  }
+
+  return {
+    schedule,
+    reset,
+    cancel,
+    isPending: () => pendingCallback !== null,
+    dispose: cancel,
+  }
 }
 
 export function hasExceededLongPressThreshold(
@@ -3055,6 +3153,16 @@ export function Diagram({
   const screenToFlowPositionRef = useRef(screenToFlowPosition)
   screenToFlowPositionRef.current = screenToFlowPosition
   const clickSuppressCleanupRef = useRef<(() => void) | null>(null)
+  const viewportMotionGuardRef = useRef<ReturnType<typeof createViewportMotionGuard> | null>(null)
+  if (!viewportMotionGuardRef.current) {
+    viewportMotionGuardRef.current = createViewportMotionGuard({
+      onMotionStart: () => {
+        setHoveredNode((curr) => (curr ? null : curr))
+        setHoveredEdge((curr) => (curr ? null : curr))
+      },
+    })
+  }
+  useEffect(() => () => viewportMotionGuardRef.current?.dispose(), [])
   const longPressRef = useRef<ReturnType<typeof createLongPressController> | null>(null)
   if (!longPressRef.current) {
     longPressRef.current = createLongPressController({
@@ -3240,31 +3348,45 @@ export function Diagram({
     }
   }, [])
   const [hoveredEdge, setHoveredEdge] = useState<HoveredEdgeState | null>(null)
+  const nodeHoverTimerRef = useRef<ReturnType<typeof createHoverDetailsTimer> | null>(null)
+  if (!nodeHoverTimerRef.current) nodeHoverTimerRef.current = createHoverDetailsTimer()
+  const edgeHoverTimerRef = useRef<ReturnType<typeof createHoverDetailsTimer> | null>(null)
+  if (!edgeHoverTimerRef.current) edgeHoverTimerRef.current = createHoverDetailsTimer()
   const hoveredNodeId = hoveredNode?.id ?? null
   const hoveredNodeShowDetails = hoveredNode?.showDetails ?? false
   const hoveredNodeSuppressDetails = !!hoveredNode?.suppressDetails
   useEffect(() => {
-    if (!hoveredNodeId || hoveredNodeShowDetails || hoveredNodeSuppressDetails) return
-    const timer = window.setTimeout(() => {
+    const timer = nodeHoverTimerRef.current
+    if (!timer) return
+    if (!hoveredNodeId || hoveredNodeShowDetails || hoveredNodeSuppressDetails) {
+      timer.cancel()
+      return
+    }
+    timer.schedule(() => {
       setHoveredNode((curr) =>
         curr?.id === hoveredNodeId && !curr.suppressDetails ? { ...curr, showDetails: true } : curr,
       )
-    }, HOVER_DETAILS_DELAY_MS)
-    return () => window.clearTimeout(timer)
+    })
+    return () => timer.cancel()
   }, [hoveredNodeId, hoveredNodeShowDetails, hoveredNodeSuppressDetails])
   const hoveredEdgeId = hoveredEdge?.id ?? null
   const hoveredEdgeOrigin = hoveredEdge?.origin ?? null
   const hoveredEdgeShowDetails = hoveredEdge?.showDetails ?? false
   useEffect(() => {
-    if (!hoveredEdgeId || !hoveredEdgeOrigin || hoveredEdgeShowDetails) return
-    const timer = window.setTimeout(() => {
+    const timer = edgeHoverTimerRef.current
+    if (!timer) return
+    if (!hoveredEdgeId || !hoveredEdgeOrigin || hoveredEdgeShowDetails) {
+      timer.cancel()
+      return
+    }
+    timer.schedule(() => {
       setHoveredEdge((curr) =>
         curr && curr.id === hoveredEdgeId && curr.origin === hoveredEdgeOrigin
           ? { ...curr, showDetails: true, hideCursor: true }
           : curr,
       )
-    }, HOVER_DETAILS_DELAY_MS)
-    return () => window.clearTimeout(timer)
+    })
+    return () => timer.cancel()
   }, [hoveredEdgeId, hoveredEdgeOrigin, hoveredEdgeShowDetails])
   const needsShiftForNode = !!hoveredNode && !hoveredNode.showDetails && !hoveredNode.suppressDetails
   const needsShiftForEdge = !!hoveredEdge && !(hoveredEdge.showDetails && hoveredEdge.hideCursor)
@@ -3294,7 +3416,7 @@ export function Diagram({
       clientPoint?: { x: number; y: number },
       immediate = false,
     ) => {
-      if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
+      if (shouldSuppressMouseHover(lastPointerTypeRef.current, viewportMotionGuardRef.current?.isMoving())) return
       if (!hovered) {
         setHoveredEdge((curr) => (!curr || curr.id !== id || curr.origin !== origin ? curr : null))
         return
@@ -3902,7 +4024,13 @@ export function Diagram({
       onMouseMove={(ev) => {
         if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
         const clientPos = { x: ev.clientX, y: ev.clientY }
+        const prevPos = pointerClientRef.current
+        const pointerMoved = !prevPos || prevPos.x !== clientPos.x || prevPos.y !== clientPos.y
         pointerClientRef.current = clientPos
+        if (pointerMoved) {
+          nodeHoverTimerRef.current?.reset()
+          edgeHoverTimerRef.current?.reset()
+        }
         if (optionNavActive) setOptionCursorPos(clientPos)
         if (ev.shiftKey && hoveredNode && !hoveredNode.showDetails && !hoveredNode.suppressDetails) {
           setHoveredNode((curr) =>
@@ -3960,29 +4088,29 @@ export function Diagram({
         }}
         onNodeDoubleClick={(_, n) => n.type === 'container' && fitContainer(n.id)}
         onNodeMouseEnter={(ev, n) => {
-          if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
+          if (shouldSuppressMouseHover(lastPointerTypeRef.current, viewportMotionGuardRef.current?.isMoving())) return
           if (n.type === 'container' && !(n.data as ContainerData).collapsed) return
           setHoveredNode((curr) => enterNodeHover(curr, n.id, ev.shiftKey, isNodeBadgeTarget(ev.target)))
         }}
         onNodeMouseMove={(ev, n) => {
-          if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
+          if (shouldSuppressMouseHover(lastPointerTypeRef.current, viewportMotionGuardRef.current?.isMoving())) return
           if (n.type === 'container' && !(n.data as ContainerData).collapsed) return
           const overBadge = isNodeBadgeTarget(ev.target)
           setHoveredNode((curr) => advanceNodeHoverOnMove(curr, n.id, ev.shiftKey, overBadge))
         }}
         onNodeMouseLeave={(_, n) => {
-          if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
+          if (shouldSuppressMouseHover(lastPointerTypeRef.current, viewportMotionGuardRef.current?.isMoving())) return
           setHoveredNode((curr) => (curr?.id === n.id ? null : curr))
         }}
         onEdgeMouseEnter={(ev, e) => {
-          if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
+          if (shouldSuppressMouseHover(lastPointerTypeRef.current, viewportMotionGuardRef.current?.isMoving())) return
           if ((ev.target as Element | null)?.closest?.('.edge-labels')) return
           if (!(e.data as FloatingEdgeData | undefined)?.dimmed) {
             handleEdgeHover(e.id, true, 'line', { x: ev.clientX, y: ev.clientY }, ev.shiftKey)
           }
         }}
         onEdgeMouseLeave={(ev, e) => {
-          if (shouldSuppressMouseHover(lastPointerTypeRef.current)) return
+          if (shouldSuppressMouseHover(lastPointerTypeRef.current, viewportMotionGuardRef.current?.isMoving())) return
           if ((ev.target as Element | null)?.closest?.('.edge-labels')) return
           handleEdgeHover(e.id, false, 'line')
         }}
@@ -4035,6 +4163,7 @@ export function Diagram({
           }
         }}
         onMoveStart={(event) => {
+          viewportMotionGuardRef.current?.markMoving()
           if (event || !fullscreenRecenterRef.current?.isApplying()) {
             fullscreenRecenterRef.current?.cancel()
             savedToolbarViewRef.current = null
@@ -4042,6 +4171,7 @@ export function Diagram({
           }
         }}
         onMove={(event, viewport) => {
+          viewportMotionGuardRef.current?.markMoving()
           if (event || !fullscreenRecenterRef.current?.isApplying()) {
             fullscreenRecenterRef.current?.cancel()
             savedToolbarViewRef.current = null
