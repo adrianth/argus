@@ -29,6 +29,9 @@ jobs:
     - run: npm ci
     - run: npm run build --if-present
     - run: npm test
+    - name: Copy Google site verification file
+      if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+      run: cp resources/google/google4efe8eedfc13c5c9.html dist-client/
     - name: Upload Pages artifact
       if: github.ref == 'refs/heads/main' && github.event_name == 'push'
       uses: actions/upload-pages-artifact@v5
