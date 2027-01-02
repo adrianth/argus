@@ -135,13 +135,16 @@ function parseLoadYamlDefaults(raw: unknown): LoadYamlDefaults | undefined {
 }
 
 /**
- * Merges `argus:load-yaml` `defaults` overrides over `document.defaults` from the architecture.
+ * Merges `argus:load-yaml` `defaults` overrides and an optional `?flow=` URL query parameter
+ * over `document.defaults` from the architecture.
  * Each field (`layout`, `perspective`, `flow`) is resolved independently; unknown or missing
- * overrides fall back to `document.defaults` and then Argus's own default behavior.
+ * overrides fall back to the next source and then Argus's own default behavior.
+ * Flow precedence: `overrides.flow` > `urlFlow` > `document.defaults.flow`.
  */
 export function resolveLoadDefaults(
   arch: Architecture | null,
   overrides?: LoadYamlDefaults,
+  urlFlow?: string | null,
 ): ResolvedLoadDefaults {
   const docDefaults = arch?.document?.defaults
   const diagnostics: Diagnostic[] = []
@@ -154,6 +157,16 @@ export function resolveLoadDefaults(
       diagnostics.push({
         severity: 'warning',
         message: `argus:load-yaml defaults.flow "${overrides.flow}" does not exist.`,
+      })
+    }
+  }
+  if (!flowId && urlFlow) {
+    if (arch?.flows[urlFlow]) {
+      flowId = urlFlow
+    } else if (arch) {
+      diagnostics.push({
+        severity: 'warning',
+        message: `URL query parameter "flow" "${urlFlow}" does not exist.`,
       })
     }
   }

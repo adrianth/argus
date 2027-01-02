@@ -986,18 +986,14 @@ background-size: 14px 14px;
   align-items: center;
   gap: 6px;
 }
-.diagram-close-flow {
-  height: 31px;
-  font-size: 13px;
-}
 .diagram-flow-steps {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 .diagram-flow-step-btn,
+.diagram-close-flow,
 .diagram-reopen-sidebar {
-  width: 31px;
   height: 31px;
   padding: 5px;
   border: 1px solid var(--border);
@@ -1008,7 +1004,16 @@ background-size: 14px 14px;
   align-items: center;
   justify-content: center;
 }
+.diagram-flow-step-btn,
+.diagram-reopen-sidebar {
+  width: 31px;
+}
+.diagram-close-flow {
+  padding: 5px 10px;
+  font-size: 13px;
+}
 .diagram-flow-step-btn:hover:not(:disabled),
+.diagram-close-flow:hover:not(:disabled),
 .diagram-reopen-sidebar:hover:not(:disabled) {
   background: var(--control-hover);
   border-color: var(--border);

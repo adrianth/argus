@@ -240,6 +240,28 @@ components:
     expect(resolved.diagnostics[1].message).toContain('missing-perspective')
   })
 
+  it('applies urlFlow with precedence overrides.flow > urlFlow > document.defaults.flow', () => {
+    expect(resolveLoadDefaults(sampleArch, undefined, 'checkout')).toEqual({
+      layout: 'stress+layered-down',
+      perspectiveId: 'logical',
+      flowId: 'checkout',
+      diagnostics: [],
+    })
+
+    expect(resolveLoadDefaults(sampleArch, { flow: 'signup' }, 'checkout')).toEqual({
+      layout: 'stress+layered-down',
+      perspectiveId: 'logical',
+      flowId: 'signup',
+      diagnostics: [],
+    })
+
+    const unknownUrlFlow = resolveLoadDefaults(sampleArch, undefined, 'missing-url-flow')
+    expect(unknownUrlFlow.flowId).toBe('signup')
+    expect(unknownUrlFlow.diagnostics).toHaveLength(1)
+    expect(unknownUrlFlow.diagnostics[0].severity).toBe('warning')
+    expect(unknownUrlFlow.diagnostics[0].message).toContain('missing-url-flow')
+  })
+
   it('clamps document.defaults.perspective and overrides to flow.perspectives[0]', () => {
     const restricted = parseArchitecture(`
 schemaVersion: "2.0"

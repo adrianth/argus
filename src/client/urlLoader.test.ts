@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fetchYamlFromUrl, fileNameFromUrl, getYamlUrlParam, parseYamlUrl } from './urlLoader'
+import { buildFlowUrlSearch, fetchYamlFromUrl, fileNameFromUrl, getFlowUrlParam, getYamlUrlParam, parseYamlUrl } from './urlLoader'
 
 describe('getYamlUrlParam', () => {
   it('returns null when url param is absent or blank', () => {
@@ -12,6 +12,28 @@ describe('getYamlUrlParam', () => {
   it('extracts and trims the url query parameter', () => {
     expect(getYamlUrlParam('?url=https%3A%2F%2Fexample.com%2Farch.yaml')).toBe('https://example.com/arch.yaml')
     expect(getYamlUrlParam('?other=1&url=%20https://example.com/a.yml%20')).toBe('https://example.com/a.yml')
+  })
+})
+
+describe('flow URL query parameter helpers', () => {
+  it('returns null when flow param is absent or blank', () => {
+    expect(getFlowUrlParam('')).toBeNull()
+    expect(getFlowUrlParam('?foo=bar')).toBeNull()
+    expect(getFlowUrlParam('?flow=')).toBeNull()
+    expect(getFlowUrlParam('?flow=%20%20')).toBeNull()
+  })
+
+  it('extracts and trims the flow query parameter', () => {
+    expect(getFlowUrlParam('?flow=checkout')).toBe('checkout')
+    expect(getFlowUrlParam('?file=a.yaml&flow=%20order-flow%20')).toBe('order-flow')
+  })
+
+  it('sets, updates, and removes ?flow= while preserving other query parameters', () => {
+    expect(buildFlowUrlSearch('', 'checkout')).toBe('?flow=checkout')
+    expect(buildFlowUrlSearch('?file=a.yaml', 'order flow')).toBe('?file=a.yaml&flow=order+flow')
+    expect(buildFlowUrlSearch('?file=a.yaml&flow=old', 'new')).toBe('?file=a.yaml&flow=new')
+    expect(buildFlowUrlSearch('?file=a.yaml&flow=checkout', null)).toBe('?file=a.yaml')
+    expect(buildFlowUrlSearch('?flow=checkout', '   ')).toBe('')
   })
 })
 

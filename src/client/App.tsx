@@ -47,7 +47,7 @@ import {
   type CommandHistory,
   type HistoryCommand,
 } from './history'
-import { fetchYamlFromUrl, getYamlUrlParam } from './urlLoader'
+import { buildFlowUrlSearch, fetchYamlFromUrl, getFlowUrlParam, getYamlUrlParam } from './urlLoader'
 import {
   buildFileUrlSearch,
   fetchCapabilities,
@@ -119,9 +119,13 @@ interface InitialDefaults {
   diagnostics: Diagnostic[]
 }
 
-function computeInitialDefaults(arch: Architecture | null, overrides?: LoadYamlDefaults): InitialDefaults {
+function computeInitialDefaults(
+  arch: Architecture | null,
+  overrides?: LoadYamlDefaults,
+  urlFlow?: string | null,
+): InitialDefaults {
   const defaults = arch?.document?.defaults
-  const resolved = resolveLoadDefaults(arch, overrides)
+  const resolved = resolveLoadDefaults(arch, overrides, urlFlow)
   const flow = resolved.flowId && arch ? arch.flows[resolved.flowId] : undefined
   const basePerspective = arch ? defaultPerspectiveId(arch) ?? '' : ''
   const effectivePerspective = resolved.perspectiveId ?? basePerspective
@@ -140,16 +144,35 @@ function computeInitialDefaults(arch: Architecture | null, overrides?: LoadYamlD
 
 const EMPTY_SET: ReadonlySet<string> = new Set()
 
-const embeddedResult: ParseResult | null = embedded ? parseArchitecture(embedded.yaml) : null
-const embeddedArch: Architecture | null = embeddedResult?.architecture ?? null
+const embeddedUrlFlow = typeof window !== 'undefined' ? getFlowUrlParam(window.location.search) : null
+const embeddedParsed: ParseResult | null = embedded ? parseArchitecture(embedded.yaml) : null
+const embeddedArch: Architecture | null = embeddedParsed?.architecture ?? null
 const embeddedDefaults = computeInitialDefaults(embeddedArch)
-const embeddedFlowId =
-  embedded?.view.flow !== undefined ? embedded.view.flow : embeddedDefaults.flowId
+const embeddedHasValidUrlFlow = Boolean(embeddedUrlFlow && embeddedArch?.flows[embeddedUrlFlow])
+const embeddedHasInvalidUrlFlow = Boolean(embeddedUrlFlow && embeddedArch && !embeddedArch.flows[embeddedUrlFlow])
+const embeddedResult: ParseResult | null =
+  embeddedParsed && embeddedHasInvalidUrlFlow
+    ? {
+        ...embeddedParsed,
+        diagnostics: [
+          ...embeddedParsed.diagnostics,
+          {
+            severity: 'warning',
+            message: `URL query parameter "flow" "${embeddedUrlFlow}" does not exist.`,
+          },
+        ],
+      }
+    : embeddedParsed
+const embeddedFlowId = embeddedHasValidUrlFlow
+  ? embeddedUrlFlow!
+  : embedded?.view.flow !== undefined
+    ? embedded.view.flow
+    : embeddedDefaults.flowId
 const embeddedFlow = embeddedFlowId && embeddedArch ? embeddedArch.flows[embeddedFlowId] : undefined
 const embeddedRawPerspectiveId =
   embedded?.view.perspective !== undefined ? embedded.view.perspective : embeddedDefaults.perspectiveId
 const embeddedPerspectiveId =
-  embedded?.view.perspective !== undefined
+  embedded?.view.perspective !== undefined || embeddedHasValidUrlFlow
     ? clampPerspectiveForFlow(embeddedRawPerspectiveId, embeddedFlow, { allowUngrouped: true })
     : embeddedDefaults.perspectiveId
 const embeddedCollapsed = new Set(embedded?.view.collapsed ?? [])
@@ -318,9 +341,30 @@ export default function App() {
     )
   }
 
-  const applyLoaded = useCallback((fileName: string | undefined, yaml: string, defaultOverrides?: LoadYamlDefaults) => {
+  const syncFlowQueryParam = useCallback((nextFlowId: string | null, mode: 'replace' | 'push' = 'replace') => {
+    if (typeof window === 'undefined') return
+    const nextSearch = buildFlowUrlSearch(window.location.search, nextFlowId)
+    if (nextSearch !== window.location.search) {
+      const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`
+      if (mode === 'push') {
+        window.history.pushState(null, '', nextUrl)
+      } else {
+        window.history.replaceState(null, '', nextUrl)
+      }
+    }
+  }, [])
+
+  const applyLoaded = useCallback((
+    fileName: string | undefined,
+    yaml: string,
+    defaultOverrides?: LoadYamlDefaults,
+    urlFlow?: string | null,
+  ) => {
     const parsed = parseArchitecture(yaml)
-    const init = computeInitialDefaults(parsed.architecture, defaultOverrides)
+    const init = computeInitialDefaults(parsed.architecture, defaultOverrides, urlFlow)
+    if (urlFlow && parsed.architecture && !parsed.architecture.flows[urlFlow]) {
+      syncFlowQueryParam(null)
+    }
     const result: ParseResult =
       init.diagnostics.length > 0 ? { ...parsed, diagnostics: [...parsed.diagnostics, ...init.diagnostics] } : parsed
     const documentId = parsed.architecture?.document?.id
@@ -358,7 +402,7 @@ export default function App() {
         ? (f) => ({ ids: init.focusIds, nonce: (f?.nonce ?? 0) + 1, zoomToReadable: true })
         : null,
     )
-  }, [])
+  }, [syncFlowQueryParam])
 
   const viewStateRef = useRef({
     perspectiveId,
@@ -387,6 +431,9 @@ export default function App() {
     const parsed = parseArchitecture(yaml)
     if (parsed.architecture) {
       const reconciled = reconcileHotReloadViewState(parsed.architecture, viewStateRef.current)
+      if (viewStateRef.current.flowId && !reconciled.flowId) {
+        syncFlowQueryParam(null)
+      }
       setLoaded({ fileName, yaml, result: parsed })
       setLiveError(null)
       setPerspectiveId(reconciled.perspectiveId)
@@ -407,7 +454,7 @@ export default function App() {
       setLoaded({ fileName, yaml, result: parsed })
       setLiveError(null)
     }
-  }, [])
+  }, [syncFlowQueryParam])
 
   const syncFileQueryParam = useCallback((filePath: string | null) => {
     if (typeof window === 'undefined') return
@@ -418,17 +465,20 @@ export default function App() {
   }, [])
 
   const openServerFile = useCallback(
-    async (filePath: string, syncUrl = true) => {
+    async (filePath: string, syncUrl = true, urlFlow?: string | null) => {
       try {
         const payload = await fetchServerFile(filePath)
         setActiveServerFile(payload.path)
-        if (syncUrl) syncFileQueryParam(payload.path)
-        applyLoaded(payload.path, payload.yaml)
+        if (syncUrl) {
+          syncFileQueryParam(payload.path)
+          syncFlowQueryParam(null)
+        }
+        applyLoaded(payload.path, payload.yaml, undefined, syncUrl ? null : urlFlow)
       } catch (err: unknown) {
         setLiveError(err instanceof Error ? err.message : `Failed to load ${filePath}.`)
       }
     },
-    [applyLoaded, syncFileQueryParam],
+    [applyLoaded, syncFileQueryParam, syncFlowQueryParam],
   )
 
   const recordCommand = useCallback((command: HistoryCommand) => {
@@ -463,9 +513,10 @@ export default function App() {
       setActiveServerFile(null)
       setLiveError(null)
       syncFileQueryParam(null)
+      syncFlowQueryParam(null)
       applyLoaded(fileName, yaml, defaultOverrides)
     },
-    [applyLoaded, syncFileQueryParam],
+    [applyLoaded, syncFileQueryParam, syncFlowQueryParam],
   )
 
   const loadFile = useCallback(
@@ -638,31 +689,60 @@ export default function App() {
     },
     [activeFlow, navigate],
   )
-  const exitFlowView = useCallback(() => {
-    setFlowId('')
-    setStepIndex(0)
-    setPerspectiveId(getRestorePerspectiveId())
-    setPreFlowPerspectiveId(undefined)
-  }, [getRestorePerspectiveId])
-  const chooseFlow = (id: string) => {
-    if (!id) {
-      exitFlowView()
-      return
-    }
-    setFlowId(id)
-    setStepIndex(0)
-    if (arch) {
-      const f = arch.flows[id]
-      if (!activeFlow) {
-        setPreFlowPerspectiveId(effectivePerspectiveId)
+  const exitFlowView = useCallback(
+    (syncUrl = true) => {
+      setFlowId('')
+      setStepIndex(0)
+      setPerspectiveId(getRestorePerspectiveId())
+      setPreFlowPerspectiveId(undefined)
+      if (syncUrl) syncFlowQueryParam(null, 'push')
+    },
+    [getRestorePerspectiveId, syncFlowQueryParam],
+  )
+  const chooseFlow = useCallback(
+    (id: string, syncUrl = true) => {
+      if (!id) {
+        exitFlowView(syncUrl)
+        return
       }
-      const nextPerspective = clampPerspectiveForFlow(effectivePerspectiveId, f) ?? effectivePerspectiveId
-      if (nextPerspective !== effectivePerspectiveId) {
-        setPerspectiveId(nextPerspective)
+      setFlowId(id)
+      setStepIndex(0)
+      if (syncUrl) syncFlowQueryParam(id, 'push')
+      if (arch) {
+        const f = arch.flows[id]
+        if (!activeFlow) {
+          setPreFlowPerspectiveId(effectivePerspectiveId)
+        }
+        const nextPerspective = clampPerspectiveForFlow(effectivePerspectiveId, f) ?? effectivePerspectiveId
+        if (nextPerspective !== effectivePerspectiveId) {
+          setPerspectiveId(nextPerspective)
+        }
+        goToStep(0, f, nextPerspective)
       }
-      goToStep(0, f, nextPerspective)
+    },
+    [activeFlow, arch, effectivePerspectiveId, exitFlowView, goToStep, syncFlowQueryParam],
+  )
+
+  // Keep active flow in sync with browser Back/Forward navigation.
+  useEffect(() => {
+    const onPopState = () => {
+      const nextFlow = getFlowUrlParam(window.location.search)
+      if (!nextFlow) {
+        if (flowId) exitFlowView(false)
+        return
+      }
+      if (arch && !arch.flows[nextFlow]) {
+        if (flowId) exitFlowView(false)
+        syncFlowQueryParam(null, 'replace')
+        return
+      }
+      if (nextFlow !== flowId) {
+        chooseFlow(nextFlow, false)
+      }
     }
-  }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [arch, chooseFlow, exitFlowView, flowId, syncFlowQueryParam])
 
   // Keep the current step in sync when a connection of the flow is picked elsewhere.
   useEffect(() => {
@@ -812,12 +892,13 @@ export default function App() {
         }
 
         if (manualLoadRef.current || getYamlUrlParam(window.location.search)) return
+        const initialFlow = getFlowUrlParam(window.location.search)
         if (caps.mode === 'file' && caps.defaultFile) {
-          await openServerFile(caps.defaultFile, false)
+          await openServerFile(caps.defaultFile, false, initialFlow)
         } else if (caps.mode === 'directory') {
           const requestedFile = getServerFileParam(window.location.search)
           if (requestedFile) {
-            await openServerFile(requestedFile, false)
+            await openServerFile(requestedFile, false, initialFlow)
           }
         }
       })
@@ -932,9 +1013,16 @@ export default function App() {
   const effectiveLiveStatus: LiveStatus = activeServerFile ? (livePaused ? 'paused' : liveStatus) : 'off'
 
   useEffect(() => {
+    if (embeddedHasInvalidUrlFlow) {
+      syncFlowQueryParam(null)
+    }
+  }, [syncFlowQueryParam])
+
+  useEffect(() => {
     if (embedded) return
     const rawUrl = getYamlUrlParam(window.location.search)
     if (!rawUrl) return
+    const initialFlow = getFlowUrlParam(window.location.search)
 
     const controller = new AbortController()
     setUrlLoading(true)
@@ -943,7 +1031,7 @@ export default function App() {
     fetchYamlFromUrl(rawUrl, window.location.href, controller.signal)
       .then(({ fileName, yaml }) => {
         if (controller.signal.aborted || manualLoadRef.current) return
-        applyLoaded(fileName, yaml)
+        applyLoaded(fileName, yaml, undefined, initialFlow)
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted || manualLoadRef.current) return
@@ -1013,6 +1101,7 @@ export default function App() {
     if (embedded) return
     const rawUrl = getYamlUrlParam(window.location.search)
     if (!rawUrl) return
+    const initialFlow = getFlowUrlParam(window.location.search)
 
     const controller = new AbortController()
     setUrlLoading(true)
@@ -1021,7 +1110,7 @@ export default function App() {
     fetchYamlFromUrl(rawUrl, window.location.href, controller.signal)
       .then(({ fileName, yaml }) => {
         if (controller.signal.aborted || manualLoadRef.current) return
-        applyLoaded(fileName, yaml)
+        applyLoaded(fileName, yaml, undefined, initialFlow)
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted || manualLoadRef.current) return
@@ -1341,6 +1430,7 @@ export default function App() {
                     value={activeServerFile ?? ''}
                     onChange={(e) => {
                       const next = e.target.value
+                      e.currentTarget.blur()
                       if (next) void openServerFile(next, true)
                     }}
                   >

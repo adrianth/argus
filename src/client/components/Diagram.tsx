@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react'
 import {
   Background,
   ControlButton,
@@ -4353,27 +4353,49 @@ export function Diagram({
       </ReactFlow>
         </EdgeOptionNavigateContext.Provider>
       </EdgeLabelHoverContext.Provider>
-      {optionJumpHint && (
-        <div
-          className="option-jump-popup"
-          role="tooltip"
-          style={{ left: optionJumpHint.point.x, top: optionJumpHint.point.y + 18 }}
+      {optionJumpHint && <OptionJumpPopup target={optionJumpHint.target} point={optionJumpHint.point} />}
+    </div>
+  )
+}
+
+function OptionJumpPopup({
+  target,
+  point,
+}: {
+  target: NonNullable<ReturnType<typeof endpointSummary>>
+  point: { x: number; y: number }
+}) {
+  const store = useReactFlowStoreApi()
+  const { getViewport } = useReactFlow()
+  const zoom = useSyncExternalStore(
+    (onStoreChange) => store.viewportStore.subscribe(onStoreChange),
+    () => getViewport().zoom,
+    () => 1,
+  )
+  return (
+    <div
+      className="option-jump-popup"
+      role="tooltip"
+      style={{
+        left: point.x,
+        top: point.y + 18 * zoom,
+        transform: `translateX(-50%) scale(${zoom})`,
+        transformOrigin: 'top center',
+      }}
+    >
+      <span className="option-jump-popup-action">Click to jump to</span>
+      <div className="option-jump-popup-target">
+        <span
+          className={`entity-type-icon${target.kind === 'component' ? ` ${typeClass(target.componentType)}` : ''}`}
         >
-          <span className="option-jump-popup-action">Click to jump to</span>
-          <div className="option-jump-popup-target">
-            <span
-              className={`entity-type-icon${optionJumpHint.target.kind === 'component' ? ` ${typeClass(optionJumpHint.target.componentType)}` : ''}`}
-            >
-              {optionJumpHint.target.kind === 'container' ? (
-                <UiIcon name="folder-open" size={13} />
-              ) : (
-                <TypeIcon type={optionJumpHint.target.componentType} size={13} />
-              )}
-            </span>
-            <span className="option-jump-popup-name">{optionJumpHint.target.name}</span>
-          </div>
-        </div>
-      )}
+          {target.kind === 'container' ? (
+            <UiIcon name="folder-open" size={13} />
+          ) : (
+            <TypeIcon type={target.componentType} size={13} />
+          )}
+        </span>
+        <span className="option-jump-popup-name">{target.name}</span>
+      </div>
     </div>
   )
 }

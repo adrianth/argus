@@ -1,4 +1,5 @@
 export const URL_QUERY_PARAM = 'url'
+export const FLOW_QUERY_PARAM = 'flow'
 
 export interface LoadedYaml {
   fileName: string
@@ -9,6 +10,25 @@ export interface LoadedYaml {
 export function getYamlUrlParam(search: string): string | null {
   const raw = new URLSearchParams(search).get(URL_QUERY_PARAM)?.trim()
   return raw ? raw : null
+}
+
+/** Extracts and trims the `flow` query parameter from a URL search string, or returns null if absent/empty. */
+export function getFlowUrlParam(search: string): string | null {
+  const raw = new URLSearchParams(search).get(FLOW_QUERY_PARAM)?.trim()
+  return raw ? raw : null
+}
+
+/** Updates or removes `?flow=` in a URL search string while preserving other query parameters. */
+export function buildFlowUrlSearch(currentSearch: string, flowId: string | null): string {
+  const params = new URLSearchParams(currentSearch)
+  const trimmed = flowId?.trim()
+  if (trimmed) {
+    params.set(FLOW_QUERY_PARAM, trimmed)
+  } else {
+    params.delete(FLOW_QUERY_PARAM)
+  }
+  const encoded = params.toString()
+  return encoded ? `?${encoded}` : ''
 }
 
 /** Validates and resolves a YAML URL against a base href, allowing only http and https protocols. */
