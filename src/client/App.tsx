@@ -75,7 +75,13 @@ import {
   type LoadYamlDefaults,
   type UiConfig,
 } from './messageLoader'
-import { isCopyShortcut, isEditableTarget, isPasteShortcut } from './clipboard'
+import {
+  clipboardFileName,
+  formatCopiedYamlMessage,
+  isCopyShortcut,
+  isEditableTarget,
+  isPasteShortcut,
+} from './clipboard'
 import { Diagram, type DiagramHistoryHandle, type FocusRequest } from './components/Diagram'
 import { isSidebarToggleShortcut, Sidebar } from './components/Sidebar'
 import { DiagnosticsPanel } from './components/DiagnosticsPanel'
@@ -186,6 +192,24 @@ export default function App() {
   )
   const [dragging, setDragging] = useState(false)
   const [promptCopied, setPromptCopied] = useState(false)
+  const [copyNotice, setCopyNotice] = useState<{ id: number; message: string } | null>(null)
+  const copyNoticeTimerRef = useRef<number | null>(null)
+  const copyNoticeIdRef = useRef(0)
+  const showCopyNotice = useCallback((message: string) => {
+    if (copyNoticeTimerRef.current !== null) window.clearTimeout(copyNoticeTimerRef.current)
+    copyNoticeIdRef.current += 1
+    setCopyNotice({ id: copyNoticeIdRef.current, message })
+    copyNoticeTimerRef.current = window.setTimeout(() => {
+      copyNoticeTimerRef.current = null
+      setCopyNotice(null)
+    }, 3000)
+  }, [])
+  useEffect(
+    () => () => {
+      if (copyNoticeTimerRef.current !== null) window.clearTimeout(copyNoticeTimerRef.current)
+    },
+    [],
+  )
   const [downloadOpen, setDownloadOpen] = useState(false)
   const [layoutOpen, setLayoutOpen] = useState(false)
   const [urlLoading, setUrlLoading] = useState(false)
@@ -294,12 +318,14 @@ export default function App() {
     )
   }
 
-  const applyLoaded = useCallback((fileName: string, yaml: string, defaultOverrides?: LoadYamlDefaults) => {
+  const applyLoaded = useCallback((fileName: string | undefined, yaml: string, defaultOverrides?: LoadYamlDefaults) => {
     const parsed = parseArchitecture(yaml)
     const init = computeInitialDefaults(parsed.architecture, defaultOverrides)
     const result: ParseResult =
       init.diagnostics.length > 0 ? { ...parsed, diagnostics: [...parsed.diagnostics, ...init.diagnostics] } : parsed
-    setLoaded({ fileName, yaml, result })
+    const documentId = parsed.architecture?.document?.id
+    const resolvedFileName = fileName ?? clipboardFileName(documentId)
+    setLoaded({ fileName: resolvedFileName, yaml, result })
     setDocumentKey((k) => k + 1)
     setUrlError(null)
     setUrlLoading(false)
@@ -319,7 +345,6 @@ export default function App() {
     setFlowId(init.flowId)
     setStepIndex(0)
     const isEmbed = embedRef.current
-    const documentId = parsed.architecture?.document?.id
     setLayoutPrefs((prev) =>
       applyLoadedLayoutPreferences(prev, {
         embed: isEmbed,
@@ -433,7 +458,7 @@ export default function App() {
   }, [])
 
   const loadText = useCallback(
-    (fileName: string, yaml: string, defaultOverrides?: LoadYamlDefaults) => {
+    (fileName: string | undefined, yaml: string, defaultOverrides?: LoadYamlDefaults) => {
       manualLoadRef.current = true
       setActiveServerFile(null)
       setLiveError(null)
@@ -455,7 +480,7 @@ export default function App() {
         window.alert('Clipboard is empty.')
         return
       }
-      loadText('clipboard.yaml', text)
+      loadText(undefined, text)
     } catch {
       window.alert('Could not read the clipboard. Your browser may require permission, or try pasting with Ctrl/Cmd+V instead.')
     }
@@ -1019,7 +1044,7 @@ export default function App() {
       const text = e.clipboardData?.getData('text/plain')
       if (!text?.trim()) return
       e.preventDefault()
-      loadText('clipboard.yaml', text)
+      loadText(undefined, text)
     }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('paste', onPaste)
@@ -1033,19 +1058,23 @@ export default function App() {
   useEffect(() => {
     const yaml = loaded?.yaml
     if (!yaml) return
+    const fileName = loaded.fileName
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return
+      if (e.defaultPrevented || e.repeat) return
       if (!isCopyShortcut(e)) return
       if (isEditableTarget(e.target as HTMLElement | null)) return
       if (window.getSelection()?.toString()) return
       e.preventDefault()
-      void navigator.clipboard?.writeText(yaml).catch(() => {
-        window.alert('Could not copy to the clipboard. Your browser may require permission.')
-      })
+      void navigator.clipboard?.writeText(yaml).then(
+        () => showCopyNotice(formatCopiedYamlMessage(fileName)),
+        () => {
+          window.alert('Could not copy to the clipboard. Your browser may require permission.')
+        },
+      )
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [loaded?.yaml])
+  }, [loaded?.fileName, loaded?.yaml, showCopyNotice])
 
   useEffect(() => {
     if (!isDownloadOpen) return
@@ -1595,6 +1624,7 @@ export default function App() {
                     setSidebarHidden(!(sidebarHidden || sidebarDragHidden))
                   }}
                   onRecordCommand={recordCommand}
+                  onCopy={showCopyNotice}
                   historyHandleRef={diagramHistoryRef}
                   showControls={uiConfig.controls}
                   toolbarInLayout={toolbarInLayout}
@@ -1681,6 +1711,12 @@ export default function App() {
           </div>
         )}
         {result && arch && <DiagnosticsPanel diagnostics={result.diagnostics} arch={arch} onNavigate={navigate} />}
+        {copyNotice && (
+          <div key={copyNotice.id} className="copy-toast" role="status" aria-live="polite">
+            <UiIcon name="check" size={14} className="copy-toast-icon" />
+            <span>{copyNotice.message}</span>
+          </div>
+        )}
         {allowDropAndPaste && <div ref={pasteSink} className="paste-sink" contentEditable suppressContentEditableWarning tabIndex={-1} aria-hidden="true" />}
         {dragging && allowDropAndPaste && <div className="drop-overlay">Drop YAML file to open</div>}
       </div>

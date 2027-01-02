@@ -58,7 +58,7 @@ import {
   type EdgeLabelHoverInfo,
   type Selection,
 } from '../context'
-import { isCopyShortcut, isEditableTarget } from '../clipboard'
+import { formatCopiedComponentsMessage, isCopyShortcut, isEditableTarget } from '../clipboard'
 import { ComponentNode, ContainerNode, type ComponentData, type ContainerData } from './nodes'
 import {
   CONNECTOR_STYLE_LABELS,
@@ -1025,6 +1025,7 @@ interface Props {
   onReopenSidebar?: () => void
   onToggleSidebar?: () => void
   onRecordCommand?: (command: HistoryCommand) => void
+  onCopy?: (message: string) => void
   historyHandleRef?: RefObject<DiagramHistoryHandle | null>
   showControls?: boolean
   toolbarInLayout?: boolean
@@ -2209,6 +2210,7 @@ export function Diagram({
   onReopenSidebar,
   onToggleSidebar,
   onRecordCommand,
+  onCopy,
   historyHandleRef,
   showControls = true,
   toolbarInLayout = true,
@@ -3769,13 +3771,19 @@ export function Diagram({
       if (window.getSelection()?.toString()) return
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
       e.preventDefault()
-      void navigator.clipboard?.writeText(selectedComponentNames.join('\n')).catch(() => {
-        window.alert('Could not copy to the clipboard. Your browser may require permission.')
-      })
+      const message = formatCopiedComponentsMessage(selectedComponentNames)
+      void navigator.clipboard?.writeText(selectedComponentNames.join('\n')).then(
+        () => {
+          if (message) onCopy?.(message)
+        },
+        () => {
+          window.alert('Could not copy to the clipboard. Your browser may require permission.')
+        },
+      )
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [selectedComponentNames])
+  }, [onCopy, selectedComponentNames])
 
   const diagramRef = useRef<HTMLDivElement>(null)
   const savePng = async () => {

@@ -2677,4 +2677,47 @@ li.sev-info .sev-dot {
   padding: 2px 6px;
   color: inherit;
 }
+.copy-toast {
+  position: fixed;
+  left: 50%;
+  top: 56px;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(92vw, 560px);
+  padding: 7px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--control-bg);
+  box-shadow: var(--shadow-popover);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  user-select: none;
+  animation: copy-toast-in 140ms ease-out;
+}
+.copy-toast > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.copy-toast-icon {
+  flex: none;
+  color: var(--accent);
+}
+@keyframes copy-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
 
